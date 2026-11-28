@@ -12,7 +12,7 @@ CONTRACT_REVISION: Final = "FEAT-063 Rev37"
 SOURCE_FILE_NAME: Final = 'API_CONTRACT_CATALOG_FEAT063_REV37_20261030.md'
 SOURCE_SHA256: Final = '56FC8BEA01360E11F73E45B2D43AC1897540B30BC8AE524CDE1ECEFACFBB1B88'
 DECLARED_OPERATION_COUNT: Final = 135
-MOUNTED_OPERATION_COUNT: Final = 135
+MOUNTED_OPERATION_COUNT: Final = 136
 UNMOUNTED_OPERATION_COUNT: Final = 11
 TAG_DESCRIPTIONS: Final[dict[str, str]] = {'BE1 — Organizations & Classes': 'Organization membership, class setup, profiles, assignments, '
                                   'and consents.',
@@ -12834,13 +12834,15 @@ MOUNTED_OPERATIONS[("post", "/api/be1/v1/organizations/{organization_id}/classes
                          'media_type': 'application/json',
                          'schema_name': 'Be1Error'}))}
 
-# FEAT-066 goal v3 T-7d (SRS l.544, l.830, l.1093, l.1425, l.1651, l.1697-1699; TD-28): a Teacher of
-# both classes moves a child. The old enrollment is closed and kept, a new one opens in the target
-# class, and both class revisions move by one. No capacity, quota or billing rule applies.
+# FEAT-066 goal v3 T-7d (SRS l.544, l.830, l.1093, l.1425, l.1651, l.1697-1699; TD-28): a School
+# Manager may move within the organization; a Teacher needs rows on both classes. The old
+# enrollment is closed and kept, a new one opens in the target, and both class revisions move by
+# one. No capacity, quota or billing rule applies.
 _PROFILE_MOVE_KEY: Final = ("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/move")
 MOUNTED_OPERATIONS[("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/move")] = {
-    "purpose": "Move a child from this class to another class of the same Teacher (a Teacher "
-    "command; the caller needs a class-scoped Teacher row on both classes). Send "
+    "purpose": "Move a profile within the organization. An active School Manager assignment "
+    "covers any two classes in that organization; a Teacher still needs class-scoped Teacher "
+    "rows on both classes. Send "
     "`Idempotency-Key`, the source `class_revision` as a strong `If-Match` and the target "
     "`target_class_revision` in the body (409 `STALE_REVISION` with `current_version` for the "
     "source first, then the target; a missing `If-Match` is 400 `REQUIRED`, a reused key with "
@@ -12848,9 +12850,9 @@ MOUNTED_OPERATIONS[("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/
     "source enrollment is closed and kept (`withdrawn`), a new enrollment opens in the target "
     "and both class revisions increase by one. A class that is not active (either side), a "
     "profile without an active enrollment and a child in an unfinished session are 409 "
-    "`INVALID_STATE_TRANSITION`; an unknown child is 404; a School Manager is 403 and any other "
-    "caller outside the classes, or a target class of another organization or not taught by the "
-    "caller, is the uniform 404. A move between Teachers is not available. The answer holds ids "
+    "`INVALID_STATE_TRANSITION`; an unknown child is 404; a target class of another organization "
+    "or an unauthorized caller is the uniform 404, while an in-scope role refusal is 403. The "
+    "answer holds ids "
     "and the two new revisions (no `ETag`: two resources).",
     "request_inputs": "path `class_id*`: string; path `child_id*`: string; header "
     "`X-Request-ID`: string; header `Idempotency-Key*`: string; header `If-Match`: string; "
@@ -12862,6 +12864,44 @@ MOUNTED_OPERATIONS[("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/
     "authentication": "HTTPBearer (bearer)",
     "verification": "SRS l.544, l.830, l.1093, l.1425, l.1651, l.1697-1699; goal v3 T-7d",
     "responses": _with_idempotency_mismatch_response(_CLASS_STATE_RESPONSES),
+}
+
+# O-PRIV: the School Manager receives one opaque reference per active, actively enrolled profile.
+MOUNTED_OPERATIONS[("get", "/api/be1/v1/organizations/{organization_id}/classes/{class_id}/profile-refs")] = {
+    "purpose": "List active profiles with an active enrollment in this class for an assigned "
+    "School Manager. Every item contains `child_id` only: no name, age, media, consent purpose, "
+    "support needs or data origin. The keyset cursor is bound to the organization and class. A "
+    "Teacher or other in-scope role gets 403; a caller outside the organization or a class of "
+    "another organization gets the uniform 404.",
+    "request_inputs": "header `X-Request-ID`: string; path `organization_id*`: string; "
+    "path `class_id*`: string; query `limit`: integer; query `cursor`: string",
+    "surface": "BE1 / classroom",
+    "tag": _CLASS_STATE_TAG,
+    "handler": "be1_registry.py::list_profile_refs",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "D-066-69 O-PRIV; FR-T-02, FR-T-05, UC-03",
+    "responses": tuple(
+        response for response in _CLASS_STATE_RESPONSES if response["status"] != "202"
+    ),
+}
+
+MOUNTED_OPERATIONS[("get", "/api/be1/v1/organizations/{organization_id}/unplaced-profile-refs")] = {
+    "purpose": "List only opaque references for active profiles without an active enrollment or pending deletion, for the School Manager. The cursor is organization-bound.",
+    "request_inputs": "header `X-Request-ID`: string; path `organization_id*`: string; query `limit`: integer; query `cursor`: string",
+    "surface": "BE1 / classroom", "tag": _CLASS_STATE_TAG,
+    "handler": "be1_registry.py::list_unplaced_profile_refs", "authentication": "HTTPBearer (bearer)",
+    "verification": "FR-T-02, FR-T-05, BR-05; D-066-69",
+    "responses": tuple(response for response in _CLASS_STATE_RESPONSES if response["status"] != "202"),
+}
+MOUNTED_OPERATIONS[("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/place")] = {
+    "purpose": "Place one active unplaced profile in an active class, explicitly and without copying consent. Requires a School Manager, a strong class revision and an idempotency key.",
+    "request_inputs": "path `class_id*`: string; path `child_id*`: string; header `X-Request-ID`: string; header `Idempotency-Key*`: string; header `If-Match`: string",
+    "surface": "BE1 / classroom", "tag": _CLASS_STATE_TAG,
+    "handler": "be1_registry.py::place_profile", "authentication": "HTTPBearer (bearer)",
+    "verification": "FR-T-02, FR-T-05, BR-05; D-066-69",
+    "responses": _with_idempotency_mismatch_response(
+        tuple(response for response in _CLASS_STATE_RESPONSES if response["status"] != "202")
+    ),
 }
 
 # FEAT-066 T-8a/T-8b (SRS l.812, l.815, l.1681, l.1684-1685, l.1697; FR-B-09; UC-15; DDL-C):
@@ -14859,8 +14899,9 @@ IDEMPOTENCY_MISMATCH_OPERATION_KEYS: Final[tuple[tuple[str, str], ...]] = (
     ("post", "/api/be1/v1/classes/{class_id}/archive"),
     # FEAT-066 T-7c (SRS l.1697): the keyed Teacher profile create.
     ("post", "/api/be1/v1/organizations/{organization_id}/classes/{class_id}/profiles"),
-    # FEAT-066 T-7d (SRS l.1697): the keyed Teacher enrollment move.
+    # FEAT-066 T-7d (SRS l.1697): the keyed Manager/Teacher enrollment move.
     ("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/move"),
+    ("post", "/api/be1/v1/classes/{class_id}/profiles/{child_id}/place"),
     # FEAT-066 goal v4 T-12b (SRS l.1697): the keyed Teacher profile edit.
     ("patch", "/api/be1/v1/organizations/{organization_id}/classes/{class_id}/profiles/{child_id}"),
     # FEAT-066 goal v4 T-12c (SRS l.1697): the keyed Teacher support-needs write.
@@ -15090,3 +15131,49 @@ UNMOUNTED_OPERATIONS: Final[tuple[UnmountedOperationMetadata, ...]] = ({'method'
                  'description': 'Validation Error',
                  'media_type': 'application/json',
                  'schema_name': 'HTTPValidationError'})})
+
+
+MOUNTED_OPERATIONS[("get", "/api/be1/v1/organizations/{organization_id}/capacity/quote")] = {
+    "purpose": "Manage the assigned organization's capacity purchase.",
+    "request_inputs": "path `organization_id*`: string; header `X-Request-ID`: string; query `addon_slots*`: integer",
+    "surface": "BE1 / billing capacity", "tag": "BE1 — Organizations & Classes",
+    "handler": "be1_billing.py::capacity_purchase_quote", "authentication": "HTTPBearer (bearer)",
+    "verification": "Requires school administrator assignment; provider outcomes are verified.",
+    "responses": ({"status": "200", "description": "Successful Response", "media_type": "application/json", "schema_name": "Be1CapacityQuoteV1"}, *_BE1_CAPACITY_ERRORS),
+}
+
+MOUNTED_OPERATIONS[("post", "/api/be1/v1/organizations/{organization_id}/capacity/checkout")] = {
+    "purpose": "Manage the assigned organization's capacity purchase.",
+    "request_inputs": "path `organization_id*`: string; header `X-Request-ID`: string; header `Idempotency-Key*`: string; application/json (required): Be1CapacityCheckoutRequest",
+    "surface": "BE1 / billing capacity", "tag": "BE1 — Organizations & Classes",
+    "handler": "be1_billing.py::capacity_purchase_checkout", "authentication": "HTTPBearer (bearer)",
+    "verification": "Requires school administrator assignment; provider outcomes are verified.",
+    "responses": ({"status": "201", "description": "Successful Response", "media_type": "application/json", "schema_name": "Be1CapacityCheckoutV1"}, *_BE1_CAPACITY_ERRORS),
+}
+
+MOUNTED_OPERATIONS[("get", "/api/be1/v1/organizations/{organization_id}/capacity/purchases")] = {
+    "purpose": "Manage the assigned organization's capacity purchase.",
+    "request_inputs": "path `organization_id*`: string; header `X-Request-ID`: string; query `limit`: integer; query `invoice_id`: string",
+    "surface": "BE1 / billing capacity", "tag": "BE1 — Organizations & Classes",
+    "handler": "be1_billing.py::capacity_purchases", "authentication": "HTTPBearer (bearer)",
+    "verification": "Requires school administrator assignment; returns all capacity invoice providers, including SANDBOX.",
+    "responses": ({"status": "200", "description": "Successful Response", "media_type": "application/json", "schema_name": "Be1CapacityPurchasesV1"}, *_BE1_CAPACITY_ERRORS),
+}
+
+MOUNTED_OPERATIONS[("post", "/api/be1/v1/organizations/{organization_id}/capacity/purchases/{invoice_id}/reconcile")] = {
+    "purpose": "Manage the assigned organization's capacity purchase.",
+    "request_inputs": "path `organization_id*`: string; header `X-Request-ID`: string; path `invoice_id*`: string",
+    "surface": "BE1 / billing capacity", "tag": "BE1 — Organizations & Classes",
+    "handler": "be1_billing.py::reconcile_capacity_purchase", "authentication": "HTTPBearer (bearer)",
+    "verification": "Requires school administrator assignment; provider outcomes are verified.",
+    "responses": ({"status": "200", "description": "Successful Response", "media_type": "application/json", "schema_name": "Be1CapacityPurchaseActionV1"}, *_BE1_CAPACITY_ERRORS),
+}
+
+MOUNTED_OPERATIONS[("post", "/api/be1/v1/organizations/{organization_id}/capacity/purchases/{invoice_id}/cancel")] = {
+    "purpose": "Manage the assigned organization's capacity purchase.",
+    "request_inputs": "path `organization_id*`: string; header `X-Request-ID`: string; path `invoice_id*`: string",
+    "surface": "BE1 / billing capacity", "tag": "BE1 — Organizations & Classes",
+    "handler": "be1_billing.py::cancel_capacity_purchase", "authentication": "HTTPBearer (bearer)",
+    "verification": "Requires school administrator assignment; provider outcomes are verified.",
+    "responses": ({"status": "200", "description": "Successful Response", "media_type": "application/json", "schema_name": "Be1CapacityPurchaseActionV1"}, *_BE1_CAPACITY_ERRORS),
+}
