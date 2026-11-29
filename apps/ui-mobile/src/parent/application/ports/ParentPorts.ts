@@ -121,7 +121,7 @@ export interface ParentApiPort {
     requestId: string;
   }): Promise<ParentDrawingSubjectSuggestionSetV1>;
   validateCustomSubject(input: { topicId: string; topic: string; subject: string }): Promise<ParentCustomSubjectValidationV1>;
-  generateSketchGuide(topic: string, intendedSubject?: string, difficulty?: 'beginner' | 'simple'): Promise<SketchGuideResult>;
+  generateSketchGuide(topic: string, intendedSubject?: string): Promise<SketchGuideResult>;
   createStoryRun(input: StoryRunCreateInput): Promise<{ request_id: string; story_run: StoryRun }>;
   createStoryRunV1(input: ParentStoryRunCreateV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   confirmStoryRunContextV1(runId: string, input: ParentStoryContextConfirmationV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
@@ -142,6 +142,7 @@ export interface ParentApiPort {
   markVideoUnsuitableV1(runId: string, input: ParentVideoUnsuitableRequestV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   completeRunV1(runId: string, expectedRevision: number, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   openPlaybackV1(runId: string): Promise<ParentPlaybackSourceV1>;
+  getSceneStillsV1(runId: string, revisionId: string): Promise<unknown>;
   listProfileShares(profileId: string): Promise<ParentProfileSharePage>;
   createProfileShare(profileId: string, teacherSubject: string): Promise<{ request_id: string; grant: ParentProfileShareGrant }>;
   revokeProfileShare(profileId: string, grantId: string): Promise<{ request_id: string; grant: ParentProfileShareGrant }>;

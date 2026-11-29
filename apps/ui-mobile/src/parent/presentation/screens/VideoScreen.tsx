@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ResizeMode, Video } from 'expo-av';
+import { Ionicons } from '@expo/vector-icons';
 import type { ParentPlaybackSourceV1, ParentVideoReasonCodeV1 } from '../../domain/types';
 import { VIDEO_REASON_CODES, VIDEO_REASON_LABELS, type VideoPanel } from '../../application/parentPhaseB';
 import { captionAt, formatEta, videoProgressFraction, videoStageRows } from '../../application/videoWait';
@@ -11,10 +12,9 @@ import {
   type CaptionOptions,
 } from '../../infrastructure/device/videoWaitStorage';
 import { WhileYouWaitSection } from '../components/WhileYouWaitSection';
-import { Card, Notice, PrimaryButton, ScreenFrame, SecondaryButton, SectionTitle, palette } from '../components/ui';
+import { Card, Notice, PrimaryButton, ScreenFrame, SecondaryButton, SectionTitle, TextButton, palette } from '../components/ui';
 
 type Props = {
-  stepLabel: string;
   panel: VideoPanel;
   /** What the app is doing now: '', 'video-request', 'video-playback', 'video-unsuitable' or 'video-complete'. */
   busy: string;
@@ -64,19 +64,56 @@ export function VideoScreen(props: Props): React.JSX.Element {
     setOptions(next);
     void saveCaptionOptions(next);
   }
+  // One main button: opening the video comes first, finishing the session after it has been opened.
+  const completeIsMain = !panel.canPlay || Boolean(props.playback);
+  const complete = { busy: props.busy === 'video-complete', disabled: working };
+  const hasActions = panel.canRequest || props.markingUnsuitable || panel.canComplete || panel.canMarkUnsuitable
+    || panel.needsScriptReview || panel.closed;
+  const actions = hasActions ? (
+    <>
+      {panel.canRequest ? (
+        <PrimaryButton
+          label={panel.requiresReason ? 'Tạo lại video' : 'Tạo video'}
+          busy={props.busy === 'video-request'}
+          disabled={working || reasonMissing}
+          onPress={props.onRequest}
+        />
+      ) : null}
+
+      {props.markingUnsuitable ? (
+        <>
+          <PrimaryButton label="Đánh dấu video chưa phù hợp" busy={props.busy === 'video-unsuitable'} disabled={working || reasonMissing} onPress={props.onConfirmUnsuitable} />
+          <SecondaryButton label="Không đánh dấu" disabled={working} onPress={props.onCancelUnsuitable} />
+        </>
+      ) : (
+        <>
+          {panel.canComplete ? (completeIsMain
+            ? <PrimaryButton label="Hoàn tất buổi học" busy={complete.busy} disabled={complete.disabled} onPress={props.onComplete} />
+            : <SecondaryButton label="Hoàn tất buổi học" disabled={complete.disabled} onPress={props.onComplete} />
+          ) : null}
+          {panel.canMarkUnsuitable ? (
+            <TextButton label="Video chưa phù hợp" disabled={working} onPress={props.onStartUnsuitable} />
+          ) : null}
+        </>
+      )}
+
+      {panel.needsScriptReview ? (
+        <SecondaryButton label="Xem lại kịch bản" disabled={working} onPress={props.onBackToStory} />
+      ) : null}
+      {panel.closed ? <SecondaryButton label="Xem lịch sử buổi học" onPress={props.onOpenHistory} /> : null}
+    </>
+  ) : undefined;
   return (
-    <ScreenFrame
+    <ScreenFrame stage={3}
       title="Video của bé"
-      subtitle="Video chỉ được phát sau khi qua kiểm tra."
-      step={props.stepLabel}
       onBack={props.onBack}
       backDisabled={props.busy === 'video-request' || props.busy === 'video-unsuitable' || props.busy === 'video-complete'}
-      visualTone="creative"
+      footer={actions}
     >
-      {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
+      {props.error ? <Notice text={props.error} tone="error" /> : null}
 
-      <Card variant="creative" style={styles.statusCard}>
-        <Notice variant="creative" text={panel.headline} tone={panel.tone} />
+      <Card style={styles.statusCard}>
+        <Notice text={panel.headline} tone={panel.tone} />
         {panel.detail ? <Text style={styles.bodyText}>{panel.detail}</Text> : null}
         {panel.requestsRemaining !== null && !panel.closed && !panel.detail?.includes('lượt tạo video') ? (
           <Text style={styles.metaText}>Còn {panel.requestsRemaining} lượt tạo video cho buổi học này.</Text>
@@ -98,21 +135,27 @@ export function VideoScreen(props: Props): React.JSX.Element {
               <View style={[styles.progressFill, { width: `${Math.round(videoProgressFraction(panel.progress) * 100)}%` }]} />
             </View>
             {videoStageRows(panel.progress).map((row) => (
-              <Text key={row.id} style={[styles.stageRow, row.status === 'active' ? styles.stageActive : null, row.status === 'done' ? styles.stageDone : null]}>
-                {row.status === 'done' ? '✓ ' : row.status === 'active' ? '● ' : '○ '}{row.label}
-              </Text>
+              <View key={row.id} style={styles.stageLine}>
+                <Ionicons
+                  name={row.status === 'done' ? 'checkmark-circle' : row.status === 'active' ? 'ellipse' : 'ellipse-outline'}
+                  size={16}
+                  color={row.status === 'pending' ? palette.idle : palette.violet}
+                  accessible={false}
+                />
+                <Text style={[styles.stageRow, row.status === 'active' ? styles.stageActive : null]}>{row.label}</Text>
+              </View>
             ))}
             <Text style={styles.metaText}>Còn {formatEta(panel.progress.eta_seconds)} (ước tính).</Text>
           </View>
         ) : null}
-        {panel.inFlight ? <SecondaryButton variant="creative" label="Kiểm tra lại" disabled={working} onPress={props.onRefresh} /> : null}
+        {panel.inFlight ? <SecondaryButton label="Kiểm tra lại" disabled={working} onPress={props.onRefresh} /> : null}
       </Card>
 
       {panel.inFlight && props.runId ? <WhileYouWaitSection runId={props.runId} activity={props.activity} /> : null}
 
       {panel.canPlay ? (
-        <Card variant="creative" style={styles.playerCard}>
-          <SectionTitle variant="creative">Xem video</SectionTitle>
+        <Card style={styles.playerCard}>
+          <SectionTitle>Xem video</SectionTitle>
           {props.playback ? (
             <>
             <View>
@@ -143,15 +186,16 @@ export function VideoScreen(props: Props): React.JSX.Element {
             </View>
             </>
           ) : (
-            <PrimaryButton variant="creative" label="Mở video" busy={props.busy === 'video-playback'} disabled={working} onPress={props.onPlay} />
+            <PrimaryButton label="Mở video" busy={props.busy === 'video-playback'} disabled={working} onPress={props.onPlay} />
           )}
-          {props.playback ? <SecondaryButton variant="creative" label="Mở lại video" disabled={working} onPress={props.onPlay} /> : null}
+          {props.playback ? <SecondaryButton label="Mở lại video" disabled={working} onPress={props.onPlay} /> : null}
+          <Text style={styles.metaText}>Lời kể và một phần hình ảnh trong video do AI tạo.</Text>
         </Card>
       ) : null}
 
       {panel.postVideoActivities && panel.postVideoActivities.length > 0 ? (
-        <Card variant="creative" style={styles.playerCard}>
-          <SectionTitle variant="creative">Hoạt động sau khi xem</SectionTitle>
+        <Card style={styles.playerCard}>
+          <SectionTitle>Hoạt động sau khi xem</SectionTitle>
           {panel.postVideoActivities.map((activity, index) => (
             <View key={activity.activity_ref ? `${activity.activity_ref.lesson_id}-${activity.activity_ref.version_id}-${activity.activity_ref.activity_index}` : `ai-draft-${index}`} style={styles.activityRow}>
               <Text style={styles.activityTitle}>{activity.is_main ? 'Hoạt động chính' : 'Hoạt động gợi ý'} · {activity.title}</Text>
@@ -162,8 +206,8 @@ export function VideoScreen(props: Props): React.JSX.Element {
       ) : null}
 
       {needsReason ? (
-        <Card variant="creative" style={styles.reasonCard}>
-          <SectionTitle variant="creative">{props.markingUnsuitable ? 'Video chưa phù hợp vì sao?' : 'Vì sao tạo lại video?'}</SectionTitle>
+        <Card style={styles.reasonCard}>
+          <SectionTitle>{props.markingUnsuitable ? 'Video chưa phù hợp vì sao?' : 'Vì sao tạo lại video?'}</SectionTitle>
           {VIDEO_REASON_CODES.map((code) => (
             <TouchableOpacity
               key={code}
@@ -178,36 +222,6 @@ export function VideoScreen(props: Props): React.JSX.Element {
         </Card>
       ) : null}
 
-      {panel.canRequest ? (
-        <PrimaryButton
-          variant="creative"
-          label={panel.requiresReason ? 'Tạo lại video' : 'Tạo video'}
-          busy={props.busy === 'video-request'}
-          disabled={working || reasonMissing}
-          onPress={props.onRequest}
-        />
-      ) : null}
-
-      {props.markingUnsuitable ? (
-        <>
-          <PrimaryButton variant="creative" label="Đánh dấu video chưa phù hợp" busy={props.busy === 'video-unsuitable'} disabled={working || reasonMissing} onPress={props.onConfirmUnsuitable} />
-          <SecondaryButton variant="creative" label="Không đánh dấu" disabled={working} onPress={props.onCancelUnsuitable} />
-        </>
-      ) : (
-        <>
-          {panel.canComplete ? (
-            <PrimaryButton variant="creative" label="Hoàn tất buổi học" busy={props.busy === 'video-complete'} disabled={working} onPress={props.onComplete} />
-          ) : null}
-          {panel.canMarkUnsuitable ? (
-            <SecondaryButton variant="creative" label="Video chưa phù hợp" disabled={working} onPress={props.onStartUnsuitable} />
-          ) : null}
-        </>
-      )}
-
-      {panel.needsScriptReview ? (
-        <SecondaryButton variant="creative" label="Xem lại kịch bản" disabled={working} onPress={props.onBackToStory} />
-      ) : null}
-      {panel.closed ? <SecondaryButton variant="creative" label="Xem lịch sử buổi học" onPress={props.onOpenHistory} /> : null}
     </ScreenFrame>
   );
 }
@@ -227,30 +241,30 @@ function OptionToggle(props: { label: string; on: boolean; onPress: () => void }
 
 const styles = StyleSheet.create({
   stageList: { gap: 5 },
-  progressTrack: { height: 10, borderRadius: 5, backgroundColor: palette.creativeLavender, overflow: 'hidden', marginBottom: 4 },
-  progressFill: { height: '100%', borderRadius: 5, backgroundColor: palette.creativePrimary },
-  stageRow: { color: palette.creativeMuted, fontSize: 13, lineHeight: 20 },
-  stageActive: { color: palette.creativeInk, fontWeight: '800' },
-  stageDone: { color: palette.creativePrimary },
+  progressTrack: { height: 10, borderRadius: 999, backgroundColor: palette.lavender, overflow: 'hidden', marginBottom: 4 },
+  progressFill: { height: '100%', borderRadius: 999, backgroundColor: palette.violet },
+  stageLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stageRow: { flex: 1, color: palette.muted, fontSize: 13, lineHeight: 20 },
+  stageActive: { color: palette.ink, fontWeight: '800' },
   captionLayer: { position: 'absolute', left: 8, right: 8, bottom: 38, alignItems: 'center' },
-  captionText: { color: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.65)', fontSize: 14, lineHeight: 20, textAlign: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, overflow: 'hidden' },
+  captionText: { color: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.65)', fontSize: 14, lineHeight: 20, textAlign: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
   captionLarge: { fontSize: 19, lineHeight: 26 },
   optionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  option: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 20, borderWidth: 1.2, borderColor: palette.creativeBorder, backgroundColor: palette.white },
-  optionOn: { backgroundColor: palette.creativeLavender, borderColor: palette.creativePrimary },
-  optionLabel: { color: palette.creativeMuted, fontSize: 12, fontWeight: '700' },
-  optionLabelOn: { color: palette.creativeInk },
+  option: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 20, borderWidth: 1.2, borderColor: palette.line, backgroundColor: palette.white },
+  optionOn: { backgroundColor: palette.lavender, borderColor: palette.violet },
+  optionLabel: { color: palette.muted, fontSize: 13, fontWeight: '700' },
+  optionLabelOn: { color: palette.ink },
   statusCard: { gap: 11, minWidth: 0 },
   playerCard: { gap: 11, minWidth: 0 },
   reasonCard: { gap: 9, minWidth: 0 },
-  bodyText: { color: palette.creativeMuted, fontSize: 13, lineHeight: 19, flexShrink: 1, minWidth: 0 },
-  metaText: { color: palette.creativeMuted, fontSize: 11, lineHeight: 16, flexShrink: 1, minWidth: 0 },
+  bodyText: { color: palette.muted, fontSize: 13, lineHeight: 19, flexShrink: 1, minWidth: 0 },
+  metaText: { color: palette.muted, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 },
   sceneList: { gap: 4 },
-  sceneRow: { color: palette.creativeInk, fontSize: 12, lineHeight: 17 },
+  sceneRow: { color: palette.ink, fontSize: 13, lineHeight: 18 },
   activityRow: { gap: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EEE5F8' },
-  activityTitle: { color: palette.creativeInk, fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  player: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000000', borderRadius: 14 },
-  reasonRow: { minHeight: 44, justifyContent: 'center', borderRadius: 14, borderWidth: 1.2, borderColor: palette.creativeBorder, paddingHorizontal: 12, backgroundColor: palette.white },
-  reasonRowSelected: { borderColor: palette.creativePrimary, backgroundColor: palette.creativeLavender },
-  reasonLabel: { color: palette.creativeInk, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  activityTitle: { color: palette.ink, fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  player: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000000', borderRadius: 12 },
+  reasonRow: { minHeight: 44, justifyContent: 'center', borderRadius: 12, borderWidth: 1.2, borderColor: palette.line, paddingHorizontal: 12, backgroundColor: palette.white },
+  reasonRowSelected: { borderColor: palette.violet, backgroundColor: palette.lavender },
+  reasonLabel: { color: palette.ink, fontSize: 13, lineHeight: 18, fontWeight: '700' },
 });

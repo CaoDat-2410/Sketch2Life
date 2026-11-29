@@ -4,10 +4,9 @@ import type {
   ParentSvgGuidePageV1,
   ProgressiveStrokeGuideV1,
   SvgDocumentV1,
-  SvgGuideLevel,
   SvgTopicStrokeGuideDraftV1,
 } from '../../domain/svgGuide';
-import { Card, Notice, PrimaryButton, ScreenFrame, SecondaryButton, palette } from '../components/ui';
+import { ButtonRow, Card, Notice, PrimaryButton, ScreenFrame, SecondaryButton, TextButton, palette } from '../components/ui';
 import { ProgressiveSvgGuide } from '../components/ProgressiveSvgGuide';
 
 type Props = {
@@ -17,8 +16,6 @@ type Props = {
   catalogChecked: boolean;
   busy: boolean;
   error: string;
-  level?: SvgGuideLevel;
-  onLevelChange?: (level: SvgGuideLevel) => void;
   onFindCatalog: () => void;
   onGenerateDraft: () => void;
   onSkip: () => void;
@@ -74,15 +71,27 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
     .join(' · ');
 
   return (
-    <ScreenFrame title="Gợi ý nét vẽ" subtitle="Nét vẽ hiện dần theo từng bước" step="Tùy chọn" onBack={props.onBack} visualTone="creative">
-      {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
-      {items.length > 1 ? <Card variant="creative">
+    <ScreenFrame title="Gợi ý nét vẽ" onBack={props.onBack}
+      footer={guideValid ? <>
+        <ButtonRow>
+          <SecondaryButton label="Bước trước" disabled={stageIndex === 0} onPress={() => setStageIndex((index) => Math.max(0, index - 1))} />
+          {stageIndex < stageCount - 1
+            ? <PrimaryButton label="Bước tiếp" onPress={() => setStageIndex((index) => Math.min(stageCount - 1, index + 1))} />
+            : <PrimaryButton label={isDraft && !draftAccepted ? 'Duyệt · cho trẻ xem' : 'Xong · chụp tranh'} onPress={() => {
+              if (isDraft && !draftAccepted) setDraftAccepted(true);
+              else props.onSkip();
+            }} />}
+        </ButtonRow>
+        <TextButton label="Bỏ qua · chụp tranh" onPress={props.onSkip} />
+      </> : <SecondaryButton label="Bỏ qua · chụp tranh" onPress={props.onSkip} />}
+    >
+      {props.error ? <Notice text={props.error} tone="error" /> : null}
+      {items.length > 1 ? <Card>
         <Text style={{ color: palette.ink, fontSize: 15, fontWeight: '800', marginBottom: 10 }}>Chọn mẫu đã duyệt</Text>
         <View style={{ gap: 8 }}>
           {items.map((item) => {
             const active = item.catalog_entry_id === selected?.catalog_entry_id;
             return <SecondaryButton
-              variant="creative"
               key={item.catalog_entry_id}
               label={`${active ? '✓ ' : ''}${item.title_vi}`}
               onPress={() => { setSelectedId(item.catalog_entry_id); setStageIndex(0); }}
@@ -90,17 +99,9 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
           })}
         </View>
       </Card> : null}
-      {isRecipe && props.onLevelChange ? <View style={{ flexDirection: 'row', gap: 8 }}>
-        {([['beginner', 'Bé 3–5 tuổi'], ['simple', 'Bé 6–10 tuổi']] as const).map(([value, label]) => (
-          <View key={value} style={{ flex: 1 }}>
-            {props.level === value ? <PrimaryButton variant="creative" label={`✓ ${label}`} onPress={() => undefined} />
-              : <SecondaryButton variant="creative" label={label} disabled={props.busy} onPress={() => props.onLevelChange?.(value)} />}
-          </View>
-        ))}
-      </View> : null}
-      {guideValid && document && guide && stage ? <Card variant="creative">
-        {isDraft ? <View style={{ borderRadius: 12, backgroundColor: '#FFF7E6', padding: 12, marginBottom: 12 }}>
-          <Text style={{ color: '#8A4B08', fontWeight: '800' }}>
+      {guideValid && document && guide && stage ? <Card>
+        {isDraft ? <View style={{ borderRadius: 12, backgroundColor: palette.warningSoft, padding: 12, gap: 4 }}>
+          <Text style={{ color: palette.warning, fontSize: 13, lineHeight: 18, fontWeight: '800' }}>
             {draftAccepted
               ? 'Đã duyệt · trẻ có thể xem'
               : isRecipe
@@ -113,24 +114,19 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
                   : 'Bản nháp từ SVG nguồn · người lớn xem trước'
                 : 'Bản nháp AI · người lớn xem trước'}
           </Text>
-          {isRecipe ? null : <Text style={{ color: '#765226', lineHeight: 20, marginTop: 4 }}>
+          {isRecipe ? null : <Text style={{ color: palette.warning, fontSize: 13, lineHeight: 18 }}>
             Chỉ dùng bản nháp sau khi người lớn kiểm tra hình và thứ tự nét.
           </Text>}
-          {!isRecipe && props.draft?.reference_source ? <Text style={{ color: '#765226', lineHeight: 18, marginTop: 6 }}>
+          {!isRecipe && props.draft?.reference_source ? <Text style={{ color: palette.warning, fontSize: 13, lineHeight: 18 }}>
             Tham chiếu: {props.draft.reference_source.dataset_name} · {props.draft.reference_source.license_id}
           </Text> : null}
         </View> : null}
         <Text style={{ color: palette.ink, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
-        {stageLabel ? <Text style={{
-          color: palette.blue,
-          fontWeight: '800',
-          textAlign: 'center',
-          marginTop: 8,
-        }}>{stageLabel}</Text> : null}
-        <Text style={{ color: palette.muted, textAlign: 'center', lineHeight: 21, marginTop: 6 }}>
+        {stageLabel ? <Text style={{ color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>{stageLabel}</Text> : null}
+        <Text style={{ color: palette.ink, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
           {`Bước ${stageIndex + 1} / ${stageCount} · ${stage.instruction_vi}`}
         </Text>
-        <View style={{ marginTop: 16, marginBottom: 12 }}>
+        <View>
           <ProgressiveSvgGuide
             document={document}
             referenceIllustration={referenceIllustration}
@@ -142,7 +138,7 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
         </View>
         {showFinalReferenceAlongside && referenceSource ? <Text style={{
           color: palette.muted,
-          fontSize: 11,
+          fontSize: 13,
           lineHeight: 16,
           textAlign: 'center',
           marginTop: -2,
@@ -151,31 +147,22 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
           Nét vẽ chuyển từ SVG <Text
             accessibilityRole="link"
             onPress={() => { if (referenceSource.dataset_uri) void Linking.openURL(referenceSource.dataset_uri); }}
-            style={{ color: palette.blue, textDecorationLine: 'underline' }}
+            style={{ color: palette.violet, textDecorationLine: 'underline' }}
           >{referenceSource.dataset_name}</Text>
           {' · Màu gốc: '}
           <Text
             accessibilityRole="link"
             onPress={() => { if (referenceSource.dataset_uri) void Linking.openURL(referenceSource.dataset_uri); }}
-            style={{ color: palette.blue, textDecorationLine: 'underline' }}
+            style={{ color: palette.violet, textDecorationLine: 'underline' }}
           >{referenceSource.dataset_name}</Text>
           {' · '}
           <Text
             accessibilityRole="link"
             onPress={() => { void Linking.openURL(referenceSource.license_uri); }}
-            style={{ color: palette.blue, textDecorationLine: 'underline' }}
+            style={{ color: palette.violet, textDecorationLine: 'underline' }}
           >{referenceSource.license_id === 'CC-BY-SA-4.0' ? 'CC BY-SA 4.0' : referenceSource.license_id}</Text>
         </Text> : null}
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <SecondaryButton variant="creative" label="Bước trước" disabled={stageIndex === 0} onPress={() => setStageIndex((index) => Math.max(0, index - 1))} />
-          {stageIndex < stageCount - 1
-            ? <PrimaryButton variant="creative" label="Bước tiếp" onPress={() => setStageIndex((index) => Math.min(stageCount - 1, index + 1))} />
-            : <PrimaryButton variant="creative" label={isDraft && !draftAccepted ? 'Duyệt · cho trẻ xem' : 'Xong · chụp tranh'} onPress={() => {
-              if (isDraft && !draftAccepted) setDraftAccepted(true);
-              else props.onSkip();
-            }} />}
-        </View>
-      </Card> : <Card variant="creative">
+      </Card> : <Card>
         <Text style={{ color: palette.ink, fontSize: 17, fontWeight: '800' }}>
           {props.busy
             ? 'Đang tìm hướng dẫn…'
@@ -185,7 +172,7 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
         </Text>
         <Text style={{ color: palette.muted, lineHeight: 21, marginTop: 8 }}>
           {!props.catalogChecked
-            ? 'Ưu tiên mẫu SVG đã được duyệt. Bạn vẫn có thể bỏ qua và chụp tranh.'
+            ? 'Bạn vẫn có thể bỏ qua và chụp tranh.'
             : props.error
               ? 'Thư viện chưa phản hồi. Bạn có thể thử tạo gợi ý nét vẽ hoặc bỏ qua để chụp tranh.'
             : props.topic
@@ -193,12 +180,11 @@ export function SketchGuideScreen(props: Props): React.JSX.Element {
               : 'Chọn chủ đề trước nếu muốn tạo gợi ý nét vẽ.'}
         </Text>
         {!props.catalogChecked
-          ? <PrimaryButton variant="creative" label="Tìm mẫu đã duyệt" busy={props.busy} onPress={props.onFindCatalog} />
+          ? <PrimaryButton label="Tìm mẫu đã duyệt" busy={props.busy} onPress={props.onFindCatalog} />
           : props.topic && !props.draft
-            ? <PrimaryButton variant="creative" label="Tạo gợi ý nét vẽ" busy={props.busy} onPress={props.onGenerateDraft} />
+            ? <PrimaryButton label="Tạo gợi ý nét vẽ" busy={props.busy} onPress={props.onGenerateDraft} />
             : null}
       </Card>}
-      <SecondaryButton variant="creative" label="Bỏ qua · chụp tranh" onPress={props.onSkip} />
     </ScreenFrame>
   );
 }

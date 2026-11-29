@@ -60,7 +60,7 @@ describe('terminal drawing failure recovery', () => {
   it('shows server drawing errors and allows status/close actions without a local photo after resume', () => {
     const screen = readFileSync(new URL('../src/parent/presentation/screens/CaptureScreen.tsx', import.meta.url), 'utf8');
     const route = readFileSync(new URL('../src/parent/presentation/ParentExpoApp.tsx', import.meta.url), 'utf8');
-    expect(screen).toContain('flowError ? <Notice variant="creative" text={flowError}');
+    expect(screen).toContain('flowError ? <Notice text={flowError}');
     expect(screen).toContain("runExists && !photo ? 'Kiểm tra trạng thái buổi học'");
     expect(route).toContain('flowError={parent.error}');
     expect(route).toContain("analysisFailed={parent.contextRun?.run_state === 'INPUT_REVIEW'");

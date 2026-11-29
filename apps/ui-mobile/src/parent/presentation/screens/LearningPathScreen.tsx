@@ -1,36 +1,42 @@
 import React from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Text, View } from 'react-native';
-import { Card, PrimaryButton, ScreenFrame, SecondaryButton, palette } from '../components/ui';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Notice, ScreenFrame, palette, radius } from '../components/ui';
 
 type Props = { error: string; onTopic: () => void; onLesson: () => void; onBack: () => void };
 
 export function LearningPathScreen({ error, onTopic, onLesson, onBack }: Props): React.JSX.Element {
-  return <ScreenFrame title="Bắt đầu buổi học" subtitle="Chọn cách cùng bé khám phá hôm nay." onBack={onBack} visualTone="creative">
-    {error ? <Card style={{ borderColor: '#F2C6C6' }}><Text style={{ color: '#9B2C2C', lineHeight: 20 }}>{error}</Text></Card> : null}
-    <Card variant="creative" style={{ gap: 12, padding: 16 }}>
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-        <View style={{ alignItems: 'center', justifyContent: 'center', width: 44, height: 44, borderRadius: 15, backgroundColor: '#F1E7FF' }}>
-          <Ionicons name="color-palette-outline" size={24} color={palette.creativePrimary} accessible={false} />
-        </View>
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ color: palette.creativeInk, fontSize: 17, fontWeight: '800' }}>Theo chủ đề</Text>
-          <Text style={{ color: palette.creativeMuted, fontSize: 13, lineHeight: 19 }}>Chọn chủ đề, rồi chọn điều bé muốn vẽ.</Text>
-        </View>
-      </View>
-      <PrimaryButton variant="creative" label="Khám phá chủ đề" onPress={onTopic} />
-    </Card>
-    <Card variant="creative" style={{ gap: 12, padding: 16 }}>
-      <View style={{ alignItems: 'center', flexDirection: 'row', gap: 12 }}>
-        <View style={{ alignItems: 'center', justifyContent: 'center', width: 44, height: 44, borderRadius: 15, backgroundColor: '#FFF0D9' }}>
-          <Ionicons name="book-outline" size={23} color="#B46A00" accessible={false} />
-        </View>
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ color: palette.creativeInk, fontSize: 17, fontWeight: '800' }}>Theo bài giảng</Text>
-          <Text style={{ color: palette.creativeMuted, fontSize: 13, lineHeight: 19 }}>Dùng bài công khai hoặc được chia sẻ với gia đình.</Text>
-        </View>
-      </View>
-      <SecondaryButton variant="creative" label="Chọn bài giảng" onPress={onLesson} />
-    </Card>
+  return <ScreenFrame title="Bắt đầu buổi học" onBack={onBack}>
+    {error ? <Notice text={error} tone="error" /> : null}
+    <PathTile icon="color-palette-outline" label="Theo chủ đề" spoken="Khám phá chủ đề" onPress={onTopic} />
+    <PathTile icon="book-outline" label="Theo bài giảng" spoken="Chọn bài giảng" onPress={onLesson} />
   </ScreenFrame>;
 }
+
+/** One way to start: the whole tile is the control. */
+function PathTile({ icon, label, spoken, onPress }: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  spoken: string;
+  onPress: () => void;
+}): React.JSX.Element {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={spoken}
+      onPress={onPress}
+      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+    >
+      <View style={styles.icon}><Ionicons name={icon} size={30} color={palette.violet} accessible={false} /></View>
+      <Text style={styles.label}>{label}</Text>
+      <Ionicons name="chevron-forward" size={22} color={palette.violet} accessible={false} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  tile: { minHeight: 128, flexDirection: 'row', alignItems: 'center', gap: 16, padding: 20, borderRadius: radius.m, backgroundColor: palette.white },
+  pressed: { backgroundColor: palette.lavender },
+  icon: { width: 64, height: 64, borderRadius: radius.full, backgroundColor: palette.lavender, alignItems: 'center', justifyContent: 'center' },
+  label: { flex: 1, minWidth: 0, color: palette.ink, fontSize: 18, lineHeight: 24, fontWeight: '800' },
+});

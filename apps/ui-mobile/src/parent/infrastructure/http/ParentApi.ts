@@ -320,6 +320,12 @@ export class ParentApi implements ParentApiPort {
     ).then(liveRunOrLifecycleError);
   }
 
+  /** FEAT-099: the pictures of one story revision's scenes; an empty list when there are none. */
+  getSceneStillsV1(runId: string, revisionId: string) {
+    const query = new URLSearchParams({ story_revision_id: revisionId });
+    return this.request<unknown>(`/api/parent/v1/ai/story-runs/${encodeURIComponent(runId)}/scene-stills?${query.toString()}`, 'GET', undefined, 60_000);
+  }
+
   /** FEAT-081 C3b: the caller's run history, 25 per page, newest first (summary only). */
   listStoryRuns(profileId?: string, cursor?: string | null) {
     const query = new URLSearchParams({ limit: '25' });
@@ -613,12 +619,11 @@ export class ParentApi implements ParentApiPort {
     );
   }
 
-  generateSketchGuide(topic: string, intendedSubject?: string, difficulty: 'beginner' | 'simple' = 'beginner') {
+  generateSketchGuide(topic: string, intendedSubject?: string) {
     return this.request<SvgTopicStrokeGuideDraftV1>('/api/parent/v1/ai/sketch-guides', 'POST', {
       contract: 'SvgTopicStrokeGuideRequestV1',
       topic,
       intended_subject: intendedSubject,
-      difficulty,
     }, 60_000);
   }
 

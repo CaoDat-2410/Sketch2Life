@@ -39,12 +39,14 @@ import { ProfileFormScreen } from './screens/ProfileFormScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { ProfileSharingScreen } from './screens/ProfileSharingScreen';
+import type { SceneStills } from '../domain/sceneStills';
 import { StoryScreen } from './screens/StoryScreen';
 import { StoryHistoryScreen } from './screens/StoryHistoryScreen';
 import { QuotaScreen } from './screens/QuotaScreen';
 import { TopicScreen } from './screens/TopicScreen';
 import { UnderstandingScreen } from './screens/UnderstandingScreen';
 import { Notice, palette, ScreenFrame } from './components/ui';
+import { useAppBack } from './components/useHardwareBack';
 
 type Props = { application: ParentApplicationModule };
 
@@ -67,6 +69,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   const [historyReturnStep, setHistoryReturnStep] = React.useState<'home' | 'profile'>('profile');
   const [pendingCaptureSource, setPendingCaptureSource] = React.useState<'camera' | 'gallery' | null>(null);
   const [drawingGuideEntryRequested, setDrawingGuideEntryRequested] = React.useState(false);
+  useAppBack(parent.step, () => parent.setStep('home'));
 
   // The history screen is reached from the tab bar, the profile, the story and the video screens: load it on arrival.
   React.useEffect(() => {
@@ -178,7 +181,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   if (parent.bootstrapBusy) {
     return <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={{ flex: 1, backgroundColor: palette.background, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-      <ActivityIndicator color={palette.blue} />
+      <ActivityIndicator color={palette.violet} />
       <Text style={{ color: palette.muted }}>Đang tải hồ sơ và quyền xử lý…</Text>
     </SafeAreaView>;
   }
@@ -249,6 +252,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   if (parent.step === 'lesson-library') {
     return mainSection('lessons', <LessonGalleryScreen
+      onRetry={() => navigateMainTab('lessons')}
       mode="gallery"
       lessons={parent.lessons}
       selectedLesson={parent.galleryLesson}
@@ -345,7 +349,8 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   />);
 
   return <View style={{ flex: 1 }}>
-    {renderLearningStep(parent, platform, pendingCaptureSource, () => setPendingCaptureSource(null))}
+    {renderLearningStep(parent, platform, pendingCaptureSource, () => setPendingCaptureSource(null),
+      (revisionId) => application.learning.getSceneStillsV1(parent.contextRun?.run_id ?? '', revisionId))}
     <VideoWatcher run={parent.contextRun} onVideoStep={parent.step === 'video'} onOpenVideo={() => parent.setStep('video')} onPoll={() => void parent.pollVideoQuietly()} />
   </View>;
 }
@@ -355,9 +360,9 @@ function renderLearningStep(
   platform: ReturnType<typeof useParentPlatformController>,
   pendingCaptureSource: 'camera' | 'gallery' | null,
   clearPendingCaptureIntent: () => void,
+  loadStills: (revisionId: string) => Promise<SceneStills>,
 ): React.JSX.Element {
   const step: AppStep = parent.step;
-  const stepLabel = (number: number): string => `${number} / 8`;
   const lessonPin = lessonVersionPinFromDetail(parent.lesson);
   const canOpenGuide = canBeginContextStep({
     profileId: parent.profile?.profile_id ?? '', topic: parent.topic, adultIdea: parent.idea, lessonPin,
@@ -397,7 +402,6 @@ function renderLearningStep(
     loading={parent.topicSuggestionBusy}
     error={parent.topicSuggestionError}
     canContinue={parent.topic.trim().length >= 2 && !parent.topicSuggestionBusy && !parent.subjectSuggestionBusy}
-    stepLabel={stepLabel(1)}
     onSelect={parent.selectTopicCard}
     onTopic={parent.setCustomTopic}
     onRefresh={() => void parent.refreshTopicSuggestions()}
@@ -435,7 +439,6 @@ function renderLearningStep(
     guideBusy={parent.guideBusy}
     guideError={parent.guideError}
     lesson={parent.lesson}
-    stepLabel={stepLabel(2)}
     canContinue={canOpenGuide}
     error={parent.error}
     onIdea={parent.setIdea}
@@ -450,8 +453,6 @@ function renderLearningStep(
     topic={parent.topic}
     layout={null}
     draft={parent.guideDraft}
-    level={parent.guideLevel}
-    onLevelChange={(level) => void parent.createGuide(level)}
     catalogChecked
     busy={parent.guideBusy}
     error={parent.guideError}
@@ -462,7 +463,6 @@ function renderLearningStep(
   />;
   if (step === 'drawing-guide' && parent.lesson) return <DrawingGuideScreen
     lesson={parent.lesson}
-    stepLabel={stepLabel(3)}
     currentIndex={parent.drawingGuideIndex}
     onIndexChange={parent.setDrawingGuideIndex}
     onContinue={parent.openContextReview}
@@ -481,7 +481,6 @@ function renderLearningStep(
   if (step === 'context') return <ContextScreen
     profile={parent.profile}
     contextRun={parent.contextRun}
-    stepLabel={stepLabel(6)}
     busy={parent.busy === 'context-create' || parent.busy === 'context-confirmation'}
     confirmed={parent.contextConfirmed}
     error={parent.error}
@@ -492,7 +491,6 @@ function renderLearningStep(
   />;
   if (step === 'capture') return <CaptureScreen
     photo={parent.photo}
-    stepLabel={stepLabel(4)}
     canAnalyze={canAnalyze}
     analysisBusy={parent.busy === 'context-create' || parent.busy === 'understanding'}
     closingRun={parent.busy === 'close-unresolved-run'}
@@ -510,7 +508,6 @@ function renderLearningStep(
   />;
   if (step === 'understanding' && parent.candidate) return <UnderstandingScreen
     candidate={parent.candidate}
-    stepLabel={stepLabel(5)}
     subject={parent.subject}
     busy={parent.busy === 'subject'}
     error={parent.error}
@@ -525,7 +522,6 @@ function renderLearningStep(
     onBack={() => parent.leaveWait('capture')}
   />;
   if (step === 'activity') return <ActivityScreen
-    stepLabel={stepLabel(7)}
     topic={parent.topic}
     subject={parent.subject}
     activities={parent.activitySuggestions}
@@ -541,7 +537,6 @@ function renderLearningStep(
     onBack={() => parent.setStep(parent.contextRun?.context_confirmed ? 'context' : 'understanding')}
   />;
   if (step === 'transcript') return <TranscriptReviewScreen
-    stepLabel={stepLabel(5)}
     transcript={parent.transcript}
     waiting={parent.transcriptWaiting}
     text={parent.transcriptText}
@@ -554,7 +549,6 @@ function renderLearningStep(
     onBack={() => parent.leaveWait('capture')}
   />;
   if (step === 'video') return <VideoScreen
-    stepLabel={stepLabel(8)}
     panel={parent.videoPanel}
     runId={parent.contextRun?.run_id ?? null}
     activity={parent.contextRun?.main_activity?.selected ?? null}
@@ -577,7 +571,7 @@ function renderLearningStep(
     onBack={() => parent.leaveWait(parent.videoBackStep)}
   />;
   if (step === 'story') return <StoryScreen
-    stepLabel={stepLabel(8)}
+    loadStills={loadStills}
     story={parent.story}
     storyReady={storyReady}
     blockedReason={storyBlockedReason}
@@ -611,7 +605,7 @@ function renderLearningStep(
     onResumeActiveRun={parent.resumeActiveRun}
   />;
 
-  return <ScreenFrame title="Không thể mở bước này" subtitle="Dữ liệu buổi học chưa đủ để tiếp tục." onBack={parent.backToProfile}>
-    <Notice text={parent.error || 'Tải lại hồ sơ rồi thử lại.'} tone="error" />
+  return <ScreenFrame title="Không thể mở bước này" onBack={parent.backToProfile}>
+    <Notice text={parent.error || 'Dữ liệu buổi học chưa đủ. Tải lại hồ sơ rồi thử lại.'} tone="error" />
   </ScreenFrame>;
 }

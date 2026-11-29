@@ -1,3 +1,4 @@
+import { parseSceneStills, type SceneStills } from '../../domain/sceneStills';
 import { createParentActionIdentity } from '../ports/ParentPorts';
 import type {
   ParentActionIdentity,
@@ -60,8 +61,8 @@ export class ParentLearningUseCases {
   validateCustomSubject(input: { topicId: string; topic: string; subject: string }): Promise<ParentCustomSubjectValidationV1> {
     return this.api.validateCustomSubject(input);
   }
-  generateSketchGuide(topic: string, intendedSubject?: string, difficulty?: 'beginner' | 'simple') {
-    return this.api.generateSketchGuide(topic, intendedSubject, difficulty);
+  generateSketchGuide(topic: string, intendedSubject?: string) {
+    return this.api.generateSketchGuide(topic, intendedSubject);
   }
   async createRunBeforeDrawingV1(input: {
     profileId: string;
@@ -414,6 +415,16 @@ export class ParentLearningUseCases {
 
   /** T-1c: the stream address and headers for a native player; the grant is a secret and is never stored. */
   openPlaybackV1(runId: string) { return this.api.openPlaybackV1(runId); }
+
+  /** FEAT-099: pictures only help the adult read the script, so a failure shows none. */
+  async getSceneStillsV1(runId: string, revisionId: string): Promise<SceneStills> {
+    if (!runId) return {};
+    try {
+      return parseSceneStills(await this.api.getSceneStillsV1(runId, revisionId), revisionId);
+    } catch {
+      return {};
+    }
+  }
 
   private requireUploads(): ParentUploadPort {
     if (!this.uploads) throw new ParentApplicationError('CAPABILITY_UNAVAILABLE', 'Tải tệp lên chưa sẵn sàng.');

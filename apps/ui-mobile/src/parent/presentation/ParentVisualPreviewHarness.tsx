@@ -364,7 +364,7 @@ function CapturePreviewScreen({ state }: { state: CapturePreviewState }): React.
   const cameraDenied = state === 'camera-denied';
 
   return (
-    <ScreenFrame title="Chụp hoặc chọn tranh" subtitle="Ảnh tranh giấy là bắt buộc." step="4 / 8" onBack={ignoreAction}>
+    <ScreenFrame title="Chụp hoặc chọn tranh" onBack={ignoreAction}>
       <Card style={styles.capturePreviewCard}>
         <Text style={styles.capturePreviewRequired}>BẮT BUỘC</Text>
         {cameraDenied ? <Notice text="Camera chưa được cấp quyền. Vẫn có thể chọn tranh từ thư viện." tone="error" /> : null}
@@ -431,7 +431,6 @@ function UnderstandingPreview(): React.JSX.Element {
   const [roles, setRoles] = useState(() => initialSubjectRoles(previewCandidate));
   return <UnderstandingScreen
     candidate={previewCandidate}
-    stepLabel="5 / 8"
     subject={subject}
     busy={false}
     error=""
@@ -571,7 +570,6 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       loading={false}
       error=""
       canContinue
-      stepLabel="1 / 8"
       onSelect={ignoreAction}
       onTopic={ignoreAction}
       onRefresh={ignoreAction}
@@ -588,7 +586,6 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       guideBusy={false}
       guideError=""
       lesson={null}
-      stepLabel="2 / 8"
       canContinue={false}
       error=""
       onIdea={ignoreAction}
@@ -599,17 +596,16 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onContinue={ignoreAction}
       onBack={ignoreAction}
     />,
-    guide: <DrawingGuideScreen lesson={previewLesson} stepLabel="3 / 8" currentIndex={1} onIndexChange={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    guide: <DrawingGuideScreen lesson={previewLesson} currentIndex={1} onIndexChange={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
     capture: <CapturePreviewScreen state="empty" />,
     'capture-denied': <CapturePreviewScreen state="camera-denied" />,
     'capture-selected': <CapturePreviewScreen state="photo-selected" />,
-    transcript: <TranscriptReviewScreen stepLabel="5 / 8" transcript={previewTranscript} waiting={false} text="" edited={false} busy={false} error="" onText={ignoreAction} onConfirm={ignoreAction} onRefresh={ignoreAction} onBack={ignoreAction} />,
+    transcript: <TranscriptReviewScreen transcript={previewTranscript} waiting={false} text="" edited={false} busy={false} error="" onText={ignoreAction} onConfirm={ignoreAction} onRefresh={ignoreAction} onBack={ignoreAction} />,
     understanding: <UnderstandingPreview />,
-    'context-before': <ContextScreen profile={previewProfile} contextRun={null} stepLabel="6 / 8" busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
-    'context-after': <ContextScreen profile={previewProfile} contextRun={previewContextRun} stepLabel="6 / 8" busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
-    activity: <ActivityScreen stepLabel="7 / 8" topic="Khu vườn" subject="Một chú bướm" activities={previewActivityList} selectedIndex={0} loading={false} saving={false} attempted={false} error="" onRetry={ignoreAction} onSelect={ignoreAction} onContinue={ignoreAction} onCancel={ignoreAction} onBack={ignoreAction} />,
+    'context-before': <ContextScreen profile={previewProfile} contextRun={null} busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    'context-after': <ContextScreen profile={previewProfile} contextRun={previewContextRun} busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    activity: <ActivityScreen topic="Khu vườn" subject="Một chú bướm" activities={previewActivityList} selectedIndex={0} loading={false} saving={false} attempted={false} error="" onRetry={ignoreAction} onSelect={ignoreAction} onContinue={ignoreAction} onCancel={ignoreAction} onBack={ignoreAction} />,
     story: <StoryScreen
-      stepLabel="8 / 8"
       story={previewStory}
       storyReady
       blockedReason="Mô phỏng · lựa chọn hoạt động chưa được lưu."
@@ -683,16 +679,16 @@ const styles = StyleSheet.create({
   marker: { color: palette.ink, fontSize: 9, lineHeight: 12, fontWeight: '900', letterSpacing: 0.3, flexShrink: 1 },
   tabStrip: { height: 56, maxHeight: 56, flexGrow: 0, flexShrink: 0 },
   tabList: { minHeight: 56, maxHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  tab: { minHeight: 44, justifyContent: 'center', borderWidth: 1.5, borderColor: palette.outline, borderRadius: 999, paddingHorizontal: 12, backgroundColor: palette.white },
-  selectedTab: { borderWidth: 2, backgroundColor: palette.butter },
+  tab: { minHeight: 44, justifyContent: 'center', borderWidth: 1.5, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 12, backgroundColor: palette.white },
+  selectedTab: { borderWidth: 2, backgroundColor: palette.lavender },
   pressedTab: { opacity: 0.78 },
   tabText: { color: palette.muted, fontSize: 10, lineHeight: 14, fontWeight: '700' },
   selectedTabText: { color: palette.ink },
   screenContent: { flex: 1, minHeight: 0, backgroundColor: palette.background },
   bottomBarPreview: { flex: 1, justifyContent: 'flex-end', backgroundColor: palette.background },
   capturePreviewCard: { backgroundColor: palette.white, gap: 12, minWidth: 0 },
-  capturePreviewRequired: { alignSelf: 'flex-start', minHeight: 24, textAlignVertical: 'center', color: palette.ink, fontSize: 9, lineHeight: 13, fontWeight: '800', borderWidth: 1, borderColor: palette.outline, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
-  capturePreviewImageFrame: { width: '100%', aspectRatio: 280 / 190, minHeight: 190, borderRadius: 15, backgroundColor: palette.background, borderWidth: 1.5, borderColor: palette.outline, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  capturePreviewRequired: { alignSelf: 'flex-start', minHeight: 24, textAlignVertical: 'center', color: palette.ink, fontSize: 9, lineHeight: 13, fontWeight: '800', borderWidth: 1, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  capturePreviewImageFrame: { width: '100%', aspectRatio: 280 / 190, minHeight: 190, borderRadius: 15, backgroundColor: palette.background, borderWidth: 1.5, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   capturePreviewEmptyText: { color: palette.muted, fontSize: 12, lineHeight: 17, textAlign: 'center', minWidth: 0, flexShrink: 1 },
   capturePreviewSimulationLabel: { color: palette.muted, fontSize: 10, lineHeight: 14, textAlign: 'center', minWidth: 0, flexShrink: 1 },
 });

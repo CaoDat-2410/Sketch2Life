@@ -97,9 +97,9 @@ export function ProgressiveSvgGuide({
     width: '100%' as const,
     aspectRatio: 1,
     overflow: 'hidden' as const,
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E7ECF3',
+    borderColor: '#EDE4F5',
     backgroundColor: '#fff',
   };
   const guideImage = (
@@ -239,13 +239,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   replayLabel: {
-    color: '#3867F6',
-    fontSize: 14,
+    color: '#7435D5',
+    fontSize: 15,
     fontWeight: '800',
   },
   figureLabel: {
-    color: '#546174',
-    fontSize: 12,
+    color: '#70667C',
+    fontSize: 13,
     fontWeight: '800',
     marginBottom: 7,
     textAlign: 'center',

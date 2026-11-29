@@ -63,6 +63,7 @@ export interface ParentApplicationModule {
     | 'markVideoUnsuitableV1'
     | 'completeRunV1'
     | 'openPlaybackV1'
+    | 'getSceneStillsV1'
     | 'listTopicSuggestions'
     | 'listDrawingSubjectSuggestions'
     | 'validateCustomSubject'

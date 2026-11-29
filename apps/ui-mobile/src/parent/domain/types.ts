@@ -278,11 +278,19 @@ export type ParentLessonDeliveryPage = {
   next_cursor: string | null;
 };
 
+/** FEAT-101: the page a looked-up point was taken from. */
+export type StoryFactSource = { point: string; title: string; url: string };
+
+/** FEAT-101: what the AI review still doubts about one scene. */
+export type StoryReviewDoubt = { scene_index: number; flags: Array<'AGE' | 'NEW_CLAIM' | 'PICTURE' | 'SAFETY'> };
+
 /** FEAT-094: what the child learns from a story, and how far a person had checked those facts. */
 export type StoryLearning = {
-  fact_source: 'CARD' | 'LESSON' | 'AI_DRAFT';
+  fact_source: 'CARD' | 'LESSON' | 'AI_DRAFT' | 'CHECKED' | 'OBSERVATION';
   verified: boolean;
   points: string[];
+  sources?: StoryFactSource[];
+  review?: StoryReviewDoubt[];
 };
 
 export type StoryDraft = {

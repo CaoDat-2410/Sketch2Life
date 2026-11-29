@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { learningNote } from '../../domain/storyDraft';
+import type { SceneStills } from '../../domain/sceneStills';
+import { learningNote, reviewNotes } from '../../domain/storyDraft';
 import type { StoryDraft, StoryLearning } from '../../domain/types';
-import { Card, Field, Notice, PrimaryButton, SecondaryButton, ScreenFrame, SectionTitle, palette } from '../components/ui';
+import { Card, Field, IconButton, Notice, PrimaryButton, SecondaryButton, ScreenFrame, SectionTitle, palette, radius } from '../components/ui';
 
 type Props = {
-  stepLabel: string;
   story: StoryDraft | null;
   storyReady: boolean;
   blockedReason: string;
@@ -36,235 +36,233 @@ type Props = {
   generating?: boolean;
   onOpenHistory: () => void;
   onBack: () => void;
+  /** FEAT-099: pictures of the script's scenes, when the server draws them. */
+  loadStills?: (revisionId: string) => Promise<SceneStills>;
 };
 
 export function StoryScreen(props: Props): React.JSX.Element {
-  const [detailsVisible, setDetailsVisible] = useState(false);
+  const [rewriteOpen, setRewriteOpen] = useState(false);
+  const [stills, setStills] = useState<SceneStills>({});
+  const pictured = props.story?.learning ? props.story.revisionId : undefined;
+
+  useEffect(() => {
+    setStills({});
+    if (!pictured || !props.loadStills) return undefined;
+    let current = true;
+    props.loadStills(pictured).then((found) => { if (current) setStills(found); }, () => undefined);
+    return () => { current = false; };
+    // Asked once per revision; the loader is a new function on every render.
+  }, [pictured]);
+
+  const canRevise = Boolean(props.story) && !props.onlyCancel && (!props.confirmed || props.confirmationRequired);
+  const unconfirmed = !props.confirmed || props.confirmationRequired;
+  // After an unusable video the parent comes here to change the story, so the field starts open.
+  const rewriteShown = canRevise && (rewriteOpen || props.rewriteAfterVideo || !unconfirmed);
+  const canOpenVideo = Boolean(props.story) && props.confirmed && !props.confirmationRequired && !props.onlyCancel;
 
   return (
-    <ScreenFrame
-      title="Câu chuyện của bé"
-      subtitle="Cùng xem lại câu chuyện từ bức tranh."
-      step={props.stepLabel}
+    <ScreenFrame stage={2}
+      title="Truyện của bé"
       onBack={props.onBack}
-      visualTone="creative"
-    >
-      {!props.storyReady ? (
-        <Notice variant="creative" text={props.blockedReason} tone="warning" />
-      ) : null}
-      {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
-      {props.rewriting ? <Notice variant="creative" text="Đang viết lại câu chuyện. Câu chuyện hiện tại vẫn được giữ cho đến khi bản mới sẵn sàng." tone="info" /> : null}
-      {props.rewriteNotice ? <Notice variant="creative" text={props.rewriteNotice} tone="warning" /> : null}
-
-      {!props.story && props.generating ? (
-        <Card variant="creative" style={styles.generationCard}>
-          <ActivityIndicator color={palette.creativePrimary} />
-          <View style={styles.generationCopy}>
-            <Text style={styles.eyebrow}>TỪ BỨC TRANH CỦA BÉ</Text>
-            <SectionTitle variant="creative">Đang viết câu chuyện</SectionTitle>
-            <Text style={styles.bodyText}>Câu chuyện sẽ hiện ra ngay tại đây, thường trong khoảng một phút.</Text>
+      footer={props.story && (canRevise || canOpenVideo) ? <>
+        {rewriteShown && props.rewritesLeft > 0 ? (
+          <View style={styles.revision}>
+            <Field
+              label={`Muốn đổi gì · còn ${props.rewritesLeft} lần`}
+              value={props.rewriteInstruction}
+              onChangeText={props.onRewriteInstruction}
+              placeholder="Ví dụ: thêm một người bạn mới"
+              multiline
+              editable={props.storyReady && !props.busy}
+            />
+            <SecondaryButton
+              label="Viết lại câu chuyện"
+              disabled={!props.storyReady || !props.rewriteInstruction.trim() || props.busy}
+              onPress={props.onRewrite}
+            />
           </View>
-        </Card>
-      ) : !props.story ? (
-        <Card variant="creative" style={styles.generationCard}>
-          <View style={styles.generationCopy}>
-            <Text style={styles.eyebrow}>TỪ BỨC TRANH CỦA BÉ</Text>
-            <SectionTitle variant="creative">Chưa có câu chuyện để xem</SectionTitle>
-            <Text style={styles.bodyText}>Kiểm tra trạng thái buổi học hoặc mở lịch sử. Không gửi lại yêu cầu tạo câu chuyện.</Text>
-          </View>
-          {props.attempted ? <Notice variant="creative" text="Không gửi lại yêu cầu tạo câu chuyện. Hãy kiểm tra trạng thái buổi học." tone="warning" /> : null}
-          <SecondaryButton variant="creative" label="Kiểm tra trạng thái" disabled={props.busy} onPress={props.onRefresh} />
-          <SecondaryButton variant="creative" label="Mở lịch sử buổi học" disabled={props.busy} onPress={props.onOpenHistory} />
-        </Card>
-      ) : (
-        <>
-          <Card variant="creative" style={styles.storyCard}>
-            <View style={styles.storyHeading}>
-              <View style={styles.storyIcon}>
-                <Ionicons name="book-outline" size={21} color={palette.creativePrimary} />
-              </View>
-              <View style={styles.storyHeadingCopy}>
-                <Text style={styles.eyebrow}>{props.confirmed ? 'ĐÃ XÁC NHẬN' : 'BẢN NHÁP'} · {storyLanguageLabel(props.story.language)}</Text>
-                <Text style={styles.storyTitle}>{props.story.title}</Text>
-              </View>
-            </View>
-            {props.story.learning ? (
-              // FEAT-094: a learning script is confirmed line by line: exactly these words are spoken in the video.
-              <View style={styles.storySection}>
-                <Text style={styles.scriptHint}>Video sẽ đọc đúng các câu dưới đây.</Text>
-                {props.story.scenes.map((scene) => (
-                  <View key={scene.scene_index} style={styles.scriptLine}>
-                    <View style={styles.sceneNumber}><Text style={styles.sceneNumberText}>{scene.scene_index}</Text></View>
-                    <Text style={styles.scriptText}>{scene.narration}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <View style={styles.storySection}>
-                <Text style={styles.storyBody}>{props.story.story.opening}</Text>
-                <Text style={styles.storyBody}>{props.story.story.middle}</Text>
-                <Text style={styles.storyBody}>{props.story.story.ending}</Text>
-              </View>
-            )}
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={detailsVisible ? 'Ẩn thông tin phiên bản' : 'Xem thông tin phiên bản'}
-              accessibilityState={{ expanded: detailsVisible }}
-              onPress={() => setDetailsVisible((visible) => !visible)}
-              style={styles.detailsToggle}
-            >
-              <Text style={styles.detailsLabel}>Thông tin bản nội dung</Text>
-              <Ionicons name={detailsVisible ? 'chevron-up' : 'chevron-down'} size={16} color={palette.creativePrimary} />
-            </TouchableOpacity>
-            {detailsVisible ? (
-              <View style={styles.metadata}>
-                <Text style={styles.metadataText}>Phiên bản {props.story.revisionNo ?? 'chưa có'}</Text>
-                <Text style={styles.metadataText}>Mã bản: {props.story.revisionId ?? 'chưa có'}</Text>
-                <Text selectable style={styles.metadataText}>SHA-256: {props.story.sha256 ?? 'chưa có'}</Text>
-              </View>
-            ) : null}
-          </Card>
-
-          {props.story.learning ? <LearningPoints learning={props.story.learning} /> : (
-            <Card variant="creative" style={styles.scenesCard}>
-              <SectionTitle variant="creative">Các cảnh trong câu chuyện</SectionTitle>
-              {props.story.scenes.map((scene) => (
-                <View key={scene.scene_index} style={styles.scene}>
-                  <View style={styles.sceneNumber}><Text style={styles.sceneNumberText}>{scene.scene_index}</Text></View>
-                  <View style={styles.sceneCopy}>
-                    <Text style={styles.sceneTitle}>{scene.title}</Text>
-                    <Text style={styles.sceneBody}>{scene.action}</Text>
-                    <Text style={styles.sceneNarration}>{scene.narration}</Text>
-                  </View>
-                </View>
-              ))}
-            </Card>
-          )}
-
-          {!props.onlyCancel && (!props.confirmed || props.confirmationRequired) ? (
-            <Card variant="creative" style={styles.revisionCard}>
-              <SectionTitle variant="creative">Muốn đổi một chi tiết?</SectionTitle>
-              <Text style={styles.bodyText}>{props.rewriteAfterVideo
-                ? 'Video lần trước chưa dùng được. Bạn có thể xác nhận lại câu chuyện này hoặc viết lại.'
-                : 'Thêm gợi ý để tạo bản câu chuyện mới.'}</Text>
-              {props.rewritesLeft > 0 ? (
-                <>
-                  <Field
-                    variant="creative"
-                    label={`Gợi ý viết lại · còn ${props.rewritesLeft}`}
-                    value={props.rewriteInstruction}
-                    onChangeText={props.onRewriteInstruction}
-                    placeholder="Ví dụ: thêm một người bạn mới"
-                    multiline
-                    editable={props.storyReady && !props.busy}
-                  />
-                  <SecondaryButton
-                    variant="creative"
-                    label="Viết lại câu chuyện"
-                    disabled={!props.storyReady || !props.rewriteInstruction.trim() || props.busy}
-                    onPress={props.onRewrite}
-                  />
-                </>
-              ) : <Notice variant="creative" text={props.rewriteAfterVideo ? 'Bạn đã dùng hết số lần viết lại. Bạn có thể dừng buổi học trong lịch sử.' : 'Bạn đã dùng hết số lần viết lại cho câu chuyện này. Hãy xác nhận câu chuyện hiện tại hoặc dừng buổi học.'} tone="info" />}
-              {!props.confirmed || props.confirmationRequired ? (
+        ) : null}
+        {canRevise && unconfirmed ? (
+          <>
+            <Text style={styles.aiNote}>Truyện do AI viết, hãy đọc trước khi xác nhận.</Text>
+            <View style={styles.actions}>
+              <View style={styles.mainAction}>
                 <PrimaryButton
-                  variant="creative"
-                  label={props.rewriteAfterVideo ? 'Xác nhận lại câu chuyện này' : 'Xác nhận câu chuyện này'}
+                  label={props.rewriteAfterVideo ? 'Xác nhận lại truyện' : 'Xác nhận truyện'}
                   busy={props.busy}
                   disabled={!props.storyReady || !props.canConfirm || !props.story.revisionId || !props.story.sha256}
                   onPress={props.onConfirm}
                 />
+              </View>
+              {!props.rewriteAfterVideo && props.rewritesLeft > 0 ? (
+                <IconButton
+                  icon="pencil-outline"
+                  label={`Viết lại câu chuyện, còn ${props.rewritesLeft} lần`}
+                  selected={rewriteOpen}
+                  onPress={() => setRewriteOpen((open) => !open)}
+                />
               ) : null}
-            </Card>
+            </View>
+          </>
+        ) : null}
+        {canOpenVideo ? <PrimaryButton label="Tiếp tục tạo video" disabled={props.busy} onPress={props.onOpenVideo} /> : null}
+      </> : undefined}
+    >
+      {!props.storyReady ? <Notice text={props.blockedReason} tone="warning" /> : null}
+      {props.error ? <Notice text={props.error} tone="error" /> : null}
+      {props.rewriting ? <Notice text="Đang viết lại. Bản hiện tại vẫn được giữ." tone="info" /> : null}
+      {props.rewriteNotice ? <Notice text={props.rewriteNotice} tone="warning" /> : null}
+
+      {!props.story && props.generating ? (
+        <Card style={styles.generationCard}>
+          <ActivityIndicator color={palette.violet} />
+          <SectionTitle>Đang viết truyện</SectionTitle>
+          <Text style={styles.bodyText}>Thường khoảng một phút.</Text>
+        </Card>
+      ) : !props.story ? (
+        <Card style={styles.generationCard}>
+          <SectionTitle>Chưa có truyện để xem</SectionTitle>
+          {props.attempted ? <Notice text="Không gửi lại yêu cầu tạo câu chuyện. Hãy kiểm tra trạng thái buổi học." tone="warning" /> : null}
+          <SecondaryButton label="Kiểm tra trạng thái" disabled={props.busy} onPress={props.onRefresh} />
+          <SecondaryButton label="Mở lịch sử buổi học" disabled={props.busy} onPress={props.onOpenHistory} />
+        </Card>
+      ) : (
+        <>
+          <Text accessibilityRole="header" style={styles.storyTitle}>{props.story.title}</Text>
+          {storyLanguageLabel(props.story.language) !== 'Tiếng Việt' ? <Text style={styles.bodyText}>{storyLanguageLabel(props.story.language)}</Text> : null}
+          {props.story.learning ? (
+            // FEAT-094: a learning script is confirmed line by line: exactly these words are spoken in the video.
+            <>
+              {Object.keys(stills).length > 0 ? <Text style={styles.bodyText}>Hình xem trước chưa chuyển động, chưa có giọng đọc.</Text> : null}
+              {props.story.scenes.map((scene) => (
+                <View key={scene.scene_index} style={styles.scriptScene}>
+                  {stills[scene.scene_index] ? (
+                    <Image
+                      accessibilityLabel={`Hình xem trước cảnh ${scene.scene_index}`}
+                      source={{ uri: stills[scene.scene_index] }}
+                      style={styles.still}
+                      resizeMode="cover"
+                    />
+                  ) : null}
+                  <View style={styles.scriptLine}>
+                    <Text style={styles.sceneNumber}>{scene.scene_index}</Text>
+                    <Text style={styles.scriptText}>{scene.narration}</Text>
+                  </View>
+                </View>
+              ))}
+              <LearningPoints learning={props.story.learning} />
+            </>
           ) : (
             <>
+              <Card>
+                <Text style={styles.scriptText}>{props.story.story.opening}</Text>
+                <Text style={styles.scriptText}>{props.story.story.middle}</Text>
+                <Text style={styles.scriptText}>{props.story.story.ending}</Text>
+              </Card>
+              <Card>
+                <SectionTitle>Các cảnh</SectionTitle>
+                {props.story.scenes.map((scene) => (
+                  <View key={scene.scene_index} style={styles.scene}>
+                    <Text style={styles.sceneNumber}>{scene.scene_index}</Text>
+                    <View style={styles.sceneCopy}>
+                      <Text style={styles.sceneTitle}>{scene.title}</Text>
+                      <Text style={styles.scriptText}>{scene.action}</Text>
+                      <Text style={styles.sceneNarration}>{scene.narration}</Text>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </>
+          )}
+
+          {rewriteShown && props.rewriteAfterVideo ? <Notice text="Video lần trước chưa dùng được. Xác nhận lại truyện hoặc viết lại." tone="warning" /> : null}
+
+          {canRevise && props.rewritesLeft <= 0 ? <Notice text={props.rewriteAfterVideo ? 'Đã hết lượt viết lại. Bạn có thể dừng buổi học trong lịch sử.' : 'Đã hết lượt viết lại. Hãy xác nhận truyện này hoặc dừng buổi học.'} tone="info" /> : null}
+
+          {canRevise ? null : (
+            <>
               {props.onlyCancel
-                ? <Notice variant="creative" text="Đã dùng hết lượt tạo video. Bạn có thể dừng buổi học trong lịch sử." tone="warning" />
-                : <Notice variant="creative" text="Câu chuyện này đã được người lớn xác nhận." tone="success" />}
-              {props.onlyCancel ? <SecondaryButton variant="creative" label="Mở lịch sử buổi học" onPress={props.onOpenHistory} /> : null}
+                ? <Notice text="Đã dùng hết lượt tạo video. Bạn có thể dừng buổi học trong lịch sử." tone="warning" />
+                : <Notice text="Câu chuyện này đã được người lớn xác nhận." tone="success" />}
+              {props.onlyCancel ? <SecondaryButton label="Mở lịch sử buổi học" onPress={props.onOpenHistory} /> : null}
             </>
           )}
         </>
       )}
-
-      {props.story && props.confirmed && !props.confirmationRequired && !props.onlyCancel ? <PrimaryButton variant="creative" label="Tiếp tục tạo video" disabled={props.busy} onPress={props.onOpenVideo} /> : null}
     </ScreenFrame>
   );
 }
 
+/** What the child will learn: the count first, the points with their pages one tap away; doubts always shown. */
 function LearningPoints(props: { learning: StoryLearning }): React.JSX.Element {
+  const [open, setOpen] = useState(false);
   const note = learningNote(props.learning);
+  const doubts = reviewNotes(props.learning);
+  const pageOf = (point: string) => props.learning.sources?.find((page) => page.point === point);
   return (
-    <Card variant="creative" style={styles.scenesCard}>
-      <SectionTitle variant="creative">Con sẽ học được</SectionTitle>
-      {note ? <Notice variant="creative" text={note} tone="warning" /> : null}
-      {props.learning.points.map((point) => (
-        <View key={point} style={styles.pointRow}>
-          <Ionicons name="bulb-outline" size={18} color={palette.creativePrimary} />
-          <Text style={styles.scriptText}>{point}</Text>
-        </View>
-      ))}
-    </Card>
-  );
-}
-
-function StoryIllustration(): React.JSX.Element {
-  return (
-    <View style={styles.illustrationCanvas}>
-      <View style={styles.illustrationGlow} />
-      <View style={styles.bookBack} />
-      <View style={styles.bookPage}>
-        <View style={styles.bookSun} />
-        <View style={styles.bookLineLong} />
-        <View style={styles.bookLineShort} />
-        <View style={styles.bookHill} />
-      </View>
-      <View style={styles.sparkleTop}><Ionicons name="sparkles" size={19} color="#E8A900" /></View>
-      <View style={styles.storyIconTile}><Ionicons name="book" size={29} color="#FFFFFF" /></View>
-    </View>
+    <>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={`Con sẽ học được ${props.learning.points.length} điều`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((shown) => !shown)}
+        style={styles.learnToggle}
+      >
+        <Ionicons name="bulb-outline" size={20} color={palette.violet} />
+        <Text style={styles.learnLabel}>Con sẽ học được</Text>
+        <Text style={styles.learnCount}>{props.learning.points.length}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={palette.violet} />
+      </TouchableOpacity>
+      {open ? (
+        <Card>
+          {props.learning.points.map((point) => {
+            const page = pageOf(point);
+            return (
+              <View key={point}>
+                <Text style={styles.scriptText}>{point}</Text>
+                {page ? (
+                  <TouchableOpacity
+                    accessibilityRole="link"
+                    accessibilityLabel={`Mở trang nguồn ${page.title}`}
+                    onPress={() => { void Linking.openURL(page.url); }}
+                    style={styles.sourceLink}
+                  >
+                    <Text style={styles.sourceLabel}>Nguồn: {page.title} (Wikipedia)</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            );
+          })}
+        </Card>
+      ) : null}
+      {note ? <Notice text={note} tone="warning" /> : null}
+      {doubts.length ? <Notice text={`AI xem lại còn băn khoăn:\n${doubts.join('\n')}`} tone="warning" /> : null}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   generationCard: { gap: 13 },
-  storyArtwork: { width: '100%', aspectRatio: 1.55, borderRadius: 20, overflow: 'hidden' },
-  generationCopy: { gap: 8, paddingHorizontal: 2 },
-  eyebrow: { color: palette.creativePrimary, fontSize: 9, lineHeight: 13, fontWeight: '800', letterSpacing: 0.5 },
-  bodyText: { color: palette.creativeMuted, fontSize: 13, lineHeight: 19 },
-  storyCard: { gap: 13 },
-  storyHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  storyIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: palette.creativeLavender, alignItems: 'center', justifyContent: 'center' },
-  storyHeadingCopy: { flex: 1, minWidth: 0, gap: 4 },
-  storyTitle: { color: palette.creativeInk, fontSize: 19, lineHeight: 25, fontWeight: '800', flexShrink: 1 },
-  storySection: { gap: 11, borderRadius: 17, padding: 13, backgroundColor: '#FBF8FF' },
-  scriptHint: { color: palette.creativeMuted, fontSize: 12, lineHeight: 18 },
-  scriptLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  scriptText: { flex: 1, minWidth: 0, color: palette.creativeInk, fontSize: 15, lineHeight: 23 },
-  pointRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  storyBody: { color: palette.creativeInk, fontSize: 14, lineHeight: 22 },
-  detailsToggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 3 },
-  detailsLabel: { color: palette.creativePrimary, fontSize: 12, lineHeight: 17, fontWeight: '700' },
-  metadata: { gap: 5, padding: 11, borderRadius: 13, backgroundColor: '#F7F0FF' },
-  metadataText: { color: palette.creativeMuted, fontSize: 10, lineHeight: 15 },
-  scenesCard: { gap: 12 },
-  scene: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#EEE5F8' },
-  sceneNumber: { width: 26, height: 26, borderRadius: 9, backgroundColor: palette.creativeLavender, alignItems: 'center', justifyContent: 'center' },
-  sceneNumberText: { color: palette.creativePrimary, fontSize: 11, lineHeight: 15, fontWeight: '800' },
-  sceneCopy: { flex: 1, minWidth: 0, gap: 5 },
-  sceneTitle: { color: palette.creativeInk, fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  sceneBody: { color: palette.creativeInk, fontSize: 12, lineHeight: 17 },
-  sceneNarration: { color: palette.creativeMuted, fontSize: 12, lineHeight: 17, fontStyle: 'italic' },
-  revisionCard: { gap: 12 },
-  illustrationCanvas: { flex: 1, backgroundColor: '#F2E9FF', alignItems: 'center', justifyContent: 'center' },
-  illustrationGlow: { position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: '#E4D2FF', opacity: 0.85 },
-  bookBack: { position: 'absolute', width: 100, height: 112, borderRadius: 12, backgroundColor: '#8D54D8', transform: [{ rotate: '8deg' }], marginLeft: 28, marginTop: 8 },
-  bookPage: { width: 98, height: 108, borderRadius: 10, backgroundColor: '#FFFEFF', borderWidth: 1.5, borderColor: '#DCC8F2', transform: [{ rotate: '-8deg' }], overflow: 'hidden' },
-  bookSun: { position: 'absolute', right: 17, top: 18, width: 15, height: 15, borderRadius: 8, backgroundColor: '#FFD77A' },
-  bookLineLong: { position: 'absolute', top: 50, left: 16, width: 58, height: 5, borderRadius: 3, backgroundColor: '#B79BE5' },
-  bookLineShort: { position: 'absolute', top: 61, left: 16, width: 42, height: 5, borderRadius: 3, backgroundColor: '#D0C0ED' },
-  bookHill: { position: 'absolute', bottom: -17, left: 3, width: 100, height: 46, borderRadius: 30, backgroundColor: '#C5EADD' },
-  sparkleTop: { position: 'absolute', top: '18%', right: '25%' },
-  storyIconTile: { position: 'absolute', right: '26%', bottom: '19%', width: 48, height: 48, borderRadius: 17, backgroundColor: palette.creativePrimary, alignItems: 'center', justifyContent: 'center' },
+  bodyText: { color: palette.muted, fontSize: 13, lineHeight: 19 },
+  storyTitle: { color: palette.ink, fontSize: 18, lineHeight: 24, fontWeight: '800' },
+  scriptScene: { backgroundColor: palette.white, borderRadius: radius.m, overflow: 'hidden' },
+  still: { width: '100%', aspectRatio: 16 / 9 },
+  scriptLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
+  scriptText: { flexShrink: 1, color: palette.ink, fontSize: 15, lineHeight: 22 },
+  scene: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.line },
+  sceneNumber: { color: palette.violet, fontSize: 15, lineHeight: 22, fontWeight: '800' },
+  sceneCopy: { flex: 1, minWidth: 0, gap: 4 },
+  sceneTitle: { color: palette.ink, fontSize: 15, lineHeight: 22, fontWeight: '800' },
+  sceneNarration: { color: palette.muted, fontSize: 13, lineHeight: 19, fontStyle: 'italic' },
+  learnToggle: { minHeight: 48, paddingHorizontal: 14, borderRadius: radius.s, backgroundColor: palette.lavender, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  learnLabel: { flex: 1, color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '700' },
+  learnCount: { color: palette.violet, fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  sourceLink: { minHeight: 44, justifyContent: 'center' },
+  sourceLabel: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  revision: { gap: 8 },
+  aiNote: { color: palette.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mainAction: { flex: 1, minWidth: 0 },
 });
 
 function storyLanguageLabel(language: string): string {

@@ -21,7 +21,7 @@ export function SecondarySubjectRow({ role, onRename, onToggle, onMakeMain }: Pr
         onChangeText={onRename}
         maxLength={100}
         placeholder="Tên vật"
-        placeholderTextColor={palette.creativeMuted}
+        placeholderTextColor={palette.muted}
         style={styles.input}
       />
       <View style={styles.controls}>
@@ -30,7 +30,7 @@ export function SecondarySubjectRow({ role, onRename, onToggle, onMakeMain }: Pr
             accessibilityLabel={`Dùng ${role.label} trong truyện`}
             value={used}
             onValueChange={onToggle}
-            trackColor={{ false: '#D9D2E3', true: palette.creativePrimary }}
+            trackColor={{ false: '#D9D2E3', true: palette.violet }}
           />
           <Text style={styles.switchLabel}>Dùng trong truyện</Text>
         </View>
@@ -48,15 +48,15 @@ export function SecondarySubjectRow({ role, onRename, onToggle, onMakeMain }: Pr
 }
 
 const styles = StyleSheet.create({
-  row: { gap: 8, padding: 12, borderRadius: 16, backgroundColor: '#F8F3FF' },
+  row: { gap: 8, padding: 12, borderRadius: 12, backgroundColor: '#F8F3FF' },
   rowOff: { opacity: 0.7 },
   input: {
-    minHeight: 46, borderRadius: 13, borderWidth: 1.2, borderColor: palette.creativeBorder,
-    backgroundColor: '#fff', paddingHorizontal: 12, color: palette.creativeInk, fontSize: 14,
+    minHeight: 46, borderRadius: 12, borderWidth: 1.2, borderColor: palette.line,
+    backgroundColor: '#fff', paddingHorizontal: 12, color: palette.ink, fontSize: 14,
   },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   switchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  switchLabel: { color: palette.creativeMuted, fontSize: 12, fontWeight: '700' },
-  promote: { minHeight: 44, borderRadius: 13, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFE6FB' },
-  promoteLabel: { color: palette.creativePrimary, fontSize: 12, fontWeight: '800' },
+  switchLabel: { color: palette.muted, fontSize: 13, fontWeight: '700' },
+  promote: { minHeight: 44, borderRadius: 12, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFE6FB' },
+  promoteLabel: { color: palette.violet, fontSize: 13, fontWeight: '800' },
 });
