@@ -10,6 +10,10 @@ import type {
   ParentDrawingCandidateV1,
   ParentGroupInvitation,
   ParentNotification,
+  ParentQuotaInvoice,
+  ParentQuotaPaymentSettings,
+  ParentQuotaProduct,
+  ParentVideoQuota,
   ParentProfileViewV1,
   ParentStoryRunV1,
   ParentActivitySuggestionSetV1,
@@ -37,6 +41,8 @@ import { ProfileScreen } from './screens/ProfileScreen';
 import { ProfileSharingScreen } from './screens/ProfileSharingScreen';
 import { ParentBottomBar } from './screens/ParentBottomBar';
 import { QuotaScreen } from './screens/QuotaScreen';
+import { VideoScreen } from './screens/VideoScreen';
+import type { VideoPanel } from '../application/parentPhaseB';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { StoryHistoryScreen } from './screens/StoryHistoryScreen';
 import { StoryScreen } from './screens/StoryScreen';
@@ -80,6 +86,8 @@ const previewTabs = [
   { id: 'history', label: 'Lịch sử buổi' },
   { id: 'lesson-history', label: 'Bài đã học' },
   { id: 'quota', label: 'Lượt dùng' },
+  { id: 'quota-data', label: 'Lượt dùng · dữ liệu' },
+  { id: 'video-quota', label: 'Video · hết lượt' },
   { id: 'notifications', label: 'Thông báo · khóa' },
   { id: 'notifications-empty', label: 'Thông báo · trống' },
   { id: 'notifications-list', label: 'Thông báo · danh sách' },
@@ -312,6 +320,31 @@ function previewNotificationDate(daysAgo: number, hour: number): string {
   return date.toISOString();
 }
 
+// Made-up quota data: one pending sandbox invoice and one paid one.
+const previewQuota: ParentVideoQuota = {
+  owner_kind: 'PARENT_ACCOUNT', available_units: 4, granted_units: 7, used_units: 3, allocation: null,
+  grants: [
+    { grant_id: 'preview-included', kind: 'INCLUDED', units: 2, used: 2, available: 0, period: '2026-11', expires_at: '2026-11-30T17:00:00Z' },
+    { grant_id: 'preview-top-up', kind: 'TOP_UP', units: 5, used: 1, available: 4, period: null, expires_at: null },
+  ],
+};
+const previewQuotaProducts: ParentQuotaProduct[] = [
+  { product_id: 'preview-product', offer_id: 'preview-offer', version: 1, display_name: 'Gói 5 lượt', offer_kind: 'TOP_UP', cycle_months: null, units: 5, amount_vnd: 249000, active: true },
+];
+const previewQuotaInvoices: ParentQuotaInvoice[] = [
+  { invoice_id: 'preview-invoice-pending', units: 5, amount_vnd: 249000, state: 'PENDING', provider: 'MOMO', payment_mode: 'MANUAL', created_at: '2026-11-29T02:00:00Z', attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: 'https://sandbox.invalid/pay', expires_at: '2099-01-01T00:00:00Z' }] },
+  { invoice_id: 'preview-invoice-paid', units: 5, amount_vnd: 249000, state: 'PAID', provider: 'VNPAY', payment_mode: 'MANUAL', created_at: '2026-11-12T02:00:00Z', attempts: [] },
+];
+const previewPaymentSettings: ParentQuotaPaymentSettings = {
+  real_payments_enabled: true, momo_checkout_enabled: true, vnpay_checkout_enabled: true,
+  momo_sandbox_enabled: true, vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false,
+};
+const previewVideoWithoutUnits: VideoPanel = {
+  headline: 'Sẵn sàng tạo video', detail: null, tone: 'info', inFlight: false, canRequest: true, requiresReason: false,
+  needsScriptReview: false, canPlay: false, canMarkUnsuitable: false, canComplete: false, closed: false,
+  requestsRemaining: 3, scenes: [], postVideoActivities: null, storyConfirmationRequired: false, onlyCancel: false,
+  progress: null, captions: null,
+};
 const previewNotifications: ParentNotification[] = [
   {
     contract: 'NotificationV1',
@@ -633,7 +666,71 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
     handoff: <HandoffScreen storyTitle="Mô phỏng · kịch bản đã xác nhận" events={[]} videoCapability={unavailable('video')} jobStage={{ state: 'unavailable', stage: 'unavailable' }} onResumeActiveRun={ignoreAction} />,
     history: <StoryHistoryScreen capability={unavailable('run-history')} runs={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
     'lesson-history': <LessonHistoryScreen capability={unavailable('lesson-history')} deliveries={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onSubmitFeedback={pendingPreviewAsync} onBack={ignoreAction} />,
-    quota: <QuotaScreen capability={unavailable('quota')} quota={null} loading={false} error="" onLoad={ignoreAction} onBack={ignoreAction} />,
+    quota: <QuotaScreen
+      capability={unavailable('quota')}
+      quota={null}
+      products={[]}
+      invoices={[]}
+      paymentSettings={null}
+      loading={false}
+      checkoutBusy={false}
+      actionInvoiceId=""
+      error=""
+      paymentStatus={null}
+      now={Date.now()}
+      reconcileSecondsRemaining={() => 0}
+      onLoad={ignoreAction}
+      onCheckout={ignoreAction}
+      onResumePayment={ignoreAction}
+      onReconcile={ignoreAction}
+      onCancel={ignoreAction}
+      onBack={ignoreAction}
+    />,
+    'quota-data': <QuotaScreen
+      capability={available('quota')}
+      quota={previewQuota}
+      products={previewQuotaProducts}
+      invoices={previewQuotaInvoices}
+      paymentSettings={previewPaymentSettings}
+      loading={false}
+      checkoutBusy={false}
+      actionInvoiceId=""
+      error=""
+      paymentStatus={null}
+      now={Date.parse('2026-11-29T03:00:00Z')}
+      reconcileSecondsRemaining={() => 0}
+      onLoad={ignoreAction}
+      onCheckout={ignoreAction}
+      onResumePayment={ignoreAction}
+      onReconcile={ignoreAction}
+      onCancel={ignoreAction}
+      onBack={ignoreAction}
+    />,
+    'video-quota': <VideoScreen
+      panel={previewVideoWithoutUnits}
+      busy=""
+      error="Hiện chưa còn lượt tạo video khả dụng. Hãy xem tóm tắt hạn mức hoặc mua thêm lượt."
+      quotaExceeded
+      quotaSummary={{ ...previewQuota, available_units: 0, used_units: 7, grants: previewQuota.grants.map((grant) => ({ ...grant, available: 0, used: grant.units })) }}
+      onOpenQuota={ignoreAction}
+      playback={null}
+      runId={null}
+      activity={null}
+      reason={null}
+      markingUnsuitable={false}
+      onReason={ignoreAction}
+      onRequest={ignoreAction}
+      onPlay={ignoreAction}
+      onPlaybackError={ignoreAction}
+      onStartUnsuitable={ignoreAction}
+      onCancelUnsuitable={ignoreAction}
+      onConfirmUnsuitable={ignoreAction}
+      onComplete={ignoreAction}
+      onBackToStory={ignoreAction}
+      onOpenHistory={ignoreAction}
+      onRefresh={ignoreAction}
+      onBack={ignoreAction}
+    />,
     notifications: <NotificationsScreen capability={unavailable('notifications')} items={[]} unreadCount={null} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,
     'notifications-empty': <NotificationsScreen capability={available('notifications')} items={[]} unreadCount={0} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,
     'notifications-list': <NotificationsScreen capability={available('notifications')} items={previewNotifications} unreadCount={2} loading={false} error="" hasMore onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,

@@ -414,7 +414,11 @@ describe('R1 account and profile boundaries', () => {
     expect(profileControllerSource).not.toMatch(/child_gender|childGender/);
     // FEAT-081 C3b plus goal v3 Phase C T-8a: only confirmed run-history and inbox routes are live.
     expect(new Set(Array.from(platformControllerSource.matchAll(/application\.platform\.(\w+)/g), (match) => match[1])))
-      .toEqual(new Set(['listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead']));
+      .toEqual(new Set([
+        'listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead',
+        'getVideoQuota', 'getQuotaProducts', 'getQuotaInvoices', 'getQuotaPaymentSettings', 'checkoutQuotaProduct',
+        'reconcileQuotaInvoice', 'cancelQuotaInvoice',
+      ]));
     expect(authScreenSource).not.toContain('cause.message');
     expect(profileControllerSource).not.toContain('cause.message');
     expect(platformControllerSource).not.toContain('cause.message');
@@ -445,7 +449,6 @@ describe('R2 backend route boundary', () => {
       { capability: 'profile-sharing', request: () => api.revokeProfileShare('synthetic-profile', 'synthetic-grant') },
       { capability: 'lesson-history', request: () => api.listLessonDeliveries('synthetic-profile') },
       { capability: 'lesson-history', request: () => api.submitLessonFeedback('synthetic-occurrence', 'synthetic-profile', 'synthetic feedback') },
-      { capability: 'quota', request: () => api.getVideoQuota() },
     ];
 
     for (const operation of absentOperations) {
@@ -612,8 +615,8 @@ describe('M3 concept surfaces and truthful capability states', () => {
     expect(storyHistoryScreenSource).toContain("return labels[value] ?? 'Trạng thái chưa xác định'");
     expect(lessonHistoryScreenSource).toContain('title="Bài giáo viên đã dạy"');
     expect(lessonHistoryScreenSource).toContain('deliveryCard: {');
-    expect(quotaScreenSource).toContain('Số lượt sử dụng');
-    expect(quotaScreenSource).toContain('summaryCard: {');
+    expect(quotaScreenSource).toContain('Số dư lượt video');
+    expect(quotaScreenSource).toContain('totalPanel: {');
     expect(notificationsScreenSource).toContain('Đánh dấu đã đọc');
     expect(notificationsScreenSource).toContain('styles.notificationCard, unread ? styles.unreadCard : styles.readCard');
     expect(transcriptReviewSource).toContain('<SectionTitle>Nội dung nhận dạng</SectionTitle>');
@@ -795,7 +798,11 @@ describe('R4 absent delivery and lifecycle contracts', () => {
     expect(parentExpoAppSource).toContain('platform.resetAccountData()');
     expect(platformControllerSource).not.toContain('videoOperationState');
     expect(new Set(Array.from(platformControllerSource.matchAll(/application\.platform\.(\w+)/g), (match) => match[1])))
-      .toEqual(new Set(['listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead']));
+      .toEqual(new Set([
+        'listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead',
+        'getVideoQuota', 'getQuotaProducts', 'getQuotaInvoices', 'getQuotaPaymentSettings', 'checkoutQuotaProduct',
+        'reconcileQuotaInvoice', 'cancelQuotaInvoice',
+      ]));
     expect(jobStageHasNoPercent).toBe(false);
     // The player lives only on the video step and receives headers, never a token in the address.
     expect(storyScreenSource).not.toMatch(/<(?:Video|VideoPlayer|VideoView)\b/);
@@ -826,15 +833,16 @@ describe('R4 absent delivery and lifecycle contracts', () => {
     expect(lessonHistoryScreenSource).toContain('Bài đã dạy chưa khả dụng');
   });
 
-  it('shows only confirmed quota and inbox summaries and provides no purchase action', () => {
+  it('shows the inbox summary, and quota purchase only through the confirmed billing screen', () => {
     expect(parentExpoAppSource).toContain('<QuotaScreen');
     expect(parentExpoAppSource).toContain('<NotificationsScreen');
     expect(parentExpoAppSource).toContain('capability={platform.capabilities.quota}');
     expect(parentExpoAppSource).toContain('capability={platform.capabilities.notifications}');
     expect(quotaScreenSource.indexOf("if (props.capability.state === 'unavailable')"))
-      .toBeLessThan(quotaScreenSource.indexOf('>Còn lại<'));
-    expect(quotaScreenSource).toContain('Chưa đủ dữ liệu hạn mức để hiển thị.');
-    expect(quotaScreenSource).not.toContain('onPurchase');
+      .toBeLessThan(quotaScreenSource.indexOf('getOpenParentInvoice(invoices)'));
+    expect(quotaScreenSource).toContain('enabledQuotaProviders(paymentSettings)');
+    expect(quotaScreenSource).toContain('Thanh toán chưa khả dụng.');
+    expect(quotaScreenSource).toContain('Hóa đơn gần đây');
     expect(notificationsScreenSource.indexOf("if (props.capability.state === 'unavailable')"))
       .toBeLessThan(notificationsScreenSource.indexOf('Chưa có thông báo nào'));
     expect(notificationsScreenSource).toContain('Chưa tải được, nên chưa biết có tin mới hay không.');

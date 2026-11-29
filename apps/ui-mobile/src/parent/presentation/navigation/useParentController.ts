@@ -82,6 +82,7 @@ import {
 } from './workflowTypes';
 import {
   isActiveOrUnreconciledStoryRun,
+  isVideoQuotaExceededError,
   isConfirmedRunSubject,
   isWithinOfflinePhotoLimit,
   canAnalyzeDrawing,
@@ -216,6 +217,7 @@ export function useParentController(application: ParentApplicationModule) {
   const [events, setEvents] = useState<TimedEvent[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [videoQuotaExceeded, setVideoQuotaExceeded] = useState(false);
   const [authError, setAuthError] = useState('');
   const [bootstrapBusy, setBootstrapBusy] = useState(false);
   const profileCreateAction = useRef<RetainedActionIdentity | null>(null);
@@ -2472,6 +2474,7 @@ export function useParentController(application: ParentApplicationModule) {
     if (panel.requiresReason && videoReason === null) return;
     const reason = panel.requiresReason ? videoReason : null;
     const busyToken = beginBusy('video-request');
+    setVideoQuotaExceeded(false);
     setError('');
     try {
       const latest = await readLiveRun(run.run_id);
@@ -2515,7 +2518,9 @@ export function useParentController(application: ParentApplicationModule) {
         setError(safeParentFlowErrorMessage(cause));
       } else {
         if (isDefinitiveClientError(cause)) videoRequestAction.current = null;
-        setError(safeRunMessage(cause));
+        const quotaExceeded = isVideoQuotaExceededError(cause);
+        setVideoQuotaExceeded(quotaExceeded);
+        setError(quotaExceeded ? safeParentFlowErrorMessage(cause) : safeRunMessage(cause));
       }
     } finally {
       endBusy(busyToken);
@@ -2875,6 +2880,7 @@ export function useParentController(application: ParentApplicationModule) {
       : transcriptText.trim().length > 0,
     retakeAvailable, rewriteStory, rewriteNotice,
     videoPanel: readVideoPanel(contextRun, { spentRevisionNo: spentStoryRevisionNo, confirmedRevisionNo: confirmedStoryRevisionNo }),
+    videoQuotaExceeded,
     playback, videoReason, setVideoReason, markingUnsuitable, startUnsuitable, cancelUnsuitable,
     openVideoStep, refreshVideo, pollVideoQuietly, requestVideo, playVideo, onPlaybackError, markVideoUnsuitable, completeRun,
     watchHistoryRun,
@@ -2885,7 +2891,7 @@ export function useParentController(application: ParentApplicationModule) {
     resetWorkflow, backToProfile: () => { setStep('profile'); setError(''); },
     clearProfileFormErrors: () => setProfileFieldErrors({}),
     clearAuthError: () => setAuthError(''),
-    clearError: () => setError(''),
+    clearError: () => { setError(''); setVideoQuotaExceeded(false); },
   };
 }
 

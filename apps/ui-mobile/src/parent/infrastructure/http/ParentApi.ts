@@ -41,6 +41,12 @@ import type {
   ParentActiveStoryRunEnvelopeV1,
   ParentStoryRunHistoryPage,
   ParentVideoQuota,
+  ParentQuotaProduct,
+  ParentQuotaInvoicePage,
+  ParentQuotaPaymentSettings,
+  ParentQuotaCheckoutResult,
+  ParentQuotaReconcileResult,
+  ParentQuotaCancelResult,
   ParentStoryContextConfirmationV1,
   ParentStoryRevisionResultV1,
   ParentStoryRunCreateV1,
@@ -63,6 +69,16 @@ import type {
   ParentVideoUnsuitableRequestV1,
   StoryRun,
 } from '../../domain/types';
+import type { ParentPaymentProvider } from '../../application/parentQuota';
+import {
+  readParentQuotaCancelResult,
+  readParentQuotaCheckoutResult,
+  readParentQuotaInvoices,
+  readParentQuotaPaymentSettings,
+  readParentQuotaProducts,
+  readParentQuotaReconcileResult,
+  readParentVideoQuota,
+} from '../../application/parentQuota';
 import type { SvgTopicStrokeGuideDraftV1 } from '../../domain/svgGuide';
 import { buildPlaybackSource, isPlaybackGrantForRun } from '../../application/parentPhaseB';
 import {
@@ -768,7 +784,78 @@ export class ParentApi implements ParentApiPort {
   }
 
   getVideoQuota() {
-    return this.unavailable<ParentVideoQuota>('quota');
+    return this.readQuota<ParentVideoQuota>(
+      '/api/be1/v1/billing/video-quota',
+      readParentVideoQuota,
+    );
+  }
+
+  getQuotaProducts() {
+    return this.readQuota<ParentQuotaProduct[]>(
+      '/api/be1/v1/billing/video-quota/products',
+      readParentQuotaProducts,
+    );
+  }
+
+  getQuotaInvoices(limit = 50) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      return Promise.reject(new ParentApiError('INVALID_LIMIT', 'local-request'));
+    }
+    const query = new URLSearchParams({ limit: String(limit) });
+    return this.readQuota<ParentQuotaInvoicePage>(
+      `/api/be1/v1/billing/video-quota/invoices?${query.toString()}`,
+      readParentQuotaInvoices,
+    );
+  }
+
+  getQuotaPaymentSettings() {
+    return this.readQuota<ParentQuotaPaymentSettings>(
+      '/api/be1/v1/billing/video-quota/payment-settings',
+      readParentQuotaPaymentSettings,
+    );
+  }
+
+  checkoutQuotaProduct(productId: string, provider: ParentPaymentProvider, actionIdentity: ParentActionIdentity) {
+    if (!productId.trim()) throw new ParentApiError('INVALID_REQUEST', 'local-request', 400);
+    assertVisibleAsciiKey(actionIdentity);
+    return this.readQuota<ParentQuotaCheckoutResult>(
+      '/api/be1/v1/billing/video-quota/checkout',
+      readParentQuotaCheckoutResult,
+      'POST',
+      { product_id: productId, provider, payment_mode: 'MANUAL' },
+      { 'Idempotency-Key': actionIdentity },
+    );
+  }
+
+  reconcileQuotaInvoice(invoiceId: string) {
+    if (!invoiceId.trim()) throw new ParentApiError('INVALID_REQUEST', 'local-request', 400);
+    return this.readQuota<ParentQuotaReconcileResult>(
+      `/api/be1/v1/billing/video-quota/invoices/${encodeURIComponent(invoiceId)}/reconcile`,
+      readParentQuotaReconcileResult,
+      'POST',
+    );
+  }
+
+  cancelQuotaInvoice(invoiceId: string) {
+    if (!invoiceId.trim()) throw new ParentApiError('INVALID_REQUEST', 'local-request', 400);
+    return this.readQuota<ParentQuotaCancelResult>(
+      `/api/be1/v1/billing/video-quota/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+      readParentQuotaCancelResult,
+      'POST',
+    );
+  }
+
+  private async readQuota<T>(
+    path: string,
+    reader: (value: unknown) => T | null,
+    method: 'GET' | 'POST' = 'GET',
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<T> {
+    const payload = await this.request<unknown>(path, method, body, 30_000, headers);
+    const result = reader(payload);
+    if (result === null) throw new ParentApiError('INVALID_API_RESPONSE', 'local-response', 200);
+    return result;
   }
 
   private async request<T>(

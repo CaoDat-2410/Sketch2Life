@@ -33,6 +33,12 @@ import type {
   ParentStoryRunHistoryPage,
   ParentUser,
   ParentVideoQuota,
+  ParentQuotaProduct,
+  ParentQuotaInvoicePage,
+  ParentQuotaPaymentSettings,
+  ParentQuotaCheckoutResult,
+  ParentQuotaReconcileResult,
+  ParentQuotaCancelResult,
   ParentStoryContextConfirmationV1,
   ParentStoryRevisionResultV1,
   ParentStoryRunCreateV1,
@@ -54,6 +60,7 @@ import type {
   ParentVideoUnsuitableRequestV1,
   StoryRun,
 } from '../../domain/types';
+import type { ParentPaymentProvider } from '../parentQuota';
 import type { SvgTopicStrokeGuideDraftV1 } from '../../domain/svgGuide';
 
 export interface ParentIdentityPort {
@@ -154,6 +161,12 @@ export interface ParentApiPort {
   markNotificationRead(notificationId: string, actionIdentity: ParentActionIdentity): Promise<ParentNotification>;
   markAllNotificationsRead(actionIdentity: ParentActionIdentity): Promise<ParentNotificationReadAllV1>;
   getVideoQuota(): Promise<ParentVideoQuota>;
+  getQuotaProducts(): Promise<ParentQuotaProduct[]>;
+  getQuotaInvoices(limit?: number): Promise<ParentQuotaInvoicePage>;
+  getQuotaPaymentSettings(): Promise<ParentQuotaPaymentSettings>;
+  checkoutQuotaProduct(productId: string, provider: ParentPaymentProvider, actionIdentity: ParentActionIdentity): Promise<ParentQuotaCheckoutResult>;
+  reconcileQuotaInvoice(invoiceId: string): Promise<ParentQuotaReconcileResult>;
+  cancelQuotaInvoice(invoiceId: string): Promise<ParentQuotaCancelResult>;
 }
 
 export type ProfileCreateInput = {
