@@ -1219,10 +1219,13 @@ def create_app(
     # FEAT-099: scene pictures of a script, composed only with the ``layers`` engine.
     application.state.video_scene_stills = None
     application.state.subject_edit_reruns_vlm = True
-    # FEAT-066 T-1a (OD-03): the video admission ports. None unless the flag story_video_adapters is
-    # "local_test" (refused outside local/test by Settings); with none the route answers 503
-    # PROVIDER_UNAVAILABLE after its authorization and state checks.
-    application.state.story_video_ports = build_story_video_adapters(storage_example_settings)
+    # FEAT-066 T-1a (OD-03): the video admission ports. "unconfigured" composes none: the route
+    # answers 503 PROVIDER_UNAVAILABLE after its authorization and state checks. "billing" takes the
+    # BE1 session factory so its usage receipt commits in Billing's own unit of work (FEAT-104).
+    application.state.story_video_ports = build_story_video_adapters(
+        storage_example_settings,
+        session_factory=application.state.be1_runtime.session_factory,
+    )
     application.state.story_video_port_timeout_seconds = (
         storage_example_settings.story_video_port_timeout_seconds
     )

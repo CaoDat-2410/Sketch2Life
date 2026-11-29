@@ -48,9 +48,15 @@ class Settings(BaseSettings):
     scanner_adapter: Literal["clamav", "local_test_allowlist"] = "clamav"
     local_scanner_allowlist_file: Path | None = None
     # T-1a (OD-03): "local_test" composes the accept-all local/test pair of the Parent video
-    # admission ports. Refused outside local/test (see the policy validator below). "unconfigured"
-    # composes nothing: the video route answers 503 PROVIDER_UNAVAILABLE after its other checks.
-    story_video_adapters: Literal["unconfigured", "local_test"] = "unconfigured"
+    # admission ports. Refused outside local/test (see the policy validator below). "billing" takes
+    # the quota from Billing (FEAT-104). "unconfigured" composes nothing: the video route answers
+    # 503 PROVIDER_UNAVAILABLE after its other checks.
+    story_video_adapters: Literal["unconfigured", "local_test", "billing"] = "unconfigured"
+    # Monthly free ("INCLUDED") video units per owner scope and Vietnam calendar month. Parent
+    # demo default 2, owner decision 2026-11-25 on the source branch. 0 grants nothing. Never a
+    # sellable product.
+    video_quota_included_units_parent: int = Field(default=2, ge=0, le=1000)
+    video_quota_included_units_organization: int = Field(default=0, ge=0, le=100000)
     # FEAT-093: "modal_dev" makes the video worker render real videos through the Modal dev apps; "fixture" keeps the
     # synthetic stand-in. Only the worker process reads it (no Modal credential reaches the app or the API route).
     story_video_renderer: Literal["fixture", "modal_dev"] = "fixture"
@@ -307,7 +313,7 @@ class Settings(BaseSettings):
         # Checked first so staging/production fail on this reason before any other policy reason.
         if self.scanner_adapter != "clamav" and self.env not in {"local", "test"}:
             raise ValueError("the local test scanner adapter is available only in local/test")
-        if self.story_video_adapters != "unconfigured" and self.env not in {"local", "test"}:
+        if self.story_video_adapters == "local_test" and self.env not in {"local", "test"}:
             raise ValueError("the local test video adapters are available only in local/test")
 
         if self.ops_probe_token is not None:

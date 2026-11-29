@@ -80,7 +80,7 @@ def personal_quota(
 ) -> Any:
     def execute() -> Any:
         kind, ref = scope_for_be1(db, principal)
-        return _commerce(db, principal).quota_summary(kind, ref)
+        return _commerce(db, principal).current_quota_summary(kind, ref)
 
     return _run(execute)
 

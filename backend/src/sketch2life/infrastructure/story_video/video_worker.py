@@ -196,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             build_runner(
                 sessions,
                 storage,
-                build_story_video_adapters(settings),
+                build_story_video_adapters(settings, session_factory=sessions),
                 build_modal_pipeline(
                     settings.story_video_scene_check,
                     engine=settings.story_video_engine,
