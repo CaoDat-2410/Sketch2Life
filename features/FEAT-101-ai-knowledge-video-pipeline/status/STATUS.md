@@ -9,7 +9,8 @@ Since then the painting worker cuts its own props and the separate cutter has a 
 (`../plan/SAM_IN_PAINTER.md`), deployed to `dev` and measured (`../evidence/sam_in_painter/RESULTS.md`): the painter
 cuts about 0.3 s a prop; cancelling a queued cut call does not reliably stop it; two of twelve props came out wrong.
 Then the prompts and readers were fixed for stable output (`../plan/STABLE_OUTPUT.md`,
-`../evidence/stable_output/RESULTS.md`): checked on stored answers only, not yet on the models. Not committed.
+`../evidence/stable_output/RESULTS.md`): checked on stored answers only, not yet on the models. Committed and pushed in `c8e0a361` to `f6d967b0`.
+The next fixes were planned in `../../FEAT-103-video-pipeline-quality/`; the owner dropped that plan on 2026-11-29.
 
 | Step | State |
 |---|---|
@@ -42,4 +43,3 @@ Test results and their limits: `../evidence/OFFLINE_BUILD.md`. Rulings: `BUILD_L
 - The painting model.
 - The Wikipedia contact address.
 - One look at the faster encoder setting (S7).
-- Commit and push.
