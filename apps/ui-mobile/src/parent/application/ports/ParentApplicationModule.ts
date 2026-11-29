@@ -24,10 +24,6 @@ export interface ParentApplicationModule {
     | 'listProfiles'
     | 'listPageV1'
     | 'getV1'
-    | 'listContextEntriesV1'
-    | 'createContextEntryV1'
-    | 'getSupportNeedsV1'
-    | 'putSupportNeedsV1'
     | 'createV1'
     | 'patchV1'
     | 'requestDeletionV1'
@@ -38,31 +34,20 @@ export interface ParentApplicationModule {
     | 'archive'>;
   lessons: Pick<ParentLessonUseCases,
     | 'list'
-    | 'download'
     | 'get'
     | 'listInvitations'
     | 'acceptInvitation'
     | 'declineInvitation'
     | 'listGroupInvitations'
-    | 'acceptGroupInvitation'
-    | 'declineGroupInvitation'
-    | 'leaveGroup'
-    | 'listGroupMemberships'>;
+    | 'acceptGroupInvitation'>;
   learning: Pick<ParentLearningUseCases,
     | 'getRunV1'
-    | 'listTopicSuggestions'
-    | 'listDrawingSubjectSuggestions'
-    | 'validateCustomSubject'
-    | 'listSvgCatalogGuides'
-    | 'generateSketchGuide'
     | 'createRunAfterPhotoV1'
     | 'confirmRunContextV1'
     | 'confirmSubjectV1'
     | 'listActivitiesV1'
     | 'suggestActivitiesV1'
     | 'selectActivityV1'
-    | 'requestActivitySuggestionsV1'
-    | 'selectSuggestedActivityV1'
     | 'confirmScriptV1'
     | 'createStoryRevisionV1'
     | 'understandDrawing'
@@ -77,7 +62,12 @@ export interface ParentApplicationModule {
     | 'requestVideoV1'
     | 'markVideoUnsuitableV1'
     | 'completeRunV1'
-    | 'openPlaybackV1'> & {
+    | 'openPlaybackV1'
+    | 'getSceneStillsV1'
+    | 'listTopicSuggestions'
+    | 'listDrawingSubjectSuggestions'
+    | 'validateCustomSubject'
+    | 'generateSketchGuide'> & {
       getActiveRunV1(): Promise<ParentActiveStoryRunEnvelopeV1>;
     };
   platform: Pick<ParentPlatformUseCases,
@@ -89,22 +79,10 @@ export interface ParentApplicationModule {
     | 'listShares'
     | 'inviteTeacher'
     | 'revokeShare'
-    | 'getShareGrant'
-    | 'listShareDeliveries'
     | 'listDeliveries'
     | 'submitFeedback'
-    | 'getLessonFeedback'
-    | 'listLessonFeedbackReplies'
     | 'listNotifications'
     | 'markNotificationRead'
     | 'markAllNotificationsRead'
-    | 'registerPushEndpointV1'
-    | 'deletePushEndpointV1'
-    | 'getVideoQuota'
-    | 'getQuotaProducts'
-    | 'getQuotaInvoices'
-    | 'getQuotaPaymentSettings'
-    | 'checkoutQuotaProduct'
-    | 'reconcileQuotaInvoice'
-    | 'cancelQuotaInvoice'>;
+    | 'getVideoQuota'>;
 }

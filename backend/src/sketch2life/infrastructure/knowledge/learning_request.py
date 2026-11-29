@@ -26,6 +26,7 @@ def build_learning_request(
     lesson_notes: str | None,
     enabled: bool,
     cards: KnowledgeCardRepository | None = None,
+    pipeline: bool = False,
 ) -> dict[str, Any] | None:
     """The block to send, or ``None`` when learning scripts are off or the age has no band."""
 
@@ -41,7 +42,8 @@ def build_learning_request(
     motion: list[str] = []
     setting = ""
     source = "LESSON" if lesson_notes else "AI_DRAFT"
-    if not lesson_notes:
+    # FEAT-101: a pipeline story gets looked-up or observed facts later, never a hand-written card.
+    if not lesson_notes and not pipeline:
         try:
             card = (cards or KnowledgeCardRepository()).approved_for_subject(subject)
             if card is not None:
@@ -64,6 +66,7 @@ def build_learning_request(
         except KnowledgeCardError:
             facts = []  # a card that cannot serve this child never blocks the story
     return {
+        **({"direction": True} if pipeline else {}),
         "schema_version": REQUEST_SCHEMA,
         "scene_count": band.scene_count,
         "scene_seconds": band.scene_seconds,

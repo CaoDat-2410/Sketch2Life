@@ -153,14 +153,35 @@ class ParentStorySceneDisplayV1(BaseModel):
     duration_ms: int = Field(ge=1_000, le=20_000)
 
 
+class ParentStoryFactSourceV1(BaseModel):
+    """FEAT-101: the page a looked-up point was taken from."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    point: str
+    title: str
+    url: str
+
+
+class ParentStoryReviewDoubtV1(BaseModel):
+    """FEAT-101: what the AI review still doubts about one scene."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scene_index: int = Field(ge=1, le=15)
+    flags: list[Literal["AGE", "NEW_CLAIM", "PICTURE", "SAFETY"]] = Field(min_length=1)
+
+
 class ParentStoryLearningV1(BaseModel):
     """FEAT-094: learning goals and whether a person checked the story facts."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    fact_source: Literal["CARD", "LESSON", "AI_DRAFT"]
+    fact_source: Literal["CARD", "LESSON", "AI_DRAFT", "CHECKED", "OBSERVATION"]
     verified: bool
     points: list[str] = Field(min_length=1, max_length=7)
+    sources: list[ParentStoryFactSourceV1] | None = None
+    review: list[ParentStoryReviewDoubtV1] | None = None
 
 
 class ParentStoryDisplayV1(BaseModel):

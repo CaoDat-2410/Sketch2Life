@@ -400,3 +400,153 @@ def test_fewer_drafted_facts_are_accepted_on_the_last_draft() -> None:
     )
 
     assert len(block["facts"]) == 4
+
+
+# ------------------------------------------------------------------ FEAT-099 S3: writing rules per age
+AGE_MARKS = {"36-71": "[tuổi 3-5]", "72-107": "[tuổi 6-8]", "108-120": "[tuổi 9-10]"}
+
+
+@pytest.mark.parametrize(
+    "months, limit", [(36, 5), (59, 5), (60, 10), (71, 10), (72, 20), (107, 20), (108, None), (120, None)]
+)
+def test_how_far_a_story_counts_follows_the_age(months: int, limit: int | None) -> None:
+    assert learning.count_limit(months) == limit
+
+
+@pytest.mark.parametrize("months, band", [(48, "36-71"), (90, "72-107"), (114, "108-120")])
+def test_both_writing_prompts_carry_the_rules_of_the_age_band_only(months: int, band: str) -> None:
+    data = _data(child_age_months=months)
+    assigned = learning.assign_facts(5, FACTS)
+
+    for prompt in (
+        learning._script_prompt(data, data["learning"], assigned, None),
+        learning._facts_prompt(data, data["learning"]),
+    ):
+        assert AGE_MARKS[band] in prompt
+        assert all(mark not in prompt for other, mark in AGE_MARKS.items() if other != band)
+
+
+def test_a_young_child_is_given_the_counting_limit_in_the_prompt() -> None:
+    data = _data(child_age_months=48)
+
+    assert "không nói số lớn hơn 5" in learning._script_prompt(data, data["learning"], [[]] * 5, None)
+
+
+@pytest.mark.parametrize(
+    "text, largest",
+    [
+        ("Gà Vàng có hai chân.", 2),
+        ("Gà Vàng đếm sáu hạt thóc.", 6),
+        ("Có 12 hạt thóc.", 12),
+        ("Mười một chú gà chạy ra.", 11),
+        ("Hai mươi bông hoa nở.", 20),
+        ("Cả trăm hạt thóc.", 100),
+        # "chín" is also "ripe", and "sau" is "after": neither counts.
+        ("Quả chín rơi sau nhà.", 0),
+        ("Gà Vàng đi dạo.", 0),
+    ],
+)
+def test_the_largest_number_a_sentence_says(text: str, largest: int) -> None:
+    assert learning.largest_count(text) == largest
+
+
+def _counting(text: str) -> list[str]:
+    narrations = list(NARRATIONS)
+    narrations[2] = text
+    return narrations
+
+
+def test_a_number_too_big_for_the_age_is_written_again_but_never_blocks_the_last_attempt() -> None:
+    big = _counting("Buổi trưa trời nắng to quá. Gà Vàng đếm được tám hạt thóc.")
+    model = _Model(_script(big), _script(big), _script(big), NO_CLAIMS)
+
+    story, _block_out = learning.generate_learning_story(_data(learning=_block(max_words=16)), model)
+
+    assert story["scenes"][2]["narration"] == big[2]
+    assert "LEARNING_COUNT_TOO_HIGH" in model.prompts[1]
+
+
+def test_the_same_number_is_fine_for_an_older_child() -> None:
+    big = _counting("Buổi trưa trời nắng to quá. Gà Vàng đếm được tám hạt thóc.")
+    model = _Model(_script(big), NO_CLAIMS)
+
+    learning.generate_learning_story(_data(child_age_months=90, learning=_block(max_words=16)), model)
+
+    assert not model.answers
+
+
+def test_an_older_child_gets_the_facts_that_explain_why_first() -> None:
+    def part(name: str, text: str) -> dict[str, Any]:
+        return {"kind": "PART", "part": name, "text": text, "key_terms": [name]}
+
+    candidates = [
+        {"kind": "WHAT_IT_IS", "part": None, "text": "Gà là chim.", "key_terms": ["chim"]},
+        part("mào", "Mào của gà màu đỏ."),
+        part("cựa", "Cựa của gà rất nhọn."),
+        part("mỏ", "Mỏ gà cứng nên mổ được hạt."),
+        {"kind": "USE", "part": None, "text": "Gà đẻ trứng.", "key_terms": ["trứng"]},
+    ]
+
+    older = learning._choose_facts(candidates, 4, [], fewest=4, causes_first=True)
+    younger = learning._choose_facts(candidates, 4, [], fewest=4)
+
+    assert [fact["part"] for fact in older][1] == "mỏ"
+    assert [fact["part"] for fact in younger][1] == "mào"
+
+
+# ------------------------------------------------------------------ FEAT-099 Rev 9: the stage
+STAGE = {"place": "farm", "light": "day", "view": "wide", "things": ["tree"], "move": "enter"}
+
+
+def test_the_writers_lists_are_the_video_engines_lists() -> None:
+    sys.path.insert(0, str(MODAL_DIR.parents[2] / "backend" / "src"))
+    from sketch2life.domain.layer_places import PLACES
+    from sketch2life.domain.layer_stage import ACTIONS, LIGHTS, THINGS, VIEWS
+
+    assert learning.STAGE_LISTS == {
+        "place": PLACES, "light": LIGHTS, "view": VIEWS, "things": THINGS, "move": ACTIONS
+    }
+
+
+def test_the_writer_is_asked_for_each_scenes_stage_from_closed_lists() -> None:
+    staged = json.loads(_script())
+    for scene in staged["scenes"]:
+        scene["stage"] = STAGE
+    model = _Model(json.dumps(staged, ensure_ascii=False), NO_CLAIMS)
+
+    _story, block = learning.generate_learning_story(_data(), model)
+
+    stage = model.schemas[0]["properties"]["scenes"]["items"]["properties"]["stage"]
+    assert stage["additionalProperties"] is False and set(stage["required"]) == set(STAGE)
+    assert stage["properties"]["place"]["enum"] == list(learning.STAGE_LISTS["place"])
+    assert stage["properties"]["things"]["maxItems"] == 2
+    assert "stage:" in model.prompts[0] and "go_to" in model.prompts[0]
+    assert all(entry["stage"] == STAGE for entry in block["scenes"])
+
+
+def test_a_stage_that_is_missing_or_wrong_never_loses_the_story() -> None:
+    odd = json.loads(_script())
+    odd["scenes"][0]["stage"] = {**STAGE, "place": "mars", "things": ["tree", "car", "tree"]}
+    odd["scenes"][1]["stage"] = "farm"
+    model = _Model(json.dumps(odd, ensure_ascii=False), NO_CLAIMS)
+
+    _story, block = learning.generate_learning_story(_data(), model)
+
+    kept = {key: value for key, value in STAGE.items() if key != "place"}
+    assert block["scenes"][0]["stage"] == kept
+    assert all("stage" not in entry for entry in block["scenes"][1:])
+    assert len(model.prompts) == 2
+
+
+@pytest.mark.parametrize("narration", ["Con gà có đôi cánh rất 鲜.", "Con gà имеет đôi cánh."])
+def test_narration_in_other_letters_is_a_broken_rule(narration: str) -> None:
+    scene = {
+        "title": "Cảnh", "narration": narration, "key_term": "gà",
+        "action_en": "The chicken moves gently.", "setting_en": "A green yard.",
+    }
+
+    found = learning.check_script(
+        {"title": "Con gà", "scenes": [scene]}, [[]], subject="con gà", max_words=25
+    )
+
+    assert found == "LEARNING_TEXT_NOT_VIETNAMESE"

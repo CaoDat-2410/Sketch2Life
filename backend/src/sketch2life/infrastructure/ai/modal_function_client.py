@@ -1437,6 +1437,9 @@ class ModalJsonFunctionResult:
 
 
 _JSON_WORKERS: dict[str, tuple[str, str, int]] = {
+    "parent.subject.resolve": (APP_NAME, FUNCTION_NAME, 1_800),  # FEAT-100
+    "parent.knowledge.build": (APP_NAME, FUNCTION_NAME, 1_800),  # FEAT-101
+    "parent.topic-subjects.suggest": (APP_NAME, FUNCTION_NAME, 1_800),
     "parent.topic-subjects.validate": (
         APP_NAME,
         FUNCTION_NAME,

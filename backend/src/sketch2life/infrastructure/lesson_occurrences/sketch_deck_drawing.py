@@ -247,13 +247,9 @@ def _subject_key(subject: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:96]
 
 
-# The Teacher deck always draws with the 6-10 recipe set; the 3-5 set is not used here.
-_DECK_RECIPE_LEVEL = "simple"
-
-
 def _recipe_drawing(subject: str) -> dict[str, Any] | None:
     try:
-        recipe = find_recipe([subject], _DECK_RECIPE_LEVEL)
+        recipe = find_recipe([subject])
     except Exception:
         return None
     if recipe is None:

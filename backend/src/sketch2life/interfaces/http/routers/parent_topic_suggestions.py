@@ -13,11 +13,19 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Qu
 from structlog import get_logger
 from sqlalchemy.orm import Session
 
+from sketch2life.application.services.parent_custom_topic import ParentCustomTopicService
+from sketch2life.application.services.parent_subject_resolution import (
+    ParentSubjectResolutionService,
+)
 from sketch2life.application.services.parent_topic_suggestions import ParentTopicSuggestionService
 from sketch2life.contracts.schemas.parent_topic_suggestions import (
     ParentCustomSubjectValidationRequestV1,
     ParentCustomSubjectValidationV1,
+    ParentCustomTopicCardsRequestV1,
+    ParentCustomTopicCardsV1,
     ParentDrawingSubjectSuggestionSetV1,
+    ParentSubjectResolutionRequestV1,
+    ParentSubjectResolutionV1,
     ParentTopicSuggestionSetV1,
 )
 from sketch2life.resources.parent_topic_catalog_vi_v2 import CATALOG_REVISION, TOPICS
@@ -27,6 +35,10 @@ from sketch2life.infrastructure.ai.modal_function_client import (
     ModalFunctionExecutionFailed,
     ModalFunctionOutcomeUnknown,
     ModalJsonFunctionClient,
+)
+from sketch2life.infrastructure.ai.modal_open_subject import (
+    ModalSubjectReader,
+    ModalTopicSuggester,
 )
 from sketch2life.infrastructure.ai.modal_qwen_warm_up import QwenWarmUp
 from sketch2life.infrastructure.config.settings import get_settings
@@ -113,13 +125,17 @@ def _translate_error(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code})
 
 
-def _require_topic_ai() -> None:
+def _topic_ai_enabled() -> bool:
     settings = get_settings()
-    if (
-        settings.env not in {"local", "test"}
-        or settings.ai_provider != "modal_dev"
-        or not settings.parent_topic_subject_ai_enabled
-    ):
+    return (
+        settings.env in {"local", "test"}
+        and settings.ai_provider == "modal_dev"
+        and settings.parent_topic_subject_ai_enabled
+    )
+
+
+def _require_topic_ai() -> None:
+    if not _topic_ai_enabled():
         raise HTTPException(
             status_code=503,
             detail={
@@ -388,3 +404,59 @@ def validate_custom_subject(
 
 
 __all__ = ["router"]
+
+
+@router.post(
+    "/topics/subject-resolution",
+    response_model=ParentSubjectResolutionV1,
+    summary="Say what a typed drawing subject is, keeping the adult's words",
+)
+def resolve_subject(
+    payload: ParentSubjectResolutionRequestV1,
+    principal: VerifiedPrincipal = Depends(get_verified_adult),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    _require_parent(db, principal)
+    _validate_topic_for_ai(payload.topic or "", [payload.subject])
+    reader = (
+        ModalSubjectReader(wait_seconds=get_settings().parent_topic_ai_wait_seconds)
+        if _topic_ai_enabled()
+        else None
+    )
+    result = ParentSubjectResolutionService(reader=reader).resolve(
+        topic_id=payload.topic_id, topic=payload.topic, subject=payload.subject
+    )
+    return ParentSubjectResolutionV1(
+        contract="ParentSubjectResolutionV1", **result
+    ).model_dump(mode="json")
+
+
+@router.post(
+    "/topics/custom-subject-cards",
+    response_model=ParentCustomTopicCardsV1,
+    summary="Offer drawing subjects for a topic the adult typed",
+)
+def custom_topic_cards(
+    payload: ParentCustomTopicCardsRequestV1,
+    principal: VerifiedPrincipal = Depends(get_verified_adult),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    _require_parent(db, principal)
+    _validate_topic_for_ai(payload.topic, payload.exclude_subjects)
+    if any(not 2 <= len(item.strip()) <= 80 for item in payload.exclude_subjects):
+        raise HTTPException(status_code=422, detail={"code": "PARENT_TOPIC_EXCLUDED_SUBJECT_INVALID"})
+    suggester = (
+        ModalTopicSuggester(wait_seconds=get_settings().parent_topic_ai_wait_seconds)
+        if _topic_ai_enabled()
+        else None
+    )
+    try:
+        result = ParentCustomTopicService(suggester=suggester).cards(
+            draft_id=payload.draft_id,
+            request_id=payload.request_id,
+            topic=payload.topic,
+            excluded_subjects=payload.exclude_subjects,
+        )
+    except ValueError as exc:
+        raise _translate_error(exc) from None
+    return ParentCustomTopicCardsV1.model_validate(result).model_dump(mode="json")

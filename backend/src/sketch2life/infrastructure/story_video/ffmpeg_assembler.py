@@ -37,7 +37,7 @@ def subprocess_runner(command: Sequence[str]) -> None:
 
 
 def _filter_path(path: Path | str) -> str:
-    """A path inside a filter graph: forward slashes, and the drive colon escaped (Windows)."""
+    """A path inside a quoted filter option: forward slashes, and the drive colon escaped (Windows)."""
 
     return str(path).replace(chr(92), "/").replace(":", chr(92) + ":")
 
@@ -58,7 +58,21 @@ class FfmpegAssembler:
         with tempfile.TemporaryDirectory(prefix="s2l-assemble-") as directory:
             work = Path(directory)
             normalised: list[Path] = []
+            # FEAT-101: clips that need no change are joined as they are. All or none: a join without
+            # re-encoding needs every part encoded alike.
+            as_they_are = all(
+                clips[scene.index].final
+                and clips[scene.index].frames == scene.target_frames
+                and scene.hold_frames == 0
+                and not job.part_labels.get(scene.index)
+                for scene in plan.scenes
+            )
             for scene in plan.scenes:
+                if as_they_are:
+                    target = work / f"scene-{scene.index}.mp4"
+                    target.write_bytes(clips[scene.index].video)
+                    normalised.append(target)
+                    continue
                 source = work / f"clip-{scene.index}.mp4"
                 source.write_bytes(clips[scene.index].video)
                 target = work / f"scene-{scene.index}.mp4"
@@ -81,7 +95,7 @@ class FfmpegAssembler:
         path = work / f"label-{scene_index}.txt"
         path.write_text(text, encoding="utf-8")
         return (
-            f"drawtext=fontfile={_filter_path(self._font)}:textfile={_filter_path(path)}:expansion=none:"
+            f"drawtext=fontfile='{_filter_path(self._font)}':textfile='{_filter_path(path)}':expansion=none:"
             "fontsize=52:fontcolor=0x1F2937:box=1:boxcolor=white@0.85:boxborderw=18:x=56:y=48:"
             f"enable=between(t\\,{LABEL_FROM_SECONDS}\\,{LABEL_TO_SECONDS})"
         )

@@ -390,9 +390,16 @@ _story_text_image = _text_image.env(
 # FEAT-094: mounted as the last layer, so that editing the module never rebuilds a dependency layer.
 _learning_story_file = _MODULE_DIR / "learning_story.py"
 _story_text_image = _story_text_image.add_local_file(str(_learning_story_file), "/root/learning_story.py")
+_director_file = _MODULE_DIR / "video_director.py"  # FEAT-101
+_story_text_image = _story_text_image.add_local_file(str(_director_file), "/root/video_director.py")
 _scene_check_file = _MODULE_DIR / "scene_check.py"
 _story_text_image = _story_text_image.add_local_file(str(_scene_check_file), "/root/scene_check.py")
 _story_text_image = _story_text_image.add_local_file(str(_workloads_file), "/root/workloads.json")
+_part_request_file = _MODULE_DIR / "part_request.py"
+_story_text_image = _story_text_image.add_local_file(str(_part_request_file), "/root/part_request.py")
+_open_subject_file = _MODULE_DIR / "open_subject.py"  # FEAT-100
+_knowledge_file = _MODULE_DIR / "knowledge_build.py"  # FEAT-101
+_picture_check_file = _MODULE_DIR / "picture_check.py"  # FEAT-101
 # FEAT-093 Amendment C / ADR-0025: the shared Qwen worker serves the same checkpoint with vLLM.
 _qwen_vllm_image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -437,6 +444,9 @@ _tts_image = (
         "huggingface_hub==0.33.5",
     )
     .env({"HF_HUB_DISABLE_TELEMETRY": "1"})
+)
+_tts_image = _tts_image.add_local_file(
+    str(_MODULE_DIR / "narration_set.py"), "/root/narration_set.py"
 )
 _asr_image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -3612,6 +3622,44 @@ def synthesize_vietnamese_narration(payload: dict[str, Any]) -> dict[str, Any]:
 _NARRATION_VOICE = "Hải Đăng"
 _NARRATION_CLAUSE_MAX_CHARS = 100
 _narration_engine: Any = None
+NARRATION_SET_TIMEOUT_SECONDS = 600
+
+
+def _loaded_narration_engine() -> Any:
+    """The preset adult voice, loaded once per container."""
+
+    global _narration_engine
+    if _narration_engine is None:
+        with worker_phase("tts_checkpoint_verification"):
+            _verify_marker(Path(TTS_MODEL_MARKER), TTS_MODEL_ID, TTS_MODEL_REVISION)
+            _verify_marker(Path(TTS_CODEC_MARKER), TTS_CODEC_ID, TTS_CODEC_REVISION)
+        from vieneu import Vieneu
+
+        with worker_phase("tts_model_load"):
+            _narration_engine = Vieneu(
+                mode="v3turbo",
+                backbone_repo=TTS_MODEL_DIR,
+                device="cpu",
+                backend="onnx",
+                precision="fp32",
+                onnx_repo=TTS_MODEL_DIR,
+                onnx_dir=f"{TTS_MODEL_DIR}/onnx_update",
+                codec_repo=TTS_CODEC_DIR,
+                codec_dir=TTS_CODEC_DIR,
+                threads=4,
+            )
+    return _narration_engine
+
+
+def _spoken_clause(engine: Any, text: str, attempt: str) -> bytes:
+    audio = engine.infer(text, voice=_NARRATION_VOICE, max_new_frames=240, max_chars=_NARRATION_CLAUSE_MAX_CHARS)
+    output_path = Path(f"/tmp/clause-{attempt}.wav")
+    engine.save(audio, str(output_path))
+    output_bytes = output_path.read_bytes()
+    output_path.unlink(missing_ok=True)
+    if not output_bytes.startswith(b"RIFF") or len(output_bytes) > MAX_OUTPUT_BYTES:
+        raise RuntimeError("MODAL_OUTPUT_INVALID")
+    return output_bytes
 
 
 @app.function(
@@ -3638,7 +3686,6 @@ _narration_engine: Any = None
 def synthesize_narration_clause(payload: dict[str, Any]) -> dict[str, Any]:
     """FEAT-093: one clause of the adult-approved story, preset adult voice, no cloning, no ASR."""
 
-    global _narration_engine
     with worker_phase("input_envelope"):
         request = parse_worker_input(payload, execution_group="l4")
     worker_stage("workload_gate")
@@ -3656,39 +3703,79 @@ def synthesize_narration_clause(payload: dict[str, Any]) -> dict[str, Any]:
         or len(text) > _NARRATION_CLAUSE_MAX_CHARS
     ):
         raise WorkerContractError("MODAL_INPUT_NOT_ALLOWED")
-    if _narration_engine is None:
-        with worker_phase("tts_checkpoint_verification"):
-            _verify_marker(Path(TTS_MODEL_MARKER), TTS_MODEL_ID, TTS_MODEL_REVISION)
-            _verify_marker(Path(TTS_CODEC_MARKER), TTS_CODEC_ID, TTS_CODEC_REVISION)
-        from vieneu import Vieneu
-
-        with worker_phase("tts_model_load"):
-            _narration_engine = Vieneu(
-                mode="v3turbo",
-                backbone_repo=TTS_MODEL_DIR,
-                device="cpu",
-                backend="onnx",
-                precision="fp32",
-                onnx_repo=TTS_MODEL_DIR,
-                onnx_dir=f"{TTS_MODEL_DIR}/onnx_update",
-                codec_repo=TTS_CODEC_DIR,
-                codec_dir=TTS_CODEC_DIR,
-                threads=4,
-            )
+    engine = _loaded_narration_engine()
     with worker_phase("tts_inference"):
-        audio = _narration_engine.infer(
-            text, voice=_NARRATION_VOICE, max_new_frames=240, max_chars=_NARRATION_CLAUSE_MAX_CHARS
-        )
-    output_path = Path(f"/tmp/clause-{request.attempt_id}.wav")
-    with worker_phase("audio_encode_and_validate"):
-        _narration_engine.save(audio, str(output_path))
-        output_bytes = output_path.read_bytes()
-        output_path.unlink(missing_ok=True)
-        if not output_bytes.startswith(b"RIFF") or len(output_bytes) > MAX_OUTPUT_BYTES:
-            raise RuntimeError("MODAL_OUTPUT_INVALID")
+        output_bytes = _spoken_clause(engine, text, request.attempt_id)
     with worker_phase("audio_output_contract_validation"):
         return _media_response(
             request, "tts.narration.generate", TTS_MODEL_ID, TTS_MODEL_REVISION, "audio/wav", output_bytes
+        )
+
+
+@app.function(
+    name="synthesize-narration-set",
+    image=_tts_image,
+    cpu=4.0,
+    memory=12_288,
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=300,
+    timeout=NARRATION_SET_TIMEOUT_SECONDS,
+    retries=0,
+    volumes={
+        MODEL_MOUNT: model_volume.with_mount_options(read_only=True),
+        SCRATCH_MOUNT: scratch_volume,
+    },
+)
+@observed_worker(
+    workload="tts.narration.generate",
+    model_id=TTS_MODEL_ID,
+    model_revision=TTS_MODEL_REVISION,
+    gpu_class="cpu",
+    timeout_seconds=NARRATION_SET_TIMEOUT_SECONDS,
+)
+def synthesize_narration_set(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-101: every clause of one adult-reviewed script in one call. One container, so the video run's
+    request waits behind the one sent during review and finds its clauses."""
+
+    import narration_set
+
+    if payload == {"warmup": True}:
+        _loaded_narration_engine()
+        return {"warmed": True}
+    with worker_phase("input_envelope"):
+        request = parse_worker_input(payload, execution_group="l4")
+    worker_stage("workload_gate")
+    if request.workload != "tts.narration.generate":
+        raise WorkerContractError("MODAL_WORKLOAD_NOT_ALLOWED")
+    refresh_worker_volume(scratch_volume)
+    with worker_phase("input_manifest_read"):
+        data = _read_json_asset(request, expected_asset="input/request.json")
+    try:
+        texts = narration_set.check_input(data)
+    except ValueError as error:
+        raise WorkerContractError(str(error)) from None
+
+    def speak(text: str) -> bytes:
+        return _spoken_clause(_loaded_narration_engine(), text, request.attempt_id)
+
+    with worker_phase("tts_inference"):
+        archive, counts = narration_set.spoken(
+            texts,
+            voice=_NARRATION_VOICE,
+            revision=f"{TTS_MODEL_REVISION}:{TTS_CODEC_REVISION}",
+            root=Path(SCRATCH_MOUNT) / "narration-cache",
+            synthesize=speak,
+            now=time.time(),
+        )
+    try:
+        scratch_volume.commit()
+    except Exception:  # noqa: BLE001 - only the kept clauses are lost
+        print(json.dumps({"event": "narration_cache_commit_failed"}), flush=True)
+    print(json.dumps({"event": "narration_set_ready", **counts}, sort_keys=True), flush=True)
+    with worker_phase("audio_output_contract_validation"):
+        return _media_response(
+            request, "tts.narration.generate", TTS_MODEL_ID, TTS_MODEL_REVISION, "application/zip", archive
         )
 
 
@@ -5900,6 +5987,254 @@ def check_video_scene(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@app.function(
+    name="read-video-parts",
+    image=_story_text_image,
+    gpu="L40S",
+    cpu=4.0,
+    memory=32_768,
+    volumes={
+        MODEL_MOUNT: model_volume.with_mount_options(read_only=True),
+        SCRATCH_MOUNT: scratch_volume.with_mount_options(read_only=True),
+    },
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=30,
+    timeout=600,
+    retries=0,
+)
+@observed_worker(
+    workload="video.parts.read",
+    model_id=TEXT_MODEL_ID,
+    model_revision=TEXT_MODEL_REVISION,
+    gpu_class="L40S",
+    timeout_seconds=600,
+)
+def read_video_parts(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-099: where the drawn parts of one subject are. Reached through ``qwen-worker``."""
+
+    import io
+
+    import part_request
+
+    with worker_phase("input_envelope"):
+        request = parse_worker_input(payload, execution_group="l4")
+    if request.workload != "video.parts.read":
+        raise WorkerContractError("MODAL_WORKLOAD_NOT_ALLOWED")
+    refresh_worker_volume(scratch_volume)
+    with worker_phase("input_manifest_read"):
+        data = _read_json_asset(request, expected_asset="input/request.json")
+    try:
+        drawing, question = part_request.read_request(data)
+    except ValueError as error:
+        raise WorkerContractError(str(error)) from None
+    with worker_phase("model_load"):
+        processor, model = _load_text_model()
+    if getattr(model, "accepts_images", False) is not True:
+        raise RuntimeError("MODAL_VISION_CHECK_UNAVAILABLE")
+    from PIL import Image
+
+    with Image.open(io.BytesIO(drawing)) as opened:
+        picture = opened.convert("RGB")
+    prompt = processor.apply_chat_template(
+        [{"role": "user", "content": [{"type": "image", "image": picture}, {"type": "text", "text": question}]}],
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+    with worker_phase("model_inference"):
+        input_ids, output_ids = model.generate_from_image(
+            prompt, picture, schema=part_request.SCHEMA, max_new_tokens=700
+        )
+    found = part_request.reading(
+        processor.tokenizer.decode(output_ids[0][input_ids.shape[-1] :], skip_special_tokens=True)
+    )
+    print(
+        json.dumps({"event": "video_parts_read", "family": found["family"], "parts": len(found["parts"])},
+                   sort_keys=True),
+        flush=True,
+    )
+    return {
+        "schema_version": WORKER_OUTPUT_SCHEMA,
+        "workload": request.workload,
+        "job_id": request.job_id,
+        "generation_id": request.generation_id,
+        "attempt_id": request.attempt_id,
+        "reading": found,
+    }
+
+
+def _loaded_json_generator() -> Any:
+    """``(system, prompt, schema, max_tokens) -> text`` on the loaded text model, answer shape enforced."""
+
+    import torch
+
+    with worker_phase("checkpoint_verification"):
+        _verify_marker(Path(TEXT_MODEL_MARKER), TEXT_MODEL_ID, TEXT_MODEL_REVISION)
+    with worker_phase("model_load"):
+        processor, model = _load_text_model()
+    tokenizer = processor.tokenizer
+
+    def generate(system_prompt: str, user_prompt: str, schema: dict[str, Any], max_new_tokens: int) -> str:
+        encoded = processor.apply_chat_template(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            tokenize=True,
+            add_generation_prompt=True,
+            enable_thinking=False,
+            return_tensors="pt",
+            return_dict=True,
+        ).to(model.device)
+        allowed = _build_json_prefix_allowed_tokens_fn(
+            tokenizer, schema, eos_token_id=model.generation_config.eos_token_id
+        )
+        config = deepcopy(model.generation_config)
+        config.do_sample = False
+        config.temperature = 1.0
+        config.top_p = 1.0
+        config.top_k = 50
+        config.max_new_tokens = max_new_tokens
+        config.pad_token_id = _generation_pad_token_id(model, tokenizer)
+        with torch.inference_mode():
+            tokens = model.generate(
+                **_qwen_text_model_generation_inputs(encoded),
+                generation_config=config,
+                prefix_allowed_tokens_fn=allowed,
+            )
+        return tokenizer.decode(tokens[0, encoded["input_ids"].shape[-1] :], skip_special_tokens=True)
+
+    return generate
+
+
+def _json_workload(payload: dict[str, Any], workload: str, run: Any) -> dict[str, Any]:
+    """One staged JSON request answered by a pure module with the shared model."""
+
+    with worker_phase("input_envelope"):
+        request = parse_worker_input(payload, execution_group="l4")
+    if request.workload != workload:
+        raise WorkerContractError("MODAL_WORKLOAD_NOT_ALLOWED")
+    refresh_worker_volume(scratch_volume)
+    with worker_phase("input_manifest_read"):
+        data = _read_json_asset(request, expected_asset="input/request.json")
+    generate = _loaded_json_generator()
+    try:
+        with worker_phase("model_inference"):
+            result = run(data, generate)
+    except ValueError as error:
+        if str(error) == "MODAL_INPUT_NOT_ALLOWED":
+            raise WorkerContractError(str(error)) from None
+        print(json.dumps({"event": "json_output_rejected", "reason_code": str(error)}), flush=True)
+        raise RuntimeError("MODAL_MODEL_OUTPUT_INVALID") from None
+    return {
+        "schema_version": WORKER_OUTPUT_SCHEMA,
+        "workload": request.workload,
+        "job_id": request.job_id,
+        "generation_id": request.generation_id,
+        "attempt_id": request.attempt_id,
+        "model": {"id": TEXT_MODEL_ID, "revision": TEXT_MODEL_REVISION},
+        "result": result,
+    }
+
+
+@observed_worker(
+    workload="parent.subject.resolve",
+    model_id=TEXT_MODEL_ID,
+    model_revision=TEXT_MODEL_REVISION,
+    gpu_class="L40S",
+    timeout_seconds=600,
+)
+def resolve_parent_subject(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-100: say what an adult-typed subject is. Reached through ``qwen-worker`` only."""
+
+    import open_subject
+
+    return _json_workload(payload, "parent.subject.resolve", open_subject.read)
+
+
+@observed_worker(
+    workload="parent.knowledge.build",
+    model_id=TEXT_MODEL_ID,
+    model_revision=TEXT_MODEL_REVISION,
+    gpu_class="L40S",
+    timeout_seconds=600,
+)
+def build_parent_knowledge(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-101: sentences with quotes from given pages, then a second check. Through ``qwen-worker`` only."""
+
+    import knowledge_build
+
+    return _json_workload(payload, "parent.knowledge.build", knowledge_build.read)
+
+
+@observed_worker(
+    workload="video.script.review",
+    model_id=TEXT_MODEL_ID,
+    model_revision=TEXT_MODEL_REVISION,
+    gpu_class="L40S",
+    timeout_seconds=600,
+)
+def review_video_script(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-101: the script reviewer alone over given scenes. Through ``qwen-worker`` only."""
+
+    import video_director
+
+    return _json_workload(payload, "video.script.review", video_director.review_input)
+
+
+@observed_worker(
+    workload="video.picture.check",
+    model_id=TEXT_MODEL_ID,
+    model_revision=TEXT_MODEL_REVISION,
+    gpu_class="L40S",
+    timeout_seconds=600,
+)
+def check_video_picture(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-101: closed questions about one painted picture. Reached through ``qwen-worker`` only."""
+
+    import io
+
+    import picture_check
+
+    with worker_phase("input_envelope"):
+        request = parse_worker_input(payload, execution_group="l4")
+    if request.workload != "video.picture.check":
+        raise WorkerContractError("MODAL_WORKLOAD_NOT_ALLOWED")
+    refresh_worker_volume(scratch_volume)
+    with worker_phase("input_manifest_read"):
+        data = _read_json_asset(request, expected_asset="input/request.json")
+    try:
+        painted, question, schema = picture_check.read_request(data)
+    except ValueError as error:
+        raise WorkerContractError(str(error)) from None
+    with worker_phase("model_load"):
+        processor, model = _load_text_model()
+    if getattr(model, "accepts_images", False) is not True:
+        raise RuntimeError("MODAL_VISION_CHECK_UNAVAILABLE")
+    from PIL import Image
+
+    with Image.open(io.BytesIO(painted)) as opened:
+        picture = opened.convert("RGB")
+    prompt = processor.apply_chat_template(
+        [{"role": "user", "content": [{"type": "image", "image": picture}, {"type": "text", "text": question}]}],
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+    with worker_phase("model_inference"):
+        input_ids, output_ids = model.generate_from_image(prompt, picture, schema=schema, max_new_tokens=160)
+    found = picture_check.problems(
+        processor.tokenizer.decode(output_ids[0][input_ids.shape[-1] :], skip_special_tokens=True), data["kind"]
+    )
+    print(json.dumps({"event": "video_picture_checked", "problems": found}, sort_keys=True), flush=True)
+    return {
+        "schema_version": WORKER_OUTPUT_SCHEMA,
+        "workload": request.workload,
+        "job_id": request.job_id,
+        "generation_id": request.generation_id,
+        "attempt_id": request.attempt_id,
+        "check": {"problems": found},
+    }
+
+
 def _shared_qwen_routes() -> dict[str, Any]:
     return {
         # ``Function.local`` runs the original callable inside this container; ``get_raw_f`` is not part
@@ -5908,16 +6243,26 @@ def _shared_qwen_routes() -> dict[str, Any]:
         "story.generate": generate_story_and_storyboard.local,
         "parent.activity.suggest": suggest_parent_activities.local,
         "parent.topic-subjects.validate": validate_parent_topic_subject.local,
+        "parent.subject.resolve": resolve_parent_subject,
+        "parent.knowledge.build": build_parent_knowledge,
         "video.timeline.generate": generate_video_timeline.local,
         "video.scene.validate": check_video_scene.local,
         "lesson.plan.suggest": suggest_lesson_plan.local,
         "teacher.sketch-deck.generate": generate_teacher_sketch_deck.local,
         "presentation.svg-draft.generate": generate_presentation_svg_draft.local,
+        "video.parts.read": read_video_parts.local,
+        "video.picture.check": check_video_picture,
+        "video.script.review": review_video_script,
     }
 
 
 _qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_learning_story_file), "/root/learning_story.py")
+_qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_director_file), "/root/video_director.py")
 _qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_scene_check_file), "/root/scene_check.py")
+_qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_part_request_file), "/root/part_request.py")
+_qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_open_subject_file), "/root/open_subject.py")
+_qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_knowledge_file), "/root/knowledge_build.py")
+_qwen_vllm_image = _qwen_vllm_image.add_local_file(str(_picture_check_file), "/root/picture_check.py")
 
 
 @app.function(

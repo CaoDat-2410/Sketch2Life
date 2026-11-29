@@ -5,7 +5,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { ParentCapabilityState } from '../../application/ports/ParentCapabilityPorts';
 import type { ParentStoryRunSummary } from '../../domain/types';
 import { runHistoryDateLabel } from '../../application/parentRunHistory';
-import { Card, ConfirmButton, Notice, PrimaryButton, ScreenFrame, palette } from '../components/ui';
+import { ButtonRow, Card, ConfirmButton, Notice, PrimaryButton, ScreenFrame, SecondaryButton, palette } from '../components/ui';
 
 type Props = {
   capability: ParentCapabilityState;
@@ -18,8 +18,6 @@ type Props = {
   onCancel: (runId: string) => void;
   onDelete: (runId: string) => void;
   onWatch: (runId: string) => void;
-  recoveryBusy?: boolean;
-  onRecoverFailed?: (runId: string) => void;
   onBack: () => void;
 };
 
@@ -28,9 +26,7 @@ export function StoryHistoryScreen(props: Props): React.JSX.Element {
     return (
       <ScreenFrame
         title="Lịch sử buổi học"
-        subtitle="Các buổi sáng tạo của hồ sơ đang chọn."
         onBack={props.onBack}
-        visualTone="creative"
         safeAreaEdges={['top', 'right', 'left']}
         contentCentered
       >
@@ -40,24 +36,14 @@ export function StoryHistoryScreen(props: Props): React.JSX.Element {
   }
 
   return (
-    <ScreenFrame title="Lịch sử buổi học" subtitle="Các buổi sáng tạo gần đây." onBack={props.onBack} visualTone="creative" safeAreaEdges={['top', 'right', 'left']}>
+    <ScreenFrame title="Lịch sử buổi học" onBack={props.onBack} safeAreaEdges={['top', 'right', 'left']}>
       {props.error ? <Notice text={props.error} tone="error" /> : null}
-      {props.error ? <PrimaryButton variant="creative" label="Thử tải lại" busy={props.loading} onPress={props.onLoad} /> : null}
-      {props.runs.length > 0 ? (
-        <View style={styles.listHeading}>
-          <View style={styles.listHeadingIcon}><Ionicons name="time-outline" size={18} color={historyColors.purple} accessible={false} /></View>
-          <View style={styles.listHeadingCopy}>
-            <Text style={styles.listHeadingTitle}>Các buổi gần đây</Text>
-            <Text style={styles.listHeadingHint}>{props.runs.length} buổi đang hiển thị</Text>
-          </View>
-        </View>
-      ) : null}
+      {props.error ? <PrimaryButton label="Thử tải lại" busy={props.loading} onPress={props.onLoad} /> : null}
       {!props.runs.length && !props.loading && !props.error ? (
         <Card style={styles.emptyCard}>
           <HistoryIllustration compact />
           <Text style={styles.emptyTitle}>Chưa có buổi nào</Text>
-          <Text style={styles.runDescription}>Các buổi đã bắt đầu sẽ xuất hiện ở đây.</Text>
-          <PrimaryButton variant="creative" label="Tải lại" onPress={props.onLoad} />
+          <PrimaryButton label="Tải lại" onPress={props.onLoad} />
         </Card>
       ) : null}
       {props.runs.map((run) => {
@@ -70,7 +56,6 @@ export function StoryHistoryScreen(props: Props): React.JSX.Element {
             <View style={styles.runHeading}>
               <View style={styles.runIcon}><Ionicons name={runIcon(run.run_state)} size={19} color={historyColors.purple} accessible={false} /></View>
               <View style={styles.runTitleCopy}>
-                <Text style={styles.runEyebrow}>BUỔI SÁNG TẠO</Text>
                 <Text style={styles.runTitle}>{storyTitle}</Text>
               </View>
             </View>
@@ -81,38 +66,31 @@ export function StoryHistoryScreen(props: Props): React.JSX.Element {
               </View>
             </View>
             {run.run_state === 'COMPLETED' && !run.deleting ? (
-              <PrimaryButton variant="creative" label="Xem lại video" onPress={() => props.onWatch(run.run_id)} />
+              <PrimaryButton label="Xem lại video" onPress={() => props.onWatch(run.run_id)} />
             ) : null}
-            {run.run_state === 'FAILED' && !run.deleting ? (
-              <PrimaryButton
-                variant="creative"
-                label="Kiểm tra trạng thái"
-                busy={props.recoveryBusy === true}
-                disabled={props.recoveryBusy === true}
-                onPress={() => props.onRecoverFailed?.(run.run_id)}
-              />
-            ) : null}
-            {canCancel ? <ConfirmButton
-              label="Hủy buổi đang mở"
-              title="Hủy buổi học?"
-              message="Buổi học sẽ dừng và nội dung của buổi sẽ bị xóa, không khôi phục được."
-              confirmLabel="Hủy buổi"
-              destructive
-              onConfirm={() => props.onCancel(run.run_id)}
-            /> : null}
-            {canDelete ? <ConfirmButton
-              label="Yêu cầu xóa buổi"
-              title="Yêu cầu xóa dữ liệu buổi này?"
-              message="Nội dung của buổi sẽ bị xóa và không khôi phục được. Trạng thái sẽ cập nhật tại đây."
-              confirmLabel="Yêu cầu xóa"
-              destructive
-              onConfirm={() => props.onDelete(run.run_id)}
-            /> : null}
+            {canCancel || canDelete ? <ButtonRow>
+              {canCancel ? <ConfirmButton
+                label="Hủy buổi đang mở"
+                title="Hủy buổi học?"
+                message="Buổi học sẽ dừng và nội dung của buổi sẽ bị xóa, không khôi phục được."
+                confirmLabel="Hủy buổi"
+                destructive
+                onConfirm={() => props.onCancel(run.run_id)}
+              /> : null}
+              {canDelete ? <ConfirmButton
+                label="Yêu cầu xóa buổi"
+                title="Yêu cầu xóa dữ liệu buổi này?"
+                message="Nội dung của buổi sẽ bị xóa và không khôi phục được. Trạng thái sẽ cập nhật tại đây."
+                confirmLabel="Yêu cầu xóa"
+                destructive
+                onConfirm={() => props.onDelete(run.run_id)}
+              /> : null}
+            </ButtonRow> : null}
           </Card>
         );
       })}
       {props.loading ? <Notice text="Đang tải…" /> : null}
-      {props.hasMore ? <PrimaryButton variant="creative" label="Xem thêm" busy={props.loading} onPress={props.onLoadMore} /> : null}
+      {props.hasMore ? <SecondaryButton label="Xem thêm" disabled={props.loading} onPress={props.onLoadMore} /> : null}
     </ScreenFrame>
   );
 }
@@ -188,7 +166,7 @@ const historyColors = {
 const styles = StyleSheet.create({
   unavailableShell: {
     backgroundColor: '#E9DFF5',
-    borderRadius: 30,
+    borderRadius: 20,
     padding: 1.5,
     shadowColor: historyColors.deepPurple,
     shadowOffset: { width: 0, height: 12 },
@@ -201,7 +179,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFEFC',
     borderColor: '#F0E9F6',
-    borderRadius: 29,
+    borderRadius: 20,
     borderWidth: 1,
     gap: 13,
     paddingHorizontal: 21,
@@ -212,25 +190,19 @@ const styles = StyleSheet.create({
   unavailableDescription: { color: '#6C6175', fontSize: 14, lineHeight: 21, maxWidth: 340, textAlign: 'center' },
   emptyCard: { alignItems: 'center', backgroundColor: '#FFFEFC', gap: 11, minWidth: 0, paddingVertical: 22 },
   emptyTitle: { color: historyColors.deepPurple, fontSize: 18, fontWeight: '800', lineHeight: 24, textAlign: 'center' },
-  listHeading: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 2 },
-  listHeadingIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: historyColors.lavender },
-  listHeadingCopy: { flex: 1, minWidth: 0, gap: 1 },
-  listHeadingTitle: { color: historyColors.deepPurple, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  listHeadingHint: { color: '#776A84', fontSize: 10, lineHeight: 14 },
-  runCard: { backgroundColor: '#FFFEFC', gap: 11, minWidth: 0, borderColor: '#E5D8F0', borderWidth: 1.2, borderRadius: 22 },
+  runCard: { backgroundColor: palette.white, gap: 12, minWidth: 0, borderRadius: 20 },
   runHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  runIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
+  runIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   runTitleCopy: { flex: 1, minWidth: 0, gap: 3 },
-  runEyebrow: { color: historyColors.purple, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, lineHeight: 14 },
   runTitle: { color: historyColors.deepPurple, fontSize: 17, lineHeight: 23, fontWeight: '800', flexShrink: 1, minWidth: 0 },
   runMetaRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  topicPill: { minHeight: 27, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 14, backgroundColor: '#F6F1FB' },
+  topicPill: { minHeight: 27, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 12, backgroundColor: '#F6F1FB' },
   runStatePill: { alignItems: 'center', backgroundColor: historyColors.lavender, borderRadius: 999, flexDirection: 'row', gap: 6, minHeight: 28, paddingHorizontal: 10 },
-  runStateDot: { backgroundColor: historyColors.purple, borderRadius: 4, height: 7, width: 7 },
+  runStateDot: { backgroundColor: historyColors.purple, borderRadius: 999, height: 7, width: 7 },
   runStateDotComplete: { backgroundColor: '#397A55' },
   runStateDotFailed: { backgroundColor: '#B54E50' },
-  runStateText: { color: historyColors.deepPurple, fontSize: 11, fontWeight: '700', lineHeight: 15 },
-  runMeta: { color: palette.muted, fontSize: 12, lineHeight: 17, flexShrink: 1, minWidth: 0 },
+  runStateText: { color: historyColors.deepPurple, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  runMeta: { color: palette.muted, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 },
   runDescription: { color: palette.muted, fontSize: 13, lineHeight: 19, flexShrink: 1, minWidth: 0, textAlign: 'center' },
 });
 

@@ -260,6 +260,8 @@ PR22_UNCATALOGUED_OPERATIONS = {
     ),
     # FEAT-086 Teacher visual generation is mounted but has no approved catalog entry yet.
     ("post", "/api/teacher/v1/organizations/{organization_id}/ai/lesson-visuals"),
+    # FEAT-099 scene pictures of a script; runtime-only until the SRS amendment is signed.
+    ("get", "/api/parent/v1/ai/story-runs/{run_id}/scene-stills"),
 }
 SHARED_PROFILE_READ_KEY = (
     "get",
@@ -548,7 +550,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
 
     assert spec["openapi"] == "3.1.0"
     assert spec["tags"] == public_tags(TAG_DESCRIPTIONS)
-    assert len(operations) == 269 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operations) == 272 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     catalog_operations = set(MOUNTED_OPERATIONS)
@@ -591,7 +593,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
     # 202.
     # T-6c adds the active-run conflict GET and force-close POST.
     # FEAT-063 Sketch Deck adds an occurrence-pinned GET/POST and a direct Teacher AI POST.
-    assert len(catalog_paths) == 220
+    assert len(catalog_paths) == 222
     assert MOUNTED_OPERATION_COUNT == 136
     assert (
         len(catalog_operations)
@@ -634,7 +636,8 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
         + 5
         + 2
         + 1
-        == 252
+        + 2
+        == 254
     )
     assert set(operations) - catalog_operations == (
         PILOT_ONLY_OPERATIONS
@@ -658,7 +661,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
     ]
     assert "x-contract-surface" not in profile_lookup
     assert len(PILOT_ONLY_OPERATIONS) == 5
-    assert len(PR22_UNCATALOGUED_OPERATIONS) == 16
+    assert len(PR22_UNCATALOGUED_OPERATIONS) == 17
 
     activity_operations = {
         "/api/parent/v1/ai/story-runs/{run_id}/activity-suggestions": (
@@ -1283,7 +1286,7 @@ def test_runtime_openapi_operation_ids_are_non_empty_and_unique(
         for method, operation in path_item.items()
         if method.lower() in HTTP_METHODS
     ]
-    assert len(operation_ids) == 269 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operation_ids) == 272 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     assert all(isinstance(value, str) and value for value in operation_ids)

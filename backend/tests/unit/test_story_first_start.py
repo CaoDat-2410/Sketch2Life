@@ -543,7 +543,7 @@ def test_start_story_generation_rechecks_teacher_activity_and_hash_before_dispat
 
 def _learning_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        story_first_start, "get_settings", lambda: SimpleNamespace(story_learning=True)
+        story_first_start, "get_settings", lambda: SimpleNamespace(story_learning=True, story_pipeline=False)
     )
 
 

@@ -12374,7 +12374,10 @@ SKETCH_DECK_OPERATIONS: Final[dict[tuple[str, str], OperationMetadata]] = {
         "verification": _SKETCH_DECK_VERIFICATION,
     },
 }
-MOUNTED_OPERATIONS.update(SKETCH_DECK_OPERATIONS)
+MOUNTED_OPERATIONS[("post", "/api/teacher/v1/organizations/{organization_id}/ai/preview-drawing")] = SKETCH_DECK_OPERATIONS[("post", "/api/teacher/v1/organizations/{organization_id}/ai/preview-drawing")]
+MOUNTED_OPERATIONS[("post", "/api/teacher/v1/organizations/{organization_id}/ai/sketch-decks")] = SKETCH_DECK_OPERATIONS[("post", _TEACHER_AI_SKETCH_DECK_PATH)]
+MOUNTED_OPERATIONS[("post", "/v1/lesson-occurrences/{occurrence_id}/sketch-decks")] = SKETCH_DECK_OPERATIONS[("post", _SKETCH_DECK_BASE)]
+MOUNTED_OPERATIONS[("get", "/v1/lesson-occurrences/{occurrence_id}/sketch-decks")] = SKETCH_DECK_OPERATIONS[("get", _SKETCH_DECK_BASE)]
 
 # FEAT-066 goal v3 T-4b1 (SRS l.341-352, l.549-554, l.1441, l.1447-1448, l.1697, AC-56; OD-02): the
 # Teacher random-child selection and its confirmation. The routes are new proposals (the SRS lists no
@@ -13607,9 +13610,6 @@ MOUNTED_OPERATIONS[("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_
 MOUNTED_OPERATIONS[("post", "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews")] = FEAT083_OPERATIONS[("post", "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews")]
 MOUNTED_OPERATIONS[("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews")] = FEAT083_OPERATIONS[("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews")]
 MOUNTED_OPERATIONS[("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/curation")] = FEAT083_OPERATIONS[("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/curation")]
-MOUNTED_OPERATIONS[("get", "/api/parent/v1/topics/suggestions")] = FEAT083_OPERATIONS[("get", "/api/parent/v1/topics/suggestions")]
-MOUNTED_OPERATIONS[("get", "/api/parent/v1/topics/{topic_id}/drawing-subject-suggestions")] = FEAT083_OPERATIONS[("get", "/api/parent/v1/topics/{topic_id}/drawing-subject-suggestions")]
-MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-validation")] = FEAT083_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-validation")]
 MOUNTED_OPERATIONS[("post", "/api/parent/v1/ai/sketch-guides")] = FEAT083_OPERATIONS[("post", "/api/parent/v1/ai/sketch-guides")]
 MOUNTED_OPERATIONS[("post", "/api/parent/v1/ai/story-runs/{run_id}/activity-suggestions")] = FEAT083_OPERATIONS[("post", "/api/parent/v1/ai/story-runs/{run_id}/activity-suggestions")]
 MOUNTED_OPERATIONS[("post", "/api/parent/v1/ai/story-runs/{run_id}/activity-selection")] = FEAT083_OPERATIONS[("post", "/api/parent/v1/ai/story-runs/{run_id}/activity-selection")]
@@ -14865,6 +14865,36 @@ MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-validation")] 
     "tag": "Parent StoryRuns",
     "authentication": "HTTPBearer (bearer)",
     "verification": "FEAT-083 source contract; catalog checks are deterministic; custom validation sends topic and subject only, never child context; runtime not verified",
+}
+MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/subject-resolution")] = {
+    "purpose": "Say what an adult-typed drawing subject is while keeping the adult's words: rules, catalog, then Qwen where it is enabled.",
+    "request_inputs": "application/json (required): ParentSubjectResolutionRequestV1 {topic_id:string, topic:string, subject*:string}",
+    "handler": "parent_topic_suggestions.py::resolve_subject",
+    "responses": (
+        {"status": "200", "description": "What is known about the subject; the typed words are returned unchanged", "media_type": "application/json", "schema_name": "ParentSubjectResolutionV1"},
+        {"status": "401", "description": "Authentication is required", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+        {"status": "403", "description": "The authenticated account is not an active Parent", "media_type": "application/json", "schema_name": "ParentStoryErrorEnvelopeV1"},
+        {"status": "422", "description": "The request does not match the API contract or includes disallowed personal text", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+    ),
+    "surface": "Parent / topic and activity selection",
+    "tag": "Parent StoryRuns",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "FEAT-100 source contract; sends generic topic and subject text only, never child context; runtime not verified",
+}
+MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-cards")] = {
+    "purpose": "Offer one to three drawing subjects for an adult-typed topic: Qwen drafts where enabled, else the typed topic itself.",
+    "request_inputs": "application/json (required): ParentCustomTopicCardsRequestV1 {draft_id*:uuid, request_id*:uuid, topic*:string, exclude_subjects:list[string]}",
+    "handler": "parent_topic_suggestions.py::custom_topic_cards",
+    "responses": (
+        {"status": "200", "description": "At least one subject card", "media_type": "application/json", "schema_name": "ParentCustomTopicCardsV1"},
+        {"status": "401", "description": "Authentication is required", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+        {"status": "403", "description": "The authenticated account is not an active Parent", "media_type": "application/json", "schema_name": "ParentStoryErrorEnvelopeV1"},
+        {"status": "422", "description": "The request does not match the API contract or includes disallowed personal text", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+    ),
+    "surface": "Parent / topic and activity selection",
+    "tag": "Parent StoryRuns",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "FEAT-100 source contract; sends the generic topic and shown subject names only; runtime not verified",
 }
 
 IDEMPOTENCY_MISMATCH_OPERATION_KEYS: Final[tuple[tuple[str, str], ...]] = (

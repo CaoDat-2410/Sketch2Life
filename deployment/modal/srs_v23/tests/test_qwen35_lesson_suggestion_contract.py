@@ -1008,9 +1008,8 @@ def test_every_text_model_generate_call_uses_validated_processor_inputs() -> Non
     ]
 
     # FEAT-087 M4 added the story staging pass (an 8th call, validated like the rest).
-    # FEAT-093 added the video timeline pass (the 9th).
-    # Our Teacher slide SVG draft worker is the 10th.
-    assert len(generate_calls) == 10
+    # Both Teacher slide drafts and shared JSON workloads add generation calls.
+    assert len(generate_calls) == 11
     assert all(
         any(
             keyword.arg is None
@@ -1390,7 +1389,8 @@ def test_active_qwen_dev_workloads_use_the_pinned_qwen38_model() -> None:
         assert candidates[workload_id].startswith("Qwen/Qwen3.8-27B-FP8@")
     assert "Qwen/Qwen3.8-27B-FP8@" in registry["model_selection_status"]
     assert "Qwen/Qwen3.5-9B@" not in registry["model_selection_status"]
-    assert "Retired from dispatch" in candidates["parent.topic-subjects.suggest"]
+    for workload_id in ("parent.topic-subjects.suggest", "parent.subject.resolve"):  # FEAT-100
+        assert candidates[workload_id].startswith("Qwen/Qwen3.8-27B-FP8@")
 
 
 def test_drawing_vlm_uses_documented_image_message_shape() -> None:

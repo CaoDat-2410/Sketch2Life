@@ -44,6 +44,7 @@ _BANNED_WORDS: Final = (
     "giết", "máu me", "súng", "chết", "ma quỷ", "ma quỉ", "kinh dị", "tự tử", "đánh nhau",
     "bạo lực", "rượu", "thuốc lá",
 )
+_WATER_LILY: Final = ("hoa súng", "bông súng")  # a flower, not a gun (FEAT-100)
 
 
 class TimelineError(ValueError):
@@ -127,9 +128,15 @@ def has_banned_word(text: str) -> bool:
     folded = f" {_fold(text)} "
     composed = unicodedata.normalize("NFC", text.casefold())
     spoken = f" {' '.join(''.join(ch if ch.isalnum() else ' ' for ch in composed).split())} "
-    if spoken == folded:
-        return any(f" {_fold(word)} " in folded for word in _BANNED_WORDS)
-    return any(f" {word} " in spoken for word in _BANNED_WORDS)
+    typed_plain = spoken == folded
+    if typed_plain:
+        spoken = folded
+    for flower in _WATER_LILY:
+        name = f" {_fold(flower) if typed_plain else flower} "
+        while name in spoken:
+            spoken = spoken.replace(name, " ")
+    words = (_fold(word) if typed_plain else word for word in _BANNED_WORDS)
+    return any(f" {word} " in spoken for word in words)
 
 
 def check_line_text(text: Any) -> str:

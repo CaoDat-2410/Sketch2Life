@@ -8,7 +8,6 @@ import type {
 import { ParentApi, ParentApiUnavailableError } from '../src/parent/infrastructure/http/ParentApi';
 import { ParentUnavailableCapabilityAdapter } from '../src/parent/infrastructure/unavailable/ParentUnavailableCapabilityAdapter';
 import { ParentAuth } from '../src/parent/infrastructure/auth/ParentAuth';
-import { STORY_RECOVERY_COPY } from '../src/parent/presentation/navigation/parentFlowV1';
 import {
   canStartProfileLearning,
   createUnavailableParentConsentState,
@@ -36,7 +35,7 @@ const profileControllerSource = readFileSync(new URL('../src/parent/presentation
 const platformControllerSource = readFileSync(new URL('../src/parent/presentation/navigation/useParentPlatformController.ts', import.meta.url), 'utf8');
 const parentExpoAppSource = readFileSync(new URL('../src/parent/presentation/ParentExpoApp.tsx', import.meta.url), 'utf8');
 const profileScreenSource = readFileSync(new URL('../src/parent/presentation/screens/ProfileScreen.tsx', import.meta.url), 'utf8');
-const profileSharingSource = readFileSync(new URL('../src/parent/presentation/screens/ProfileShareScreen.tsx', import.meta.url), 'utf8');
+const profileSharingSource = readFileSync(new URL('../src/parent/presentation/screens/ProfileSharingScreen.tsx', import.meta.url), 'utf8');
 const lessonGallerySource = readFileSync(new URL('../src/parent/presentation/screens/LessonGalleryScreen.tsx', import.meta.url), 'utf8');
 const lessonPickerSource = readFileSync(new URL('../src/parent/presentation/screens/LessonPickerScreen.tsx', import.meta.url), 'utf8');
 const topicScreenSource = readFileSync(new URL('../src/parent/presentation/screens/TopicScreen.tsx', import.meta.url), 'utf8');
@@ -118,20 +117,18 @@ describe('R0 parent primitives accessibility contracts', () => {
     expect(pending.state).not.toBe('confirmed');
   });
 
-  it('uses a native per-corner card edge and a shape cue for the selected aligned tab', () => {
-    expect(uiSource).toContain('const outlineWidths = {\n  control: 1.5,\n  card: 1.6,\n  primary: 2,\n  focus: 3,\n} as const;');
-    expect(uiSource).toContain('cardEdge: { borderWidth: outlineWidths.card, borderColor: palette.outline, borderTopLeftRadius: 22, borderTopRightRadius: 25, borderBottomRightRadius: 19, borderBottomLeftRadius: 23 }');
-    expect(uiSource).toContain('return <View style={[styles.card, style, styles.cardEdge, variant === \'creative\' && styles.creativeCard]}>{children}</View>;');
+  it('uses a flat rounded card and a shape cue for the selected aligned tab', () => {
+    expect(uiSource).toContain('card: { backgroundColor: palette.white, borderRadius: radius.m, padding: 16, gap: 12 }');
+    expect(uiSource).toContain('return <View style={[styles.card, style]}>{children}</View>;');
     expect(uiSource).not.toContain('cardOutlinePath');
     expect(uiSource).not.toContain('preserveAspectRatio="none"');
-    expect(bottomBarSource).toContain('const totalBarHeight = 56 + bottom;');
-    expect(bottomBarSource).toContain('height: 56');
-    expect(bottomBarSource).toContain('size={27}');
-    expect(bottomBarSource).toContain('fontSize: 10.5');
-    expect(bottomBarSource).toContain('paddingTop: 3');
-    expect(bottomBarSource).toContain('paddingBottom: 3');
+    expect(bottomBarSource).toContain('const totalBarHeight = barHeight + bottom;');
+    expect(bottomBarSource).toContain('const barHeight = 64;');
+    expect(bottomBarSource).toContain('size={24}');
+    expect(bottomBarSource).toContain('fontSize: 12');
+    expect(bottomBarSource).toContain('paddingVertical: 6');
     expect(bottomBarSource).toContain('activeItem: { backgroundColor:');
-    expect(bottomBarSource).toContain('minHeight: 48');
+    expect(bottomBarSource).toContain('minHeight: 50');
     expect(bottomBarSource).not.toContain('transform:');
   });
 
@@ -140,7 +137,6 @@ describe('R0 parent primitives accessibility contracts', () => {
     expect(uiSource).toMatch(/primary:\s*52/);
     expect(uiSource).toMatch(/navigation:\s*52/);
     expect(uiSource).toContain('backDisabled = false');
-    expect(uiSource).toContain('subtitle?: string;');
     expect(uiSource).toContain('safeAreaEdges?: Edge[];');
     expect(uiSource).toContain('disabled = false');
     expect(uiSource).toContain('busy = false');
@@ -190,7 +186,7 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
   it('uses the concept auth, account, and settings copy without exposing provider wording', () => {
     expect(authScreenSource).toContain('Đăng nhập phụ huynh');
     expect(authScreenSource).toContain('mode === \'signup\' ? \'Tạo tài khoản phụ huynh\' : \'Đăng nhập phụ huynh\'');
-    expect(authScreenSource).toContain('Tiếp tục quản lý hành trình của bé.');
+    expect(authScreenSource).not.toContain('Tiếp tục quản lý hành trình của bé.');
     expect(authScreenSource).toContain('Nếu email hợp lệ, hướng dẫn sẽ được gửi đến bạn.');
     expect(authScreenSource).toContain('onClearAuthError');
     expect(authScreenSource).toContain('validateForm');
@@ -205,14 +201,13 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(googleSignInButtonSource).not.toContain('Google Sign-In chưa cấu hình.');
     expect(googleSignInButtonSource).toContain('minHeight: 52');
     expect(googleSignInButtonSource).toContain('name="logo-google" size={18}');
-    expect(settingsScreenSource).toContain('Chỉ áp dụng cho buổi hiện tại, chưa lưu vào tài khoản.');
+    expect(settingsScreenSource).toContain('Chỉ cho buổi này, chưa lưu vào tài khoản.');
     expect(settingsScreenSource).toContain('Bật gợi ý nét vẽ trong phiên hiện tại');
     expect(settingsScreenSource).not.toContain('line-sketch');
-    expect(settingsScreenSource).toContain('title="Cài đặt" subtitle="Tùy chỉnh trải nghiệm trên thiết bị."');
+    expect(settingsScreenSource).toContain('title="Cài đặt" onBack={props.onBack}');
   });
 
   it('keeps each L1 surface on its named paper-card composition', () => {
-    expect(uiSource).toContain("require('../../../../assets/applied/sketch2life-logo.png')");
     expect(uiSource).not.toContain('brandDotText');
     expect(authScreenSource).toContain('styles.fixedContent');
     expect(authScreenSource).toContain('styles.backgroundImage');
@@ -220,14 +215,13 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(accountScreenSource).toContain('style={styles.emailRow}');
     expect(settingsScreenSource).toContain('style={styles.preferenceRow}');
     expect(homeScreenSource).toContain('styles.profileSelector');
-    expect(homeScreenSource).toContain('styles.heroActions, compact && styles.heroActionsCompact');
+    expect(homeScreenSource).toContain('styles.actions');
     expect(profileScreenSource).toContain('style={styles.profileListCard}');
     expect(profileFormSource).toContain('style={styles.fieldsCard}');
     expect(profileFormSource).toContain('style={styles.genderGrid}');
-    expect(profileFormSource).toContain('style={styles.formBadge}>HỒ SƠ');
     expect(profileFormSource).not.toContain('genderCard');
     expect(profileFormSource).not.toContain('actionsCard');
-    expect(profileSharingSource).toContain('style={styles.card}');
+    expect(profileSharingSource).toContain('style={styles.inviteCard}');
     expect(googleSignInButtonSource).toContain('style={styles.unavailableGroup}');
   });
 
@@ -242,7 +236,7 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(authScreenSource).not.toContain('onRecovery');
   });
 
-  it('starts profile fields blank, keeps gender local, and limits sharing to synthetic profiles', () => {
+  it('starts profile fields blank, keeps gender local, and shows sharing as unavailable without sample grants', () => {
     expect(profileFormSource).toContain("useState(profile ? String(profile.age_months) : '')");
     expect(profileFormSource).toContain('placeholder="Nhập tên hiển thị"');
     expect(profileFormSource).toContain('Giới tính chỉ là bản nháp trên thiết bị, không dùng tạo câu chuyện.');
@@ -255,19 +249,17 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(profileFormSource).toContain('ageMonths.trim().length > 0 && !ageValid');
     expect(profileFormSource).not.toContain('Ví dụ: Bé Mây');
     expect(profileFormSource).not.toContain('Thiên nhiên, côn trùng…');
-    expect(profileSharingSource).toContain("props.profile?.data_origin === 'SYNTHETIC_DEV'");
-    expect(profileSharingSource).toContain('Chỉ gửi mã mời riêng cho giáo viên bạn chọn.');
-    expect(profileSharingSource).toContain('Chia sẻ hồ sơ hiện chưa khả dụng. Hãy thử lại sau.');
-    expect(profileSharingSource).toContain('invitation_code');
+    expect(profileSharingSource).toContain("const sharingUnavailable = props.capability.state === 'unavailable';");
+    expect(profileSharingSource).toContain('Chỉ chia sẻ với giáo viên bạn chọn.');
+    expect(profileSharingSource).toContain('Chia sẻ hiện chưa khả dụng. Chưa có thay đổi nào được xác nhận.');
     expect(profileSharingSource).not.toContain('phạm vi 90 ngày');
   });
 
   it('keeps home and profile actions on the existing run, selection, and eligibility conditions', () => {
     expect(homeScreenSource).toContain('Từ nét vẽ đến câu chuyện');
     expect(homeScreenSource).toContain("require('../../../../assets/home/home-story-hero.png')");
-    expect(homeScreenSource).toContain('Chụp tranh ngay');
+    expect(homeScreenSource).toContain('label="Chụp tranh"');
     expect(homeScreenSource).toContain('Chọn ảnh từ thư viện');
-    expect(homeScreenSource).toContain('const compact = width < 420;');
     expect(homeScreenSource).toContain('visibleRun = activeRun && !terminalRunStates.has(activeRun.run_state)');
     expect(homeScreenSource).toContain('function runProgressState(run: ParentStoryRunV1)');
     expect(homeScreenSource).not.toContain('home-creative-duo.png');
@@ -282,14 +274,14 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(homeScreenSource).not.toContain('hồ sơ đã sẵn sàng.');
     expect(homeScreenSource).not.toContain('Không gian của gia đình');
     expect(homeScreenSource).not.toContain('Tài khoản và bảo mật');
-    expect(bottomBarSource).toContain("{ id: 'activity', label: 'Câu chuyện', icon: 'book-outline' }");
+    expect(bottomBarSource).toContain("{ id: 'activity', label: 'Truyện', icon: 'book-outline' }");
     expect(bottomBarSource).toContain('accessibilityRole="tab"');
-    expect(bottomBarSource).toContain('Sáng tạo');
+    expect(bottomBarSource).toContain('buổi sáng tạo đang mở');
     expect(parentExpoAppSource).toContain("if (tab === 'activity') return openHistory('home');");
     expect(parentExpoAppSource).toContain('onStart={startOrResume}');
     expect(parentExpoAppSource).toContain("mainSection('activity', <StoryHistoryScreen");
-    expect(bottomBarSource).toContain("{ id: 'profiles', label: 'Cá nhân'");
-    expect(profileScreenSource).toContain('Không gian gia đình');
+    expect(bottomBarSource).toContain("{ id: 'profiles', label: 'Gia đình'");
+    expect(profileScreenSource).toContain('title="Gia đình"');
     expect(profileScreenSource).toContain('Tài khoản và bảo mật');
     expect(profileScreenSource).toContain('Cài đặt');
     expect(profileScreenSource).toContain('Thông báo');
@@ -301,9 +293,6 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(profileScreenSource).toContain('disabled={!selected}');
     expect(profileScreenSource).toContain('Đăng xuất');
     expect(profileScreenSource).not.toContain('Tiếp tục buổi đang mở');
-    expect(profileScreenSource).toContain('Mỗi buổi học gắn với một hồ sơ trẻ.');
-    expect(profileScreenSource.indexOf('Mỗi buổi học gắn với một hồ sơ trẻ.'))
-      .toBeGreaterThan(profileScreenSource.indexOf('<Card style={styles.profileListCard}>'));
     expect(profileScreenSource).toContain('disabled={!mayStartRun}');
     expect(profileScreenSource).toContain('Hồ sơ cũ, chỉ xem hoặc xóa');
     expect(profileScreenSource).toContain('nên chưa thể bắt đầu buổi học');
@@ -419,19 +408,13 @@ describe('R1 account and profile boundaries', () => {
     expect(profileFormSource).toContain('void onCreate(input).catch(() => undefined)');
     expect(profileFormSource).toContain('Giới tính chỉ là bản nháp trên thiết bị, không dùng tạo câu chuyện.');
     expect(profileSharingSource).not.toContain('phạm vi 90 ngày');
-    expect(profileSharingSource).toContain('Chưa tạo được lời mời. Hãy kiểm tra trạng thái trước khi gửi lại.');
+    expect(profileSharingSource).toContain('Chưa xác nhận được lời mời. Kiểm tra trạng thái trước khi gửi lại.');
     expect(profileControllerSource).not.toContain('getConsentPolicy');
     expect(profileControllerSource).not.toMatch(/application\.profiles\.(grantAuthorization|revokeAuthorization)/);
     expect(profileControllerSource).not.toMatch(/child_gender|childGender/);
-    // Confirmed run-history, inbox, Parent billing, and Phase E routes are live.
+    // FEAT-081 C3b plus goal v3 Phase C T-8a: only confirmed run-history and inbox routes are live.
     expect(new Set(Array.from(platformControllerSource.matchAll(/application\.platform\.(\w+)/g), (match) => match[1])))
-      .toEqual(new Set([
-        'listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead',
-        'listShares', 'inviteTeacher', 'getShareGrant', 'revokeShare', 'listShareDeliveries',
-        'submitFeedback', 'getLessonFeedback', 'listLessonFeedbackReplies',
-        'getVideoQuota', 'getQuotaProducts', 'getQuotaInvoices', 'getQuotaPaymentSettings', 'checkoutQuotaProduct',
-        'reconcileQuotaInvoice', 'cancelQuotaInvoice',
-      ]));
+      .toEqual(new Set(['listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead']));
     expect(authScreenSource).not.toContain('cause.message');
     expect(profileControllerSource).not.toContain('cause.message');
     expect(platformControllerSource).not.toContain('cause.message');
@@ -457,7 +440,12 @@ describe('R2 backend route boundary', () => {
       { capability: 'story-creation', request: () => api.createStoryRun({ parent_profile_id: 'synthetic-profile', expected_profile_revision_id: 'synthetic-revision', consent_policy_version: 'synthetic-v1', topic: 'synthetic topic', adult_confirmed_idea: 'synthetic idea', context_confirmed: true }) },
       { capability: 'story-creation', request: () => api.confirmSubject('synthetic-run', 1, 'synthetic subject') },
       { capability: 'story-creation', request: () => api.confirmStory('synthetic-run', 1, 'a'.repeat(64)) },
+      { capability: 'profile-sharing', request: () => api.listProfileShares('synthetic-profile') },
+      { capability: 'profile-sharing', request: () => api.createProfileShare('synthetic-profile', 'synthetic-teacher') },
+      { capability: 'profile-sharing', request: () => api.revokeProfileShare('synthetic-profile', 'synthetic-grant') },
       { capability: 'lesson-history', request: () => api.listLessonDeliveries('synthetic-profile') },
+      { capability: 'lesson-history', request: () => api.submitLessonFeedback('synthetic-occurrence', 'synthetic-profile', 'synthetic feedback') },
+      { capability: 'quota', request: () => api.getVideoQuota() },
     ];
 
     for (const operation of absentOperations) {
@@ -485,11 +473,10 @@ describe('R2 backend route boundary', () => {
   it('keeps topic and lesson pin optional while showing server version and invitation states', () => {
     expect(lessonPickerSource).toContain('title="Chọn bài học"');
     expect(ideaScreenSource).toContain('Bài học tham khảo');
-    expect(ideaScreenSource).toContain('Có thể ghim một bài học từ thư viện.');
+    expect(ideaScreenSource).toContain("props.lesson ? props.lesson.title : 'Tùy chọn'");
     expect(profileControllerSource).toContain('Định dạng bản ghi âm chưa được hỗ trợ.');
     expect(topicScreenSource).toContain('onPress={() => props.onSelect(card)}');
     expect(topicScreenSource).toContain('onChangeText={props.onTopic}');
-    expect(topicScreenSource).toContain('props.cards.map((card) => {');
     expect(ideaScreenSource).toContain('Tiếp tục đến bức tranh');
     expect(lessonGallerySource).not.toContain('Có thể tiếp tục không cần bài giảng');
     expect(lessonGallerySource).not.toContain('Tiếp tục không dùng bài giảng');
@@ -507,7 +494,7 @@ describe('R2 backend route boundary', () => {
 
   it('keeps L2 screens on paper cards and gates the synthetic preview outside normal app flow', () => {
     expect(ideaScreenSource).toContain('Gợi ý nét vẽ');
-    expect(ideaScreenSource).toContain('Tùy chọn, có thể bỏ qua.');
+    expect(ideaScreenSource).toContain('>Tùy chọn</Text>');
     expect(ideaScreenSource).not.toContain('Gợi ý line sketch được tạo bởi AI');
     expect(lessonGallerySource).toContain('catalogCard: {');
     expect(lessonGallerySource).toContain('activityItem: {');
@@ -516,10 +503,10 @@ describe('R2 backend route boundary', () => {
     expect(progressiveSvgGuideSource).toContain('Animated.createAnimatedComponent(Path)');
     expect(progressiveSvgGuideSource).toContain('strokeDashoffset={getDashOffset(path.path_id)}');
     expect(drawingGuideScreenSource).toContain('title="Gợi ý vẽ (tùy chọn)"');
-    expect(drawingGuideScreenSource).toContain('<PrimaryButton variant="creative" label="Bỏ qua hướng dẫn" onPress={props.onContinue} />');
+    expect(drawingGuideScreenSource).toContain('<TextButton label="Bỏ qua hướng dẫn" onPress={props.onContinue} />');
     expect(drawingGuideScreenSource).toContain('currentStep: { color: palette.ink');
-    expect(captureScreenSource).toContain('aspectRatio: 1.42, minHeight: 176');
-    expect(captureScreenSource).toContain('<Text style={styles.requiredBadge}>BẮT BUỘC</Text>');
+    expect(captureScreenSource).toContain('aspectRatio: 1, minHeight: 240');
+    expect(captureScreenSource).not.toContain('BẮT BUỘC');
     expect(transcriptReviewSource).toContain('emptyCard: { backgroundColor: palette.white, gap: 12, minWidth: 0 }');
     expect(understandingScreenSource).toContain('candidateCard: { gap: 13 }');
     expect(understandingScreenSource).toContain('label="Xác nhận chủ thể"');
@@ -529,8 +516,8 @@ describe('R2 backend route boundary', () => {
     expect(contextScreenSource).toContain('snapshotText: { color: palette.ink, fontSize: 14, lineHeight: 21, minWidth: 0, flexShrink: 1 }');
     expect(contextScreenSource).toContain('</Card>\n\n      {props.contextRun && !subjectConfirmed ? <Notice');
     expect(contextScreenSource).not.toContain('position: \'absolute\'');
-    expect(lessonGallerySource).toContain('<Card style={styles.catalogCard}>');
-    expect(lessonGallerySource).toContain('{catalog.visibleLessons.map((lesson) => (');
+    expect(lessonGallerySource).toContain('<View style={styles.catalogCard}>');
+    expect(lessonGallerySource).toContain('{catalog.visibleLessons.map((lesson) => {');
     expect(lessonGallerySource).not.toContain('position: \'absolute\'');
 
     expect(parentExpoAppSource).toContain('const visualPreviewEnabled = __DEV__ && process.env.EXPO_PUBLIC_FEAT081_VISUAL_PREVIEW === \'true\';');
@@ -571,9 +558,7 @@ describe('R2 backend route boundary', () => {
     expect(previewHarnessSource).toContain('<ProfileScreen');
     expect(previewHarnessSource).toContain('<ProfileFormScreen mode="create"');
     expect(previewHarnessSource).toContain('<ProfileFormScreen mode="edit"');
-    expect(previewHarnessSource).toContain('<ProfileShareScreen');
-    expect(previewHarnessSource).toContain('<ConsentPolicyScreen');
-    expect(previewHarnessSource).toContain('onLoadFeedback={async () => previewFeedbackState}');
+    expect(previewHarnessSource).toContain('<ProfileSharingScreen');
     expect(previewHarnessSource).toContain('<TopicScreen');
     expect(previewHarnessSource).toContain('<DrawingGuideScreen');
     expect(previewHarnessSource).toContain('capture: <CapturePreviewScreen state="empty" />');
@@ -606,7 +591,7 @@ describe('M3 concept surfaces and truthful capability states', () => {
     expect(parentExpoAppSource).toContain('activities={parent.activitySuggestions}');
     expect(parentExpoAppSource).toContain('storyBlockedReason');
     expect(parentExpoAppSource).toContain('onContinue={() => void parent.selectActivity()}');
-    expect(storyScreenSource).toContain('title="Câu chuyện của bé"');
+    expect(storyScreenSource).toContain('title="Truyện của bé"');
     expect(storyScreenSource).toContain('disabled={!props.storyReady || !props.rewriteInstruction.trim() || props.busy}');
     expect(storyScreenSource).toContain('disabled={!props.storyReady || !props.canConfirm');
     expect(storyScreenSource).toContain('editable={props.storyReady && !props.busy}');
@@ -622,20 +607,18 @@ describe('M3 concept surfaces and truthful capability states', () => {
     expect(handoffScreenSource).toContain('style={styles.statusCard}');
     expect(handoffScreenSource).toContain('eventRow: { flexDirection: \'row\', alignItems: \'flex-start\', justifyContent: \'space-between\'');
     expect(handoffScreenSource).toContain('eventStageLabel(event.stage)');
-    expect(handoffScreenSource).toContain('Tiến độ được máy chủ ghi nhận.');
     expect(handoffScreenSource).not.toContain('event.durationMs');
     expect(storyHistoryScreenSource).toContain('runCard: {');
     expect(storyHistoryScreenSource).toContain("return labels[value] ?? 'Trạng thái chưa xác định'");
     expect(lessonHistoryScreenSource).toContain('title="Bài giáo viên đã dạy"');
     expect(lessonHistoryScreenSource).toContain('deliveryCard: {');
-    expect(quotaScreenSource).toContain('Số dư lượt video');
-    expect(quotaScreenSource).toContain('totalPanel: {');
-    expect(notificationsScreenSource).toContain('Thông tin dành riêng cho tài khoản phụ huynh.');
+    expect(quotaScreenSource).toContain('Số lượt sử dụng');
+    expect(quotaScreenSource).toContain('summaryCard: {');
     expect(notificationsScreenSource).toContain('Đánh dấu đã đọc');
     expect(notificationsScreenSource).toContain('styles.notificationCard, unread ? styles.unreadCard : styles.readCard');
     expect(transcriptReviewSource).toContain('<SectionTitle>Nội dung nhận dạng</SectionTitle>');
     expect(transcriptReviewSource).not.toContain('Whisper · tiếng Việt');
-    expect(transcriptReviewSource).toContain('ScreenFrame title="Rà soát bản chép lời"');
+    expect(transcriptReviewSource).toContain('ScreenFrame stage={1} title="Rà soát bản chép lời"');
     expect(transcriptReviewSource).toContain('transcriptCard: { backgroundColor: palette.white, gap: 12, minWidth: 0 }');
     expect(previewHarnessSource).toContain('capture: <CapturePreviewScreen state="empty" />');
     expect(previewHarnessSource).toContain("'capture-denied': <CapturePreviewScreen state=\"camera-denied\" />");
@@ -657,9 +640,9 @@ describe('M3 concept surfaces and truthful capability states', () => {
     const cameraActionAt = capturePreviewMarkup.indexOf('<PrimaryButton label={hasPhoto ?');
     const galleryActionAt = capturePreviewMarkup.indexOf('<SecondaryButton label="Chọn từ thư viện ảnh"');
     const photoSlotAt = capturePreviewMarkup.indexOf('<View style={styles.capturePreviewImageFrame}>');
-    expect(captureScreenSource).toContain('Ảnh chỉ gửi khi bạn bắt đầu nhận diện.');
-    const requiredPhotoNoticeAt = captureScreenSource.indexOf('Ảnh chỉ gửi khi bạn bắt đầu nhận diện.');
-    const continueActionAt = captureScreenSource.indexOf('Tạo buổi và nhận diện tranh');
+    expect(captureScreenSource).toContain('Ảnh chỉ gửi đi khi bạn bấm Nhận diện.');
+    const requiredPhotoNoticeAt = captureScreenSource.indexOf('Ảnh chỉ gửi đi khi bạn bấm Nhận diện.');
+    const continueActionAt = captureScreenSource.indexOf("'Nhận diện tranh'");
     for (const position of [requiredBadgeAt, permissionNoticeAt, cameraActionAt, galleryActionAt, photoSlotAt, requiredPhotoNoticeAt, continueActionAt]) {
       expect(position).toBeGreaterThanOrEqual(0);
     }
@@ -699,21 +682,17 @@ describe('R3 story workflow safety boundaries', () => {
     expect(parentExpoAppSource).toContain('parent.leaveWait(parent.videoBackStep)');
     expect(profileControllerSource).toContain('createRunAfterPhotoV1');
     expect(profileControllerSource).not.toContain('createRunBeforeDrawingV1(');
-    expect(profileControllerSource).toContain('application.learning.generateSketchGuide(');
-    expect(profileControllerSource).toContain('sketchGuideFailureMessage(cause)');
+    expect(profileControllerSource).not.toContain('application.learning.generateSketchGuide(');
+    expect(profileControllerSource).toContain('Gợi ý nét vẽ tự động 4–8 bước chưa khả dụng.');
     expect(learningUseCasesSource).toContain("purpose: 'RUN_ARTWORK'");
     expect(learningUseCasesSource).toContain('uploadRunMedia(');
-    expect(profileControllerSource).toContain('application.learning.listSvgCatalogGuides(');
-    expect(profileControllerSource).toContain('filterSafeSvgGuideCatalogItems(items)');
-    expect(profileControllerSource).toContain('parentSvgCatalogFailureMessage(cause)');
-    expect(parentExpoAppSource).toContain("step === 'drawing-guide' && (!parent.lesson || parent.svgGuideDraft || parent.guideBusy || parent.guideError)");
     expect(parentApiSource).not.toMatch(/generateSketchGuide\([\s\S]*?ordered_steps/);
     expect(profileControllerSource).toContain('retainedKeySet(drawingUploadAction');
     expect(profileControllerSource).toContain('await handleOrWaitDrawing(latest)');
     expect(profileControllerSource).not.toContain('drawingAnalysisAttemptedRunId');
-    expect(captureScreenSource).toContain('step={stepLabel}');
-    expect(understandingScreenSource).toContain('step={props.stepLabel}');
-    expect(contextScreenSource).toContain('step={props.stepLabel}');
+    expect(captureScreenSource).toContain('stage={0}');
+    expect(understandingScreenSource).toContain('stage={1}');
+    expect(contextScreenSource).toContain('stage={1}');
   });
 
   it('keeps guide output ordered and bounded, and subject review free of mismatch heuristics', () => {
@@ -726,10 +705,10 @@ describe('R3 story workflow safety boundaries', () => {
     expect(profileControllerSource).not.toContain('readRunPinnedLessonActivities');
     expect(profileControllerSource).toMatch(/application\.learning\.listActivitiesV1\(/);
     expect(profileControllerSource).toMatch(/application\.learning\.selectActivityV1\(/);
-    expect(activityScreenSource).toContain('Lưu lựa chọn và tiếp tục');
+    expect(activityScreenSource).toContain('Lưu và tiếp tục');
     expect(parentApiSource).toContain('/v1/activities?');
     expect(parentApiSource).toContain('/activity-selection');
-    expect(parentApiSource).toContain('/activity-suggestions');
+    expect(parentApiSource).not.toContain('activity-suggestions');
     expect(parentApiSource).toContain('/context-confirmation');
     expect(parentApiSource).toContain('/script-confirmation');
     expect(storyScreenSource).not.toContain('mainActivityConfirmed');
@@ -764,11 +743,11 @@ describe('R3 story workflow safety boundaries', () => {
     expect(parentApiSource).toContain('expected_understanding_revision: revision');
     expect(profileControllerSource).toContain("setStep('context')");
     expect(profileControllerSource).toContain("setStep('activity')");
-    expect(contextScreenSource).toContain('disabled={props.busy || confirming || !subjectConfirmed}');
+    expect(contextScreenSource).toContain('disabled={props.busy || !subjectConfirmed}');
     const contextConfirmationStart = profileControllerSource.indexOf('async function confirmContext');
     const contextConfirmationEnd = profileControllerSource.indexOf('async function analyzeDrawingForRun', contextConfirmationStart);
     const contextConfirmationSource = profileControllerSource.slice(contextConfirmationStart, contextConfirmationEnd);
-    expect(contextConfirmationSource).toContain('setSubjectConfirmed(isConfirmedRunSubject(reviewedRun, subject))');
+    expect(contextConfirmationSource).toContain('setSubjectConfirmed(isConfirmedRunSubject(confirmedRun, subject))');
     expect(contextConfirmationSource).not.toContain('readRunPinnedLessonActivities');
     expect(contextConfirmationSource).toContain("contextConfirmationAction.current = null");
     expect(contextConfirmationSource).toContain('getLatestRun(run.run_id)');
@@ -778,7 +757,7 @@ describe('R3 story workflow safety boundaries', () => {
     const selectionEnd = profileControllerSource.indexOf('async function handleStoryGateResult', selectionStart);
     const selectionSource = profileControllerSource.slice(selectionStart, selectionEnd);
     expect(selectionSource).toContain('expected_revision: latest.run_revision');
-    expect(selectionSource).toContain('activity: selectedCatalog.activity_ref');
+    expect(selectionSource).toContain('activity: selected.activity_ref');
     expect(selectionSource).toContain('application.learning.selectActivityV1');
     expect(selectionSource).toContain("cause.code === 'STALE_REVISION'");
     expect(selectionSource).toContain("cause.code === 'INVALID_STATE_TRANSITION'");
@@ -803,52 +782,9 @@ describe('R3 story workflow safety boundaries', () => {
   });
 });
 
-describe('first story failure recovery presentation', () => {
-  it('shows the approved recovery copy without rendering the failed story or conflicting empty-state text', () => {
-    expect(STORY_RECOVERY_COPY.title).toBe('Chưa tạo được câu chuyện');
-    expect(STORY_RECOVERY_COPY.body).toContain('Lần này tính là một trong ba lần viết lại.');
-    expect(STORY_RECOVERY_COPY.hintLabel).toBe('Gợi ý cho lần tạo lại (không bắt buộc)');
-    expect(STORY_RECOVERY_COPY.hintHelper)
-      .toBe('Không ghi tên, địa chỉ, trường lớp hay thông tin nhận diện của bé. Tối đa 400 ký tự, không xuống dòng.');
-    expect(STORY_RECOVERY_COPY.button).toBe('Tạo lại câu chuyện');
-    expect([STORY_RECOVERY_COPY.title, STORY_RECOVERY_COPY.body, STORY_RECOVERY_COPY.hintHelper].join(' '))
-      .not.toMatch(/chẩn đoán|tâm lý|điều trị|bảo đảm an toàn/i);
-    expect(storyScreenSource).toContain('props.recovery?.available ? (');
-    expect(storyScreenSource).toContain('STORY_RECOVERY_COPY.body');
-    expect(storyScreenSource).toContain('STORY_RECOVERY_COPY.hintHelper');
-    expect(storyScreenSource).toContain('maxLength={400}');
-    expect(storyScreenSource).toContain('disabled={props.recovery.busy || props.busy}');
-    const recoveryBranchStart = storyScreenSource.indexOf('props.recovery?.available ? (');
-    const recoveryBranchEnd = storyScreenSource.indexOf('\n        ) : (', recoveryBranchStart);
-    const recoveryBranch = storyScreenSource.slice(recoveryBranchStart, recoveryBranchEnd);
-    expect(recoveryBranch).not.toContain('props.story.');
-    expect(recoveryBranch).not.toContain('Không gửi lại yêu cầu tạo câu chuyện');
-    expect(storyScreenSource).toContain('!props.storyReady && !props.recovery?.available');
-  });
-
-  it('adds a FAILED history entry that reads and gates the run before opening recovery', () => {
-    expect(storyHistoryScreenSource).toContain("run.run_state === 'FAILED' && !run.deleting");
-    expect(storyHistoryScreenSource).toContain('props.onRecoverFailed?.(run.run_id)');
-    expect(parentExpoAppSource).toContain('parent.openFailedRunForRecovery(id)');
-    expect(parentExpoAppSource).toContain('error={parent.error || platform.runsError}');
-    const openStart = profileControllerSource.indexOf('async function openFailedRunForRecovery');
-    const openEnd = profileControllerSource.indexOf('function onPlaybackError', openStart);
-    const openSource = profileControllerSource.slice(openStart, openEnd);
-    expect(openSource).toContain('await readLiveRun(runId)');
-    expect(openSource).toContain('isRecoverableFirstStoryFailure(run, runId)');
-    expect(openSource).toContain("setStep('story')");
-    expect(openSource.indexOf('if (!isRecoverableFirstStoryFailure(run, runId))'))
-      .toBeLessThan(openSource.indexOf("setStep('story')"));
-    expect(openSource).not.toContain('adoptServerStory');
-    expect(openSource).not.toContain('rewriteStoryV1');
-    expect(homeScreenSource).toContain("const terminalRunStates = new Set(['COMPLETED', 'FAILED', 'ABANDONED', 'DELETE_PENDING', 'DELETED'])");
-    expect(homeScreenSource).toContain('visibleRun = activeRun && !terminalRunStates.has(activeRun.run_state)');
-  });
-});
-
 describe('R4 absent delivery and lifecycle contracts', () => {
   it('keeps video and job operations typed unavailable without dispatching an adapter call', () => {
-    // Goal v3 Phase B: video routes stay on the main controller while quota billing uses the confirmed platform routes.
+    // Goal v3 Phase B: the video routes are live and owned by the main controller; the platform hook keeps only the absent ones.
     expect(platformControllerSource).toContain("jobStatus: apiConfigured('job-status')");
     expect(platformControllerSource).toContain("video: apiConfigured('video')");
     expect(platformControllerSource).not.toContain('requestVideo');
@@ -859,13 +795,7 @@ describe('R4 absent delivery and lifecycle contracts', () => {
     expect(parentExpoAppSource).toContain('platform.resetAccountData()');
     expect(platformControllerSource).not.toContain('videoOperationState');
     expect(new Set(Array.from(platformControllerSource.matchAll(/application\.platform\.(\w+)/g), (match) => match[1])))
-      .toEqual(new Set([
-        'listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead',
-        'listShares', 'inviteTeacher', 'getShareGrant', 'revokeShare', 'listShareDeliveries',
-        'submitFeedback', 'getLessonFeedback', 'listLessonFeedbackReplies',
-        'getVideoQuota', 'getQuotaProducts', 'getQuotaInvoices', 'getQuotaPaymentSettings', 'checkoutQuotaProduct',
-        'reconcileQuotaInvoice', 'cancelQuotaInvoice',
-      ]));
+      .toEqual(new Set(['listRuns', 'cancelRunV1', 'deleteRunV1', 'listNotifications', 'markNotificationRead', 'markAllNotificationsRead']));
     expect(jobStageHasNoPercent).toBe(false);
     // The player lives only on the video step and receives headers, never a token in the address.
     expect(storyScreenSource).not.toMatch(/<(?:Video|VideoPlayer|VideoView)\b/);
@@ -896,23 +826,22 @@ describe('R4 absent delivery and lifecycle contracts', () => {
     expect(lessonHistoryScreenSource).toContain('Bài đã dạy chưa khả dụng');
   });
 
-  it('shows quota purchase and invoice actions only through the confirmed billing screen', () => {
+  it('shows only confirmed quota and inbox summaries and provides no purchase action', () => {
     expect(parentExpoAppSource).toContain('<QuotaScreen');
     expect(parentExpoAppSource).toContain('<NotificationsScreen');
     expect(parentExpoAppSource).toContain('capability={platform.capabilities.quota}');
     expect(parentExpoAppSource).toContain('capability={platform.capabilities.notifications}');
     expect(quotaScreenSource.indexOf("if (props.capability.state === 'unavailable')"))
-      .toBeLessThan(quotaScreenSource.indexOf('getOpenParentInvoice(invoices)'));
-    expect(quotaScreenSource).toContain('onCheckout');
-    expect(quotaScreenSource).toContain('Hóa đơn gần đây');
+      .toBeLessThan(quotaScreenSource.indexOf('>Còn lại<'));
+    expect(quotaScreenSource).toContain('Chưa đủ dữ liệu hạn mức để hiển thị.');
+    expect(quotaScreenSource).not.toContain('onPurchase');
     expect(notificationsScreenSource.indexOf("if (props.capability.state === 'unavailable')"))
       .toBeLessThan(notificationsScreenSource.indexOf('Chưa có thông báo nào'));
-    expect(notificationsScreenSource).toContain('Danh sách chưa tải không cho biết bạn có hay không có thông báo mới.');
+    expect(notificationsScreenSource).toContain('Chưa tải được, nên chưa biết có tin mới hay không.');
     expect(platformControllerSource).toContain("const notificationCapability = apiConfigured('notifications')");
     expect(notificationsScreenSource).toContain('classifyNotificationInbox');
     expect(notificationsScreenSource).toContain('notificationUnreadCountLabel');
-    expect(notificationsScreenSource).toContain('notificationCopyForType(item.notification_type)');
-    expect(notificationsScreenSource).not.toContain('<Text>{item.notification_type}</Text>');
+    expect(notificationsScreenSource).not.toContain('item.notification_type');
     expect(notificationsScreenSource).not.toContain('item.safe_parameters');
     expect(notificationsScreenSource).not.toContain('item.title');
   });

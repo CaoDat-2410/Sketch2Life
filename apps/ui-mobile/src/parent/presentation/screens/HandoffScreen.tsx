@@ -21,22 +21,22 @@ export function HandoffScreen({ storyTitle, events, videoCapability, jobStage, o
     : jobStage.state === 'confirmed' ? 'success' : 'info';
 
   return (
-    <ScreenFrame title="Trạng thái buổi học" subtitle="Tiến độ được máy chủ ghi nhận." visualTone="creative">
-      <Card variant="creative" style={styles.statusCard}>
+    <ScreenFrame title="Trạng thái buổi học">
+      <Card style={styles.statusCard}>
         <Text style={styles.handoffStoryTitle}>{storyTitle || 'Kịch bản đã xác nhận'}</Text>
-        <Notice variant="creative" text={videoMessage} tone={videoTone} />
+        <Notice text={videoMessage} tone={videoTone} />
       </Card>
-      {events.length ? <Card variant="creative" style={styles.eventsCard}>
-        <SectionTitle variant="creative">Các bước xử lý</SectionTitle>
+      {events.length ? <Card style={styles.eventsCard}>
+        <SectionTitle>Các bước xử lý</SectionTitle>
         {events.map((event, index) => <View key={`${event.stage}-${index}`} style={[styles.eventRow, { borderBottomWidth: index === events.length - 1 ? 0 : 1.3 }]}>
-          <Text style={[styles.eventSymbol, { color: event.status === 'PASS' ? palette.green : palette.red }]}>{event.status === 'PASS' ? '✓' : '!'}</Text>
+          <Text style={[styles.eventSymbol, { color: event.status === 'PASS' ? palette.success : palette.error }]}>{event.status === 'PASS' ? '✓' : '!'}</Text>
           <View style={styles.eventCopy}>
             <Text style={styles.eventTitle}>{eventStageLabel(event.stage)}</Text>
-            <Text style={[styles.eventResult, { color: event.status === 'PASS' ? palette.green : palette.red }]}>{event.status === 'PASS' ? 'Đã xác nhận' : 'Chưa hoàn tất'}</Text>
+            <Text style={[styles.eventResult, { color: event.status === 'PASS' ? palette.success : palette.error }]}>{event.status === 'PASS' ? 'Đã xác nhận' : 'Chưa hoàn tất'}</Text>
           </View>
         </View>)}
       </Card> : null}
-      <PrimaryButton variant="creative" label="Tiếp tục buổi học đang mở" onPress={onResumeActiveRun} />
+      <PrimaryButton label="Tiếp tục buổi học đang mở" onPress={onResumeActiveRun} />
     </ScreenFrame>
   );
 }
@@ -48,8 +48,8 @@ const styles = StyleSheet.create({
   handoffStoryTitle: { color: palette.ink, fontSize: 16, lineHeight: 20, fontWeight: '800', flexShrink: 1, minWidth: 0 },
   eventSymbol: { fontSize: 17, lineHeight: 25, fontWeight: '800', flexShrink: 0 },
   eventCopy: { flex: 1, gap: 2, minWidth: 0 },
-  eventTitle: { color: palette.ink, fontSize: 11, lineHeight: 15, fontWeight: '700', flexShrink: 1, minWidth: 0 },
-  eventResult: { fontSize: 10, lineHeight: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
+  eventTitle: { color: palette.ink, fontSize: 13, lineHeight: 18, fontWeight: '700', flexShrink: 1, minWidth: 0 },
+  eventResult: { fontSize: 13, lineHeight: 18, fontWeight: '700', flexShrink: 1, minWidth: 0 },
 });
 
 function eventStageLabel(stage: string): string {

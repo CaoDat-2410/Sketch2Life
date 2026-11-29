@@ -24,6 +24,8 @@ from sketch2life.infrastructure.ai_policy.copy_registry_tables import COPY_METAD
 from sketch2life.infrastructure.ai_policy.tables import METADATA as POLICY_METADATA
 from sketch2life.infrastructure.ai_policy.tables import SCHEMA as POLICY_SCHEMA
 from sketch2life.infrastructure.config.settings import get_core_database_settings
+from sketch2life.infrastructure.knowledge.tables import METADATA as CHECKED_KNOWLEDGE_METADATA
+from sketch2life.infrastructure.knowledge.tables import SCHEMA as CHECKED_KNOWLEDGE_SCHEMA
 from sketch2life.infrastructure.knowledge_video.tables import METADATA as VIDEO_METADATA
 from sketch2life.infrastructure.knowledge_video.tables import SCHEMA as VIDEO_SCHEMA
 from sketch2life.infrastructure.learning_content.tables import METADATA as CONTENT_METADATA
@@ -102,6 +104,9 @@ _MANAGED_SCHEMAS.add("story")
 target_metadata.append(SVG_CATALOG_METADATA)
 target_metadata.append(ParentPersistenceBase.metadata)
 _MANAGED_SCHEMAS.add("parent")
+
+target_metadata.append(CHECKED_KNOWLEDGE_METADATA)  # FEAT-100
+_MANAGED_SCHEMAS.add(CHECKED_KNOWLEDGE_SCHEMA)
 
 # FEAT-066 T-8a: DDL-C part 1, the notification inbox.
 target_metadata.append(NOTIFICATIONS_METADATA)

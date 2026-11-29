@@ -273,6 +273,9 @@ def test_compatibility_app_preserves_baseline_route_surface() -> None:
         "/api/platform-admin/v1/accounts",
         "/api/platform-admin/v1/accounts/{account_id}",
         "/api/parent/v1/ai/sketch-guides",
+        "/api/parent/v1/topics/subject-resolution",
+        "/api/parent/v1/topics/custom-subject-cards",
+        "/api/parent/v1/ai/story-runs/{run_id}/scene-stills",
         "/api/parent/v1/ai/drawing-understandings",
         "/api/parent/v1/ai/story-runs/{run_id}/story-revisions",
         # Hybrid B: the Parent AI activity set and selection receipt.

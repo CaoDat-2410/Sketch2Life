@@ -128,7 +128,7 @@ def _labelled(labels: dict[int, str], font: Path) -> tuple[list[str], dict[str, 
         def __call__(self, command):
             filters = command[command.index("-vf") + 1] if "-vf" in command else ""
             for found in re.findall(r"textfile=(.+?):expansion", filters):
-                path = Path(found.replace(chr(92) + ":", ":"))
+                path = Path(found.strip("'").replace(chr(92) + ":", ":"))
                 written[path.name] = path.read_text(encoding="utf-8")
             super().__call__(command)
 
@@ -149,6 +149,9 @@ def test_a_part_name_is_written_over_the_start_of_its_scene(tmp_path: Path) -> N
     filters, written = _labelled({2: "Mỏ cam: 100%"}, font)
 
     assert "drawtext" not in filters[0] and "drawtext" in filters[1]
+    # Quoted: on Windows the drive colon of a path otherwise ends the option (FEAT-099).
+    assert "fontfile='" in filters[1] and "':textfile='" in filters[1]
+    assert "':expansion=none" in filters[1]
     assert "expansion=none" in filters[1] and "between(t\\,0.4\\,4.4)" in filters[1]
     assert filters[1].index("setpts") < filters[1].index("drawtext")
     assert list(written.values()) == ["Mỏ cam: 100%"]

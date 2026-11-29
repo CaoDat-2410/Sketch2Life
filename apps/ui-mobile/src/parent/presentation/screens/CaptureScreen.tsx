@@ -1,19 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Image, Platform, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Alert, Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { SelectedPhoto } from '../navigation/workflowTypes';
 import { isWithinOfflinePhotoLimit } from '../navigation/parentFlowV1';
-import { Card, Notice, PrimaryButton, SecondaryButton, ScreenFrame, palette } from '../components/ui';
+import { Notice, PrimaryButton, SecondaryButton, ScreenFrame, palette, radius } from '../components/ui';
 import { ParentAiLoadingState } from '../components/ParentAiLoadingState';
 import { shouldRequestMediaLibraryPermission } from './mediaLibraryPermission';
 
 type Props = {
   photo: SelectedPhoto | null;
-  stepLabel: string;
   canAnalyze: boolean;
   analysisBusy?: boolean;
   closingRun?: boolean;
@@ -40,7 +38,6 @@ function resolveImageMediaType(base64: string): SelectedPhoto['mediaType'] | nul
 
 export function CaptureScreen({
   photo,
-  stepLabel,
   canAnalyze,
   analysisBusy = false,
   closingRun = false,
@@ -144,66 +141,65 @@ export function CaptureScreen({
   }, [initialCaptureSource, onCaptureIntentHandled, chooseImage]);
 
   return (
-    <ScreenFrame
+    <ScreenFrame stage={0}
       title="Chụp tranh"
-      subtitle="Ảnh rõ nét giúp nhận diện tốt hơn."
-      step={stepLabel}
       onBack={onBack}
-      visualTone="creative"
+      footer={<>
+        {photo && !photoLocked && !photo.analysisError && !analysisBusy ? <Notice text="Tranh có tên, trường hay địa chỉ của bé? Hãy che hoặc chụp lại trước khi gửi." tone="warning" /> : null}
+        {!runExists && !photoLocked ? <Text style={styles.sendNote}>Ảnh chỉ gửi đi khi bạn bấm Nhận diện.</Text> : null}
+        {!analysisBusy && runExists && onCloseUnresolvedRun
+          && (photo?.analysisTerminal || (analysisFailed && !retakeAvailable)) ? <PrimaryButton
+          label={closingRun ? 'Đang đóng buổi…' : 'Đóng buổi và bắt đầu lại'}
+          busy={closingRun}
+          disabled={closingRun || busy || analysisBusy}
+          onPress={onCloseUnresolvedRun}
+        /> : !analysisBusy ? <PrimaryButton
+          label={runExists && !photo ? 'Kiểm tra trạng thái buổi học' : photo?.analysisRetryable ? 'Thử lại nhận diện tranh' : photo?.analysisError ? 'Kiểm tra trạng thái buổi học' : 'Nhận diện tranh'}
+          disabled={runExists && !photo ? busy : !photo || !canAnalyze || busy || analysisBusy}
+          onPress={runExists && !photo ? (onCheckStatus ?? onContinue) : onContinue}
+        /> : null}
+      </>}
     >
-      <Card variant="creative" style={styles.captureCard}>
-        <View style={styles.captureHeading}>
-          <View style={styles.captureIcon}>
-            <Ionicons name="color-palette-outline" size={19} color={palette.creativePrimary} />
-          </View>
-          <View style={styles.captureCopy}>
-            <Text style={styles.captureTitle}>{photo ? 'Đã chọn bức vẽ' : 'Chọn bức vẽ của bé'}</Text>
-          </View>
-          <Text style={styles.requiredBadge}>BẮT BUỘC</Text>
-        </View>
-        <View style={styles.imageFrame}>
-          {photo ? <Image source={{ uri: photo.uri }} resizeMode="contain" style={styles.selectedImage} /> : <CaptureIllustration />}
-        </View>
-        {analysisBusy ? <ParentAiLoadingState
-          testID="parent-drawing-ai-loading"
-          title="Đang phân tích bức vẽ"
-          description="AI đang nhận diện chủ thể và các chi tiết nhìn thấy trong ảnh. Người lớn sẽ xem lại kết quả sau bước này."
-          note="Giữ nguyên ảnh đã chọn. Không gửi lại yêu cầu đang xử lý."
-        /> : null}
-        <PrimaryButton variant="creative" label={photoLocked ? 'Ảnh đã gắn với buổi học' : photo ? 'Chụp lại' : 'Mở camera'} busy={busy} disabled={photoLocked || analysisBusy} onPress={() => void chooseImage('camera')} />
-        <SecondaryButton variant="creative" label="Chọn từ thư viện ảnh" disabled={busy || photoLocked || analysisBusy} onPress={() => void chooseImage('gallery')} />
-        {photoLocked ? <Notice variant="creative" text="Ảnh đã được gắn với buổi học này và không thể thay đổi." tone="info" /> : null}
-        {error ? <Notice variant="creative" text={error} tone="error" /> : null}
-        {photo?.analysisError ? <Notice variant="creative" text={photo.analysisError} tone={photo.analysisTerminal ? 'error' : 'warning'} /> : null}
-        {photo?.analysisError && !photo.analysisTerminal && runExists && onCloseUnresolvedRun ? <SecondaryButton
-          variant="creative"
-          label={closingRun ? 'Đang đóng buổi…' : 'Đóng buổi chưa có kết quả'}
-          disabled={closingRun || analysisBusy}
-          onPress={() => Alert.alert(
-            'Đóng buổi chưa có kết quả?',
-            'Buổi cũ sẽ được giữ để hệ thống dọn dẹp. Nếu yêu cầu đã tới dịch vụ AI, thao tác này không thu hồi được yêu cầu đó.',
-            [
-              { text: 'Quay lại', style: 'cancel' },
-              { text: 'Đóng buổi', style: 'destructive', onPress: onCloseUnresolvedRun },
-            ],
-          )}
-        /> : null}
-      </Card>
-      {flowError ? <Notice variant="creative" text={flowError} tone={analysisFailed ? 'warning' : 'info'} /> : null}
-      {!runExists && !photoLocked ? <Notice variant="creative" text="Ảnh chỉ gửi khi bạn bắt đầu nhận diện." tone="info" /> : null}
-      {!analysisBusy && runExists && onCloseUnresolvedRun
-        && (photo?.analysisTerminal || (analysisFailed && !retakeAvailable)) ? <PrimaryButton
-        variant="creative"
-        label={closingRun ? 'Đang đóng buổi…' : 'Đóng buổi và bắt đầu lại'}
-        busy={closingRun}
-        disabled={closingRun || busy || analysisBusy}
-        onPress={onCloseUnresolvedRun}
-      /> : !analysisBusy ? <PrimaryButton
-        variant="creative"
-        label={runExists && !photo ? 'Kiểm tra trạng thái buổi học' : photo?.analysisRetryable ? 'Thử lại nhận diện tranh' : photo?.analysisError ? 'Kiểm tra trạng thái buổi học' : runExists ? 'Nhận diện tranh' : 'Tạo buổi và nhận diện tranh'}
-        disabled={runExists && !photo ? busy : !photo || !canAnalyze || busy || analysisBusy}
-        onPress={runExists && !photo ? (onCheckStatus ?? onContinue) : onContinue}
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={photo ? 'Bức vẽ đã chọn' : 'Mở camera'}
+        accessibilityState={{ disabled: Boolean(photo) || busy || photoLocked || analysisBusy, busy }}
+        disabled={Boolean(photo) || busy || photoLocked || analysisBusy}
+        onPress={() => void chooseImage('camera')}
+        activeOpacity={0.86}
+        style={styles.imageFrame}
+      >
+        {photo ? <Image source={{ uri: photo.uri }} resizeMode="contain" style={styles.selectedImage} /> : (
+          <>
+            <View style={styles.illustration}><CaptureIllustration /></View>
+            <Text style={styles.frameHint}>Chạm để chụp</Text>
+          </>
+        )}
+      </TouchableOpacity>
+      {analysisBusy ? <ParentAiLoadingState
+        testID="parent-drawing-ai-loading"
+        title="Đang phân tích bức vẽ"
+        description="AI đang tìm nhân vật trong tranh. Bạn sẽ xem lại ở bước sau."
+        note="Không gửi lại yêu cầu đang xử lý."
       /> : null}
+      {photo ? <SecondaryButton icon="camera-outline" label={photoLocked ? 'Ảnh đã gắn với buổi học' : 'Chụp lại'} disabled={photoLocked || analysisBusy} onPress={() => void chooseImage('camera')} /> : null}
+      <SecondaryButton icon="images-outline" label="Chọn từ thư viện" disabled={busy || photoLocked || analysisBusy} onPress={() => void chooseImage('gallery')} />
+      {photoLocked ? <Notice text="Ảnh này đã gắn với buổi học, không đổi được." tone="info" /> : null}
+      {error ? <Notice text={error} tone="error" /> : null}
+      {photo?.analysisError ? <Notice text={photo.analysisError} tone={photo.analysisTerminal ? 'error' : 'warning'} /> : null}
+      {photo?.analysisError && !photo.analysisTerminal && runExists && onCloseUnresolvedRun ? <SecondaryButton
+        label={closingRun ? 'Đang đóng buổi…' : 'Đóng buổi chưa có kết quả'}
+        disabled={closingRun || analysisBusy}
+        onPress={() => Alert.alert(
+          'Đóng buổi chưa có kết quả?',
+          'Buổi cũ sẽ được giữ để hệ thống dọn dẹp. Nếu yêu cầu đã tới dịch vụ AI, thao tác này không thu hồi được yêu cầu đó.',
+          [
+            { text: 'Quay lại', style: 'cancel' },
+            { text: 'Đóng buổi', style: 'destructive', onPress: onCloseUnresolvedRun },
+          ],
+        )}
+      /> : null}
+      {flowError ? <Notice text={flowError} tone={analysisFailed ? 'warning' : 'info'} /> : null}
     </ScreenFrame>
   );
 }
@@ -211,7 +207,6 @@ export function CaptureScreen({
 function CaptureIllustration(): React.JSX.Element {
   return (
     <Svg width="100%" height="100%" viewBox="0 0 280 190" preserveAspectRatio="xMidYMid meet" accessible={false}>
-      <Rect x="1" y="1" width="278" height="188" rx="18" fill="#F7F0FF" />
       <Rect x="67" y="17" width="146" height="156" rx="12" fill="#FFFEFF" stroke="#DCC8F2" strokeWidth="3" />
       <Path d="M91 134c16-21 34-27 56-10 13-12 25-12 39 0" fill="none" stroke="#89CBB8" strokeWidth="6" strokeLinecap="round" />
       <Circle cx="177" cy="53" r="14" fill="#FFD77A" />
@@ -226,12 +221,9 @@ function CaptureIllustration(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  captureCard: { gap: 13 },
-  captureHeading: { flexDirection: 'row', alignItems: 'center', gap: 9, minWidth: 0 },
-  captureIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: palette.creativeLavender, alignItems: 'center', justifyContent: 'center' },
-  captureCopy: { flex: 1, minWidth: 0, gap: 2 },
-  captureTitle: { color: palette.creativeInk, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  requiredBadge: { alignSelf: 'flex-start', textAlignVertical: 'center', color: palette.creativePrimary, fontSize: 8, lineHeight: 12, fontWeight: '800', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 5, backgroundColor: palette.creativeLavender },
-  imageFrame: { width: '100%', aspectRatio: 1.42, minHeight: 176, borderRadius: 19, backgroundColor: palette.creativeLavender, borderWidth: 1.2, borderColor: palette.creativeBorder, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  imageFrame: { width: '100%', aspectRatio: 1, minHeight: 240, borderRadius: radius.m, backgroundColor: palette.lavender, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', gap: 12 },
+  illustration: { width: '72%', aspectRatio: 280 / 190 },
+  frameHint: { color: palette.violet, fontSize: 15, lineHeight: 20, fontWeight: '800' },
   selectedImage: { width: '100%', height: '100%' },
+  sendNote: { color: palette.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' },
 });

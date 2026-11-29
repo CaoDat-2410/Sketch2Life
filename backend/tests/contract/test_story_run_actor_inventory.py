@@ -48,6 +48,7 @@ from sketch2life.interfaces.http.routers import story_run_create_dispatch as dis
 TEACHER_GUARDED = "TEACHER_GUARDED"
 TEACHER_DISPATCHED = "TEACHER_DISPATCHED"
 PARENT_ONLY = "PARENT_ONLY"
+PARENT_ACTOR_GUARDED = "PARENT_ACTOR_GUARDED"
 HANDED_OVER = "PARENT_GUARD_NOW_HANDED_OVER"
 
 DECISIONS: dict[tuple[str, str], str] = {
@@ -70,6 +71,7 @@ DECISIONS: dict[tuple[str, str], str] = {
     # carries the actor, the upload resolvers dispatch on the role and the producers run
     # job-side (a fixture run without an occurrence pin stays the uniform 404)
     ("POST", "/v1/story-runs/{run_id}/assets"): TEACHER_GUARDED,
+    ("POST", "/v1/story-runs/{run_id}/drawing-analysis/resume"): PARENT_ACTOR_GUARDED,
     ("POST", "/v1/story-runs/{run_id}/idea"): TEACHER_GUARDED,
     ("GET", "/v1/story-runs/{run_id}/transcript"): TEACHER_GUARDED,
     ("POST", "/v1/story-runs/{run_id}/transcript-confirmation"): TEACHER_GUARDED,
@@ -153,6 +155,10 @@ def test_the_handler_of_each_route_uses_the_guard_its_decision_names(
         if decision == TEACHER_GUARDED:
             assert "require_story_run_actor(" in source, operation
             assert "_require_parent(" not in source, operation
+        elif decision == PARENT_ACTOR_GUARDED:
+            assert "require_story_run_actor(" in source, operation
+            assert "if actor.is_teacher:" in source, operation
+            assert '"RESOURCE_NOT_FOUND"' in source, operation
         elif decision == TEACHER_DISPATCHED:
             # the unchanged Parent handler keeps its guard; the route class carries the Teacher
             # endpoint, which answers only an active Teacher and steps aside for everyone else
@@ -173,8 +179,8 @@ def test_no_route_is_handed_over_any_more() -> None:
 
 
 def test_the_route_table_is_the_expected_size(mounted_routes: list[APIRoute]) -> None:
-    # T-4a1, T-4b2 and T-4b3b left 19 operations; goal v4 T-2e-a adds the activity selection: 20.
-    assert len(_operations(mounted_routes)) == len(DECISIONS) == 20
+    # Drawing-analysis recovery adds one Parent-only route to the 20-operation inventory.
+    assert len(_operations(mounted_routes)) == len(DECISIONS) == 21
 
 
 def test_the_parent_resolver_stays_parent_scoped_and_each_job_port_has_its_own_owner() -> None:

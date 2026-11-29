@@ -21,15 +21,15 @@ class ParentSvgGuideUnavailable(ValueError):
 
 
 def build_parent_svg_guide(
-    *, topic: str, intended_subject: str | None, difficulty: str = "beginner", request_id: str | None = None
+    *, topic: str, intended_subject: str | None, request_id: str | None = None
 ) -> dict[str, Any] | None:
-    """The recipe of the asked level named by the adult's idea, else by the topic; ``None`` when neither names one."""
+    """The recipe named by the adult's idea, else by the topic; ``None`` when neither names one."""
     normalized_topic = " ".join(topic.split())
     subject = " ".join((intended_subject or "").split())
     if len(normalized_topic) < 2 or len(normalized_topic) > 120 or len(subject) > 160:
         raise ParentSvgGuideUnavailable("PARENT_SVG_GUIDE_INPUT_INVALID")
 
-    source_guide = build_recipe_guide([text for text in (subject, normalized_topic) if text], difficulty)
+    source_guide = build_recipe_guide([text for text in (subject, normalized_topic) if text])
     if source_guide is None:
         return None
 

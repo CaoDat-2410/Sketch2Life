@@ -74,26 +74,14 @@ export function ProfileSharingScreen(props: Props): React.JSX.Element {
   }
 
   return (
-    <ScreenFrame title="Chia sẻ hồ sơ" subtitle={props.profile?.display_name ?? 'Chọn hồ sơ của bé trước.'} onBack={props.onBack} visualTone="creative" safeAreaEdges={['top', 'right', 'left']}>
-      <View style={styles.introCard}>
-        <View style={styles.introIcon}><Ionicons name="people-outline" size={21} color="#7435D5" accessible={false} /></View>
-        <View style={styles.introCopy}>
-          <Text style={styles.introTitle}>Chia sẻ có kiểm soát</Text>
-          <Text style={styles.introDescription}>Chỉ chia sẻ với giáo viên bạn chọn.</Text>
-        </View>
-      </View>
+    <ScreenFrame title="Chia sẻ hồ sơ" onBack={props.onBack} safeAreaEdges={['top', 'right', 'left']}>
+      <Text style={styles.lead}>Chỉ chia sẻ với giáo viên bạn chọn.</Text>
       {!props.profile ? <View style={styles.stateCard}>
         <View style={styles.stateIcon}><Ionicons name="person-outline" size={22} color="#7435D5" accessible={false} /></View>
         <Text style={styles.stateTitle}>Chưa chọn hồ sơ của bé</Text>
         <Text style={styles.stateDescription}>Chọn hồ sơ bé để quản lý chia sẻ.</Text>
-      </View> : !sharingUnavailable ? <Card variant="creative" style={styles.inviteCard}>
-        <View style={styles.sectionHeading}>
-          <View style={styles.sectionIcon}><Ionicons name="person-add-outline" size={20} color="#7435D5" accessible={false} /></View>
-          <View style={styles.sectionCopy}>
-            <Text accessibilityRole="header" style={styles.sectionTitle}>Mời giáo viên</Text>
-            <Text style={styles.inviteDescription}>Nhập mã tài khoản để gửi lời mời.</Text>
-          </View>
-        </View>
+      </View> : !sharingUnavailable ? <Card style={styles.inviteCard}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Mời giáo viên</Text>
         <Field
           label="Mã tài khoản giáo viên"
           value={teacherSubject}
@@ -109,15 +97,9 @@ export function ProfileSharingScreen(props: Props): React.JSX.Element {
           onPress={() => void submit()}
         />
       </Card> : null}
-      {props.profile ? <Card variant="creative" style={styles.statusCard}>
-        <View style={styles.sectionHeading}>
-          <View style={[styles.sectionIcon, styles.statusSectionIcon]}><Ionicons name="shield-checkmark-outline" size={20} color="#397454" accessible={false} /></View>
-          <View style={styles.sectionCopy}>
-            <Text accessibilityRole="header" style={styles.sectionTitle}>Quyền chia sẻ</Text>
-          </View>
-        </View>
+      {props.profile ? <Card style={styles.statusCard}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Quyền chia sẻ</Text>
         {shareStatusMessage ? <Notice
-          variant="creative"
           text={shareStatusMessage}
           tone="warning"
         /> : !props.error && !props.grants.length ? <View style={styles.noGrants}>
@@ -147,7 +129,7 @@ function ViewGrant({ grant, loading, onRevoke }: {
     : grant.expires_at
       ? `Có hiệu lực đến ${new Date(grant.expires_at).toLocaleDateString('vi-VN')}`
       : 'Không ghi ngày hết hạn.';
-  return <Card variant="creative" style={styles.grantCard}>
+  return <Card style={styles.grantCard}>
     <View style={styles.grantHeading}>
       <View style={styles.teacherIcon}><Ionicons name="school-outline" size={18} color="#7435D5" accessible={false} /></View>
       <View style={styles.grantCopy}>
@@ -189,42 +171,33 @@ function operationStateLabel(state: ParentOperationState<void>): string {
 }
 
 const styles = StyleSheet.create({
-  introCard: { flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 20, borderWidth: 1.2, borderColor: '#E5D7F2', backgroundColor: '#FFFEFF' },
-  introIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
-  introCopy: { flex: 1, minWidth: 0, gap: 3 },
-  introTitle: { color: '#281451', fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  introDescription: { color: '#70667C', fontSize: 11, lineHeight: 16, flexShrink: 1 },
-  stateCard: { alignItems: 'center', gap: 10, padding: 21, borderRadius: 23, borderWidth: 1.2, borderColor: '#E5D7F2', backgroundColor: '#FFFEFF' },
-  stateIcon: { width: 54, height: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
+  lead: { color: palette.muted, fontSize: 15, lineHeight: 21 },
+  stateCard: { alignItems: 'center', gap: 10, padding: 21, borderRadius: 20, borderWidth: 1.2, borderColor: '#E5D7F2', backgroundColor: '#FFFEFF' },
+  stateIcon: { width: 54, height: 54, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   stateTitle: { color: '#281451', fontSize: 17, lineHeight: 23, fontWeight: '800', textAlign: 'center' },
-  stateDescription: { color: '#70667C', fontSize: 12, lineHeight: 18, textAlign: 'center' },
-  inviteCard: { backgroundColor: '#FFFEFF', gap: 12, borderColor: '#E5D7F2', borderWidth: 1.3, borderRadius: 22 },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  sectionIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
-  statusSectionIcon: { backgroundColor: '#EAF5EE' },
-  sectionCopy: { flex: 1, minWidth: 0, gap: 2 },
-  sectionTitle: { color: palette.creativeInk, fontSize: 15, lineHeight: 20, fontWeight: '800' },
-  inviteDescription: { color: palette.muted, fontSize: 11, lineHeight: 16, minWidth: 0, flexShrink: 1 },
-  statusCard: { backgroundColor: '#FFFEFF', gap: 12, minWidth: 0, borderColor: '#E5D7F2', borderWidth: 1.3, borderRadius: 22 },
-  noGrants: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 12, borderRadius: 15, backgroundColor: '#F6F1FA' },
-  noGrantsText: { flex: 1, color: '#70667C', fontSize: 12, lineHeight: 17 },
+  stateDescription: { color: '#70667C', fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  inviteCard: { backgroundColor: palette.white, gap: 12, borderRadius: 20 },
+  sectionTitle: { color: palette.ink, fontSize: 18, lineHeight: 24, fontWeight: '800' },
+  statusCard: { backgroundColor: palette.white, gap: 12, minWidth: 0, borderRadius: 20 },
+  noGrants: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 12, borderRadius: 12, backgroundColor: '#F6F1FA' },
+  noGrantsText: { flex: 1, color: '#70667C', fontSize: 13, lineHeight: 18 },
   operationsRow: { flexDirection: 'row', gap: 8 },
-  operationItem: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 9, paddingVertical: 8, borderRadius: 15, backgroundColor: '#F6F1FA' },
-  operationIcon: { width: 29, height: 29, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EDE3F7' },
+  operationItem: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 9, paddingVertical: 8, borderRadius: 12, backgroundColor: '#F6F1FA' },
+  operationIcon: { width: 29, height: 29, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EDE3F7' },
   operationCopy: { flex: 1, minWidth: 0, gap: 2 },
-  operationLabel: { color: '#665579', fontSize: 10, lineHeight: 14, fontWeight: '700' },
-  operationValue: { color: '#332342', fontSize: 11, lineHeight: 15, fontWeight: '800', flexShrink: 1 },
-  grantCard: { backgroundColor: '#FCFAFF', gap: 10, minWidth: 0, borderColor: '#ECE2F5', borderWidth: 1, borderRadius: 18, padding: 11 },
+  operationLabel: { color: '#665579', fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  operationValue: { color: '#332342', fontSize: 13, lineHeight: 18, fontWeight: '800', flexShrink: 1 },
+  grantCard: { backgroundColor: '#FCFAFF', gap: 10, minWidth: 0, borderColor: '#ECE2F5', borderWidth: 1, borderRadius: 20, padding: 11 },
   grantHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
   teacherIcon: { width: 35, height: 35, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   grantCopy: { flex: 1, minWidth: 0, gap: 2 },
-  grantTeacher: { color: '#332342', fontSize: 12, lineHeight: 17, fontWeight: '800' },
-  grantCreated: { color: '#81758A', fontSize: 10, lineHeight: 14 },
-  grantStatePill: { maxWidth: 98, minHeight: 25, paddingHorizontal: 8, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  grantTeacher: { color: '#332342', fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  grantCreated: { color: '#81758A', fontSize: 13, lineHeight: 18 },
+  grantStatePill: { maxWidth: 98, minHeight: 25, paddingHorizontal: 8, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   grantActive: { backgroundColor: '#E5F3EA' },
   grantInactive: { backgroundColor: '#F1EDF3' },
   grantPending: { backgroundColor: '#FFF3D1' },
-  grantStateText: { color: '#554466', fontSize: 9, lineHeight: 13, fontWeight: '800', textAlign: 'center' },
+  grantStateText: { color: '#554466', fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' },
   expiryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  grantExpiry: { flex: 1, color: '#70667C', fontSize: 11, lineHeight: 16 },
+  grantExpiry: { flex: 1, color: '#70667C', fontSize: 13, lineHeight: 18 },
 });

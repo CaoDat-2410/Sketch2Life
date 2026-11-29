@@ -55,31 +55,30 @@ export function AccountScreen({ user, busy, error, onChangePassword, onResetPass
   const noticeTone = error ? 'error' : feedbackTone;
 
   return (
-    <ScreenFrame title="Tài khoản và bảo mật" subtitle="Quản lý email và mật khẩu phụ huynh." onBack={onBack} visualTone="creative" safeAreaEdges={['top', 'right', 'left']}>
-      <Card variant="creative" style={styles.identityCard}>
+    <ScreenFrame title="Tài khoản và bảo mật" onBack={onBack} safeAreaEdges={['top', 'right', 'left']}>
+      <Card style={styles.identityCard}>
         <View style={styles.identityHeading}>
           <View style={styles.identityIcon}>
-            <Ionicons name="person-circle-outline" size={25} color={palette.creativePrimary} accessible={false} />
+            <Ionicons name="person-circle-outline" size={25} color={palette.violet} accessible={false} />
           </View>
           <View style={styles.identityCopy}>
             <Text style={styles.identityTitle}>Tài khoản phụ huynh</Text>
           </View>
         </View>
         <View style={styles.emailRow}>
-          <Ionicons name="mail-outline" size={19} color={palette.creativeMuted} accessible={false} />
+          <Ionicons name="mail-outline" size={19} color={palette.muted} accessible={false} />
           <Text selectable style={styles.emailValue}>{user?.email || 'Không có email'}</Text>
         </View>
       </Card>
 
-      <Card variant="creative" style={styles.passwordCard}>
+      <Card style={styles.passwordCard}>
         <View style={styles.sectionHeading}>
-          <View style={styles.sectionIcon}><Ionicons name="key-outline" size={19} color={palette.creativePrimary} accessible={false} /></View>
+          <View style={styles.sectionIcon}><Ionicons name="key-outline" size={19} color={palette.violet} accessible={false} /></View>
           <View style={styles.sectionCopy}>
             <Text style={styles.sectionTitle}>Đổi mật khẩu</Text>
           </View>
         </View>
         <Field
-          variant="creative"
           label="Mật khẩu hiện tại"
           value={currentPassword}
           onChangeText={setCurrentPassword}
@@ -89,7 +88,6 @@ export function AccountScreen({ user, busy, error, onChangePassword, onResetPass
           autoComplete="current-password"
         />
         <Field
-          variant="creative"
           label="Mật khẩu mới"
           value={nextPassword}
           onChangeText={setNextPassword}
@@ -98,8 +96,8 @@ export function AccountScreen({ user, busy, error, onChangePassword, onResetPass
           secureTextEntry
           autoComplete="new-password"
         />
-        {noticeText ? <Notice variant="creative" text={noticeText} tone={noticeTone} /> : null}
-        <PrimaryButton variant="creative" label="Đổi mật khẩu" busy={busy} disabled={busy || resetBusy || !currentPassword || nextPassword.length < 6} onPress={() => void updatePassword()} />
+        {noticeText ? <Notice text={noticeText} tone={noticeTone} /> : null}
+        <PrimaryButton label="Đổi mật khẩu" busy={busy} disabled={busy || resetBusy || !currentPassword || nextPassword.length < 6} onPress={() => void updatePassword()} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Quên mật khẩu? Gửi liên kết đặt lại qua email"
@@ -108,7 +106,7 @@ export function AccountScreen({ user, busy, error, onChangePassword, onResetPass
           onPress={() => { void resetPassword(); }}
           style={({ pressed }) => [styles.resetLink, (busy || resetBusy) && styles.resetLinkDisabled, pressed && styles.resetLinkPressed]}
         >
-          {resetBusy ? <ActivityIndicator size="small" color={palette.creativePrimary} /> : <Ionicons name="mail-unread-outline" size={17} color={palette.creativePrimary} accessible={false} />}
+          {resetBusy ? <ActivityIndicator size="small" color={palette.violet} /> : <Ionicons name="mail-unread-outline" size={17} color={palette.violet} accessible={false} />}
           <Text style={styles.resetLinkText}>{resetBusy ? 'Đang gửi hướng dẫn…' : 'Quên mật khẩu? Gửi liên kết đặt lại'}</Text>
         </Pressable>
       </Card>
@@ -117,20 +115,20 @@ export function AccountScreen({ user, busy, error, onChangePassword, onResetPass
 }
 
 const styles = StyleSheet.create({
-  identityCard: { backgroundColor: '#FFFEFF', gap: 10, borderRadius: 22 },
+  identityCard: { backgroundColor: '#FFFEFF', gap: 10, borderRadius: 20 },
   identityHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  identityIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
+  identityIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   identityCopy: { flex: 1, minWidth: 0, gap: 2 },
-  identityTitle: { color: palette.creativeInk, fontSize: 15, lineHeight: 20, fontWeight: '800' },
-  emailRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0, minHeight: 46, paddingHorizontal: 12, borderRadius: 14, backgroundColor: palette.creativeLavender },
-  emailValue: { flex: 1, minWidth: 0, color: palette.creativeInk, fontSize: 14, lineHeight: 20, fontWeight: '700', flexShrink: 1 },
-  passwordCard: { backgroundColor: '#FFFEFF', gap: 13, borderRadius: 22 },
+  identityTitle: { color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  emailRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0, minHeight: 46, paddingHorizontal: 12, borderRadius: 12, backgroundColor: palette.lavender },
+  emailValue: { flex: 1, minWidth: 0, color: palette.ink, fontSize: 14, lineHeight: 20, fontWeight: '700', flexShrink: 1 },
+  passwordCard: { backgroundColor: '#FFFEFF', gap: 13, borderRadius: 20 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sectionIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#F1E7FF', alignItems: 'center', justifyContent: 'center' },
+  sectionIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#F1E7FF', alignItems: 'center', justifyContent: 'center' },
   sectionCopy: { flex: 1, minWidth: 0, gap: 2 },
-  sectionTitle: { color: palette.creativeInk, fontSize: 16, lineHeight: 21, fontWeight: '800' },
-  resetLink: { minHeight: 48, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 14 },
-  resetLinkText: { color: palette.creativePrimary, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' },
+  sectionTitle: { color: palette.ink, fontSize: 16, lineHeight: 21, fontWeight: '800' },
+  resetLink: { minHeight: 48, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 12 },
+  resetLinkText: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' },
   resetLinkDisabled: { opacity: 0.62 },
   resetLinkPressed: { backgroundColor: '#F7F1FE' },
 });

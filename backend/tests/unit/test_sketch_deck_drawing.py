@@ -106,10 +106,10 @@ def test_recipe_is_used_when_catalog_cannot_supply_strokes(monkeypatch: pytest.M
             ),
         )
     )
-    calls: list[tuple[list[str], str]] = []
+    calls: list[list[str]] = []
 
-    def find_recipe(texts: list[str], level: str) -> object:
-        calls.append((texts, level))
+    def find_recipe(texts: list[str]) -> object:
+        calls.append(texts)
         return recipe
 
     monkeypatch.setattr(drawing_module, "find_recipe", find_recipe)
@@ -121,7 +121,7 @@ def test_recipe_is_used_when_catalog_cannot_supply_strokes(monkeypatch: pytest.M
 
     assert drawing is not None
     assert drawing["source"] == "recipe"
-    assert calls == [(["Tree"], "simple")]  # also for a 36-71 months lesson
+    assert calls == [["Tree"]]
 
 
 @pytest.mark.parametrize("step_count", range(4, 9))

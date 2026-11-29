@@ -1,79 +1,68 @@
 import React from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { ParentTopicCardV1 } from '../../domain/types';
-import { Card, PrimaryButton, ScreenFrame, SectionTitle, SecondaryButton, palette } from '../components/ui';
+import { Field, Notice, PrimaryButton, ScreenFrame, SectionTitle, TextButton, palette, radius } from '../components/ui';
 import { getTopicVisual } from '../components/topicVisuals';
 
 type Props = {
   topic: string; selectedTopicId: string; cards: ReadonlyArray<ParentTopicCardV1>;
-  loading: boolean; error: string; canContinue: boolean; stepLabel: string;
+  loading: boolean; error: string; canContinue: boolean;
   onSelect: (card: ParentTopicCardV1) => void; onTopic: (value: string) => void;
   onRefresh: () => void; onContinue: () => void; onSkip: () => void; onBack: () => void;
 };
 
 export function TopicScreen(props: Props): React.JSX.Element {
-  return <ScreenFrame title="Chọn chủ đề" subtitle="Chọn một thẻ hoặc nhập chủ đề riêng." step={props.stepLabel} onBack={props.onBack} visualTone="creative">
-    <Card variant="creative" style={styles.intro}>
-      <View style={styles.icon}><Ionicons name="sparkles-outline" size={23} color={palette.creativePrimary} accessible={false} /></View>
-      <View style={{ flex: 1 }}>
-        <SectionTitle variant="creative">Bé muốn khám phá gì?</SectionTitle>
-      </View>
+  return <ScreenFrame stage={0} title="Chọn chủ đề" onBack={props.onBack}
+    footer={<>
+      <PrimaryButton label="Chọn điều bé muốn vẽ" busy={props.loading} disabled={!props.canContinue} onPress={props.onContinue} />
+      <TextButton label="Bỏ qua chủ đề" onPress={props.onSkip} />
+    </>}
+  >
+    <View style={styles.heading}>
+      <View style={styles.headingTitle}><SectionTitle>Bé muốn khám phá gì?</SectionTitle></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Đổi ba chủ đề gợi ý" onPress={props.onRefresh} disabled={props.loading} style={styles.refresh}>
-        {props.loading ? <ActivityIndicator size="small" color={palette.creativePrimary} /> : <Ionicons name="shuffle-outline" size={17} color={palette.creativePrimary} accessible={false} />}
+        {props.loading ? <ActivityIndicator size="small" color={palette.violet} /> : <Ionicons name="shuffle-outline" size={18} color={palette.violet} accessible={false} />}
         <Text style={styles.refreshLabel}>Đổi thẻ</Text>
       </Pressable>
-    </Card>
-    {props.error ? <Card style={styles.errorCard}><Text style={styles.errorText}>{props.error}</Text></Card> : null}
-    {props.loading && props.cards.length === 0 ? <Card style={styles.loading}><ActivityIndicator color={palette.creativePrimary} /><Text style={styles.subcopy}>Đang chọn gợi ý…</Text></Card> : null}
-    <View style={styles.grid}>
+    </View>
+    {props.error ? <Notice text={props.error} tone="error" /> : null}
+    {props.loading && props.cards.length === 0 ? <View style={styles.loading}><ActivityIndicator color={palette.violet} /><Text style={styles.description}>Đang chọn gợi ý…</Text></View> : null}
+    <View style={styles.list}>
       {props.cards.map((card) => {
         const visual = getTopicVisual(card.topic_id);
         const selected = props.selectedTopicId === card.topic_id && props.topic === card.title_vi;
-        return <Pressable key={card.topic_id} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`${card.title_vi}. ${card.description_vi}`} onPress={() => props.onSelect(card)} style={({ pressed }) => [styles.tile, selected && styles.selected, pressed && { opacity: 0.82 }]}>
+        return <Pressable key={card.topic_id} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`${card.title_vi}. ${card.description_vi}`} onPress={() => props.onSelect(card)} style={({ pressed }) => [styles.row, selected && styles.selected, pressed && styles.pressed]}>
           <View style={[styles.imageFrame, { backgroundColor: visual.color }]}>
             {visual.image
               ? <Image source={visual.image} resizeMode="cover" style={styles.image} accessible={false} />
-              : <Ionicons name={visual.icon} size={44} color={palette.creativePrimary} accessible={false} />}
+              : <Ionicons name={visual.icon} size={32} color={palette.violet} accessible={false} />}
           </View>
-          <Text style={styles.title} numberOfLines={1}>{card.title_vi}</Text>
-          <Text style={styles.description} numberOfLines={2}>{card.description_vi}</Text>
-          {selected ? <View style={styles.check}><Ionicons name="checkmark" size={14} color="#fff" accessible={false} /></View> : null}
+          <View style={styles.copy}>
+            <Text style={styles.title}>{card.title_vi}</Text>
+            <Text style={styles.description} numberOfLines={2}>{card.description_vi}</Text>
+          </View>
+          {selected ? <Ionicons name="checkmark-circle" size={24} color={palette.violet} accessible={false} /> : null}
         </Pressable>;
       })}
     </View>
-    <Card variant="creative" style={styles.customCard}>
-      <Text style={styles.customTitle}>Chủ đề riêng</Text>
-      <View style={styles.inputWrap}>
-        <Ionicons name="pencil-outline" size={18} color={palette.creativeMuted} accessible={false} />
-        <TextInput accessibilityLabel="Nhập chủ đề riêng" value={props.selectedTopicId === 'custom' ? props.topic : ''} onChangeText={props.onTopic} maxLength={120} placeholder="Ví dụ: Khu vườn phép thuật" placeholderTextColor={palette.creativeMuted} style={styles.input} />
-      </View>
-      <Text style={styles.subcopy}>Chủ đề trong thư viện sẽ có thẻ vẽ riêng. Chủ đề mới: nhập đối tượng ở bước sau.</Text>
-    </Card>
-    <PrimaryButton variant="creative" label="Chọn điều bé muốn vẽ" busy={props.loading} disabled={!props.canContinue} onPress={props.onContinue} />
-    <SecondaryButton variant="creative" label="Bỏ qua chủ đề" onPress={props.onSkip} />
+    <Field label="Chủ đề riêng" value={props.selectedTopicId === 'custom' ? props.topic : ''} onChangeText={props.onTopic} placeholder="Ví dụ: Khu vườn phép thuật" />
   </ScreenFrame>;
 }
 
 const styles = StyleSheet.create({
-  intro: { alignItems: 'center', backgroundColor: '#FFFEFF', borderColor: palette.creativeBorder, flexDirection: 'row', gap: 10, padding: 12 },
-  icon: { alignItems: 'center', backgroundColor: palette.creativeLavender, borderRadius: 14, height: 42, justifyContent: 'center', width: 42 },
-  subcopy: { color: palette.creativeMuted, fontSize: 12, lineHeight: 17 },
-  refresh: { alignItems: 'center', backgroundColor: '#F7F1FE', borderRadius: 14, flexDirection: 'row', gap: 5, height: 40, justifyContent: 'center', paddingHorizontal: 8 },
-  refreshLabel: { color: palette.creativePrimary, fontSize: 10, fontWeight: '800' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 11 },
-  tile: { backgroundColor: '#FFFEFF', borderColor: palette.creativeBorder, borderRadius: 18, borderWidth: 1.2, flexBasis: '48%', flexGrow: 1, gap: 4, minWidth: 0, overflow: 'hidden', padding: 8 },
-  selected: { borderColor: palette.creativePrimary, borderWidth: 2, backgroundColor: '#F8F1FF' },
-  imageFrame: { alignItems: 'center', aspectRatio: 16 / 9, borderRadius: 13, justifyContent: 'center', overflow: 'hidden', width: '100%' },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headingTitle: { flex: 1, minWidth: 0 },
+  refresh: { alignItems: 'center', backgroundColor: palette.lavender, borderRadius: radius.full, flexDirection: 'row', gap: 6, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },
+  refreshLabel: { color: palette.violetDeep, fontSize: 13, fontWeight: '800' },
+  list: { gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 10, borderRadius: radius.m, borderWidth: 2, borderColor: 'transparent', backgroundColor: palette.white },
+  selected: { borderColor: palette.violet, backgroundColor: palette.lavender },
+  pressed: { opacity: 0.82 },
+  imageFrame: { width: 96, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: radius.s, overflow: 'hidden' },
   image: { height: '100%', width: '100%' },
-  title: { color: palette.creativeInk, fontSize: 13, fontWeight: '800', marginTop: 4 },
-  description: { color: palette.creativeMuted, fontSize: 11, lineHeight: 15, minHeight: 30 },
-  check: { alignItems: 'center', backgroundColor: palette.creativePrimary, borderColor: '#fff', borderRadius: 12, borderWidth: 2, height: 24, justifyContent: 'center', position: 'absolute', right: 12, top: 12, width: 24 },
-  customCard: { backgroundColor: '#FFFEFF', borderColor: palette.creativeBorder, gap: 8, padding: 13 },
-  customTitle: { color: palette.creativeInk, fontSize: 14, fontWeight: '800' },
-  inputWrap: { alignItems: 'center', backgroundColor: '#fff', borderColor: palette.creativeBorder, borderRadius: 15, borderWidth: 1.2, flexDirection: 'row', gap: 9, minHeight: 50, paddingHorizontal: 12 },
-  input: { color: palette.creativeInk, flex: 1, fontSize: 14, minHeight: 48 },
-  errorCard: { backgroundColor: '#FFF6F6', borderColor: '#F3CACA' },
-  errorText: { color: '#9A2E2E', fontSize: 13, lineHeight: 19 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  title: { color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  description: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   loading: { alignItems: 'center', flexDirection: 'row', gap: 10 },
 });

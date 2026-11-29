@@ -1,6 +1,6 @@
 """Parent drawing guides from the project's own shape recipes (FEAT-097).
 
-One JSON recipe per subject and level lives in ``resources/drawing_recipes``. A recipe that breaks
+One JSON recipe per subject lives in ``resources/drawing_recipes``. A recipe that breaks
 a rule of its level is never served. No model, network or third-party picture is involved.
 """
 
@@ -154,10 +154,10 @@ def _match(text: str, recipes: Sequence[Recipe]) -> Recipe | None:
     return None
 
 
-def find_recipe(texts: Sequence[str], level: str) -> Recipe | None:
-    """The recipe of ``level`` named by the first text that names one."""
+def find_recipe(texts: Sequence[str]) -> Recipe | None:
+    """The recipe named by the first text that names one."""
 
-    recipes = [recipe for recipe, _digest in _library() if recipe.level == level]
+    recipes = [recipe for recipe, _digest in _library()]
     for text in texts:
         found = _match(text, recipes)
         if found is not None:
@@ -165,8 +165,8 @@ def find_recipe(texts: Sequence[str], level: str) -> Recipe | None:
     return None
 
 
-def build_recipe_guide(texts: Sequence[str], level: str) -> RecipeGuide | None:
-    recipe = find_recipe(texts, level)
+def build_recipe_guide(texts: Sequence[str]) -> RecipeGuide | None:
+    recipe = find_recipe(texts)
     if recipe is None:
         return None
     digest = next(digest for stored, digest in _library() if stored is recipe)

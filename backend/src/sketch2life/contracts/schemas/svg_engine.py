@@ -76,7 +76,8 @@ class SvgTopicStrokeGuideRequestV1(StrictSvgModel):
     contract: Literal["SvgTopicStrokeGuideRequestV1"] = "SvgTopicStrokeGuideRequestV1"
     topic: Annotated[str, StringConstraints(min_length=2, max_length=120)]
     intended_subject: Annotated[str, StringConstraints(min_length=2, max_length=160)] | None = None
-    difficulty: Literal["beginner", "simple"] = "beginner"
+    # One guide for every age (FEAT-099). "beginner" is still accepted from older app builds.
+    difficulty: Literal["beginner", "simple"] = "simple"
 
 
 class SvgTopicStrokeGuidePartV1(StrictSvgModel):

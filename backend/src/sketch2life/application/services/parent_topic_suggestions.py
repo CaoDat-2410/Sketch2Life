@@ -13,6 +13,7 @@ from sketch2life.contracts.schemas.parent_topic_suggestions import (
     ParentDrawingSubjectSuggestionSetV1,
     ParentTopicSuggestionSetV1,
 )
+from sketch2life.domain.subject_name import names_it
 from sketch2life.resources.parent_topic_catalog_vi_v2 import CATALOG_REVISION, TOPICS
 
 _TOPICS: dict[str, dict[str, Any]] = {
@@ -162,28 +163,44 @@ class ParentTopicSuggestionService:
                 "Chưa nhận diện được chủ đề. Hãy chọn một chủ đề gợi ý hoặc nói rõ chủ đề muốn vẽ.",
             )
 
-        folded_subject = f" {_fold(clean_subject)} "
         topic_data = _TOPICS[resolved_topic]
-        for entry in topic_data["subjects"]:
-            if any(f" {_fold(alias)} " in folded_subject for alias in entry[3]):
-                return self._validation(
-                    "ON_TOPIC", entry[2], "Đối tượng này phù hợp với chủ đề đã chọn."
-                )
-        for other_id, data in _TOPICS.items():
-            if other_id == resolved_topic:
-                continue
-            for entry in data["subjects"]:
-                if any(f" {_fold(alias)} " in folded_subject for alias in entry[3]):
-                    return self._validation(
-                        "OUT_OF_TOPIC",
-                        None,
-                        f"“{clean_subject}” chưa khớp với chủ đề {topic_data['title_vi']}. Hãy chọn một thẻ gợi ý hoặc đổi chủ đề.",
-                    )
+        homes = [topic_id for topic_id, _title in self.topics_naming(clean_subject)]
+        if resolved_topic in homes:
+            # The adult's own words are returned: a catalog name never replaces them (FEAT-100).
+            return self._validation(
+                "ON_TOPIC", clean_subject, "Đối tượng này phù hợp với chủ đề đã chọn."
+            )
+        if homes:
+            return self._validation(
+                "OUT_OF_TOPIC",
+                None,
+                f"“{clean_subject}” chưa khớp với chủ đề {topic_data['title_vi']}. Hãy chọn một thẻ gợi ý hoặc đổi chủ đề.",
+            )
         return self._validation(
             "NEEDS_CLARIFICATION",
             None,
             "Chưa xác định chắc đối tượng có thuộc chủ đề không. Hãy sửa tên đối tượng hoặc đổi chủ đề.",
         )
+
+    @staticmethod
+    def topics_naming(subject: str) -> list[tuple[str, str]]:
+        """The topics, id and title, that list a subject of exactly this name."""
+
+        return [
+            (topic_id, data["title_vi"])
+            for topic_id, data in _TOPICS.items()
+            if any(
+                names_it(subject, (title, guide_subject, *aliases))
+                for _id, title, guide_subject, aliases, _relation in data["subjects"]
+            )
+        ]
+
+    @staticmethod
+    def subject_names(topic_id: str | None) -> list[str]:
+        """The drawable names of a catalog topic, in catalog order."""
+
+        data = _TOPICS.get(topic_id or "")
+        return [] if data is None else [subject[2] for subject in data["subjects"]]
 
     @staticmethod
     def _validation(decision: str, normalized_subject: str | None, message: str) -> dict[str, Any]:

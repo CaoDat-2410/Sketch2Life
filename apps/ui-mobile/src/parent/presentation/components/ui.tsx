@@ -1,47 +1,39 @@
 import React, { type PropsWithChildren, useState } from 'react';
-import { ActivityIndicator, Image, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextInputProps } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextInputProps } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { useScreenBack } from './useHardwareBack';
 
 export const palette = {
-  ink: '#342E28',
-  muted: '#5B5148',
-  blue: '#1F5D8F',
-  paleBlue: '#DDEBFA',
-  background: '#FFF8EA',
-  white: '#FFFEF8',
-  border: '#493A2F',
-  green: '#234D2A',
-  paleGreen: '#DDF1D8',
-  amber: '#5A4100',
-  paleAmber: '#FFF0B8',
-  red: '#5B211A',
-  paleRed: '#F7D7CF',
-  outline: '#493A2F',
-  action: '#493A2F',
-  actionText: '#FFFEF8',
-  dangerFill: '#702F2A',
-  disabledSurface: '#EAE4D9',
-  disabledText: '#4D473F',
-  info: '#254B69',
-  success: '#234D2A',
-  warning: '#5A4100',
-  error: '#5B211A',
-  focus: '#1F5D8F',
-  mint: '#DDF1D8',
-  butter: '#FFF0B8',
-  lilac: '#E9DEF7',
-  playerGate: '#F0EBE1',
-  crayonMarker: '#9B5A19',
-  creativeInk: '#281451',
-  creativePrimary: '#7435D5',
-  creativeLavender: '#F1E7FF',
-  creativeBorder: '#E4D6F5',
-  creativeMuted: '#70667C',
+  ink: '#281451',
+  muted: '#70667C',
+  violet: '#7435D5',
+  violetDeep: '#54239A',
+  lavender: '#F1E7FF',
+  background: '#FFFAF6',
+  white: '#FFFFFF',
+  line: '#EDE4F5',
+  fieldBorder: '#8F7BB5',
+  sun: '#FFC84D',
+  idle: '#CDBBEA',
+  action: '#7435D5',
+  actionText: '#FFFFFF',
+  dangerFill: '#A93222',
+  disabledSurface: '#E9E3EF',
+  disabledText: '#5C5368',
+  success: '#1B5E3C',
+  successSoft: '#E4F5EB',
+  warning: '#664700',
+  warningSoft: '#FFF3D6',
+  error: '#7A2416',
+  errorSoft: '#FFE9E4',
+  focus: '#3D1A78',
 };
 
-type VisualVariant = 'default' | 'creative';
+/** Three radii and four text sizes; only the bottom bar labels are smaller. */
+export const radius = { s: 12, m: 20, full: 999 } as const;
+export const textSize = { title: 24, section: 18, body: 15, small: 13 } as const;
 
 /** Shared scrolling surface: keep content still at the scroll boundaries on iOS and Android. */
 export function ScreenScrollView(props: React.ComponentProps<typeof ScrollView>): React.JSX.Element {
@@ -54,96 +46,60 @@ const touchTargets = {
   navigation: 52,
 } as const;
 
-const outlineWidths = {
-  control: 1.5,
-  card: 1.6,
-  primary: 2,
-  focus: 3,
-} as const;
+const focusWidth = 3;
 
 const contrastPairs = [
-  { name: 'Body text on warm paper', foreground: palette.ink, background: palette.background, minimumRatio: 4.5 },
-  { name: 'Body text on card white', foreground: palette.ink, background: palette.white, minimumRatio: 4.5 },
-  { name: 'Secondary copy on warm paper', foreground: palette.muted, background: palette.background, minimumRatio: 4.5 },
-  { name: 'Secondary copy on card white', foreground: palette.muted, background: palette.white, minimumRatio: 4.5 },
+  { name: 'Body text on cream', foreground: palette.ink, background: palette.background, minimumRatio: 4.5 },
+  { name: 'Body text on card', foreground: palette.ink, background: palette.white, minimumRatio: 4.5 },
+  { name: 'Body text on lavender', foreground: palette.ink, background: palette.lavender, minimumRatio: 4.5 },
+  { name: 'Secondary copy on cream', foreground: palette.muted, background: palette.background, minimumRatio: 4.5 },
+  { name: 'Secondary copy on card', foreground: palette.muted, background: palette.white, minimumRatio: 4.5 },
   { name: 'Primary button label', foreground: palette.actionText, background: palette.action, minimumRatio: 4.5 },
+  { name: 'Soft button label', foreground: palette.violetDeep, background: palette.lavender, minimumRatio: 4.5 },
+  { name: 'Action text on cream', foreground: palette.violet, background: palette.background, minimumRatio: 4.5 },
+  { name: 'Action text on card', foreground: palette.violet, background: palette.white, minimumRatio: 4.5 },
   { name: 'Destructive button label', foreground: palette.actionText, background: palette.dangerFill, minimumRatio: 4.5 },
   { name: 'Disabled control label', foreground: palette.disabledText, background: palette.disabledSurface, minimumRatio: 4.5 },
-  { name: 'Busy indicator on disabled surface', foreground: palette.disabledText, background: palette.disabledSurface, minimumRatio: 4.5 },
-  { name: 'Information text and icon', foreground: palette.info, background: palette.paleBlue, minimumRatio: 4.5 },
-  { name: 'Success text and icon', foreground: palette.success, background: palette.paleGreen, minimumRatio: 4.5 },
-  { name: 'Warning text and icon', foreground: palette.warning, background: palette.paleAmber, minimumRatio: 4.5 },
-  { name: 'Error text and icon', foreground: palette.error, background: palette.paleRed, minimumRatio: 4.5 },
+  { name: 'Success text and icon', foreground: palette.success, background: palette.successSoft, minimumRatio: 4.5 },
+  { name: 'Warning text and icon', foreground: palette.warning, background: palette.warningSoft, minimumRatio: 4.5 },
+  { name: 'Error text and icon', foreground: palette.error, background: palette.errorSoft, minimumRatio: 4.5 },
   { name: 'Error helper text on card', foreground: palette.error, background: palette.white, minimumRatio: 4.5 },
-  { name: 'Error text on warm paper', foreground: palette.error, background: palette.background, minimumRatio: 4.5 },
-  { name: 'Ink on selected mint surface', foreground: palette.ink, background: palette.mint, minimumRatio: 4.5 },
-  { name: 'Ink on stage-status sky surface', foreground: palette.ink, background: palette.paleBlue, minimumRatio: 4.5 },
-  { name: 'Ink on warm sticker', foreground: palette.ink, background: palette.butter, minimumRatio: 4.5 },
-  { name: 'Ink on optional lilac cue', foreground: palette.ink, background: palette.lilac, minimumRatio: 4.5 },
-  { name: 'Ink on player gate', foreground: palette.ink, background: palette.playerGate, minimumRatio: 4.5 },
-  { name: 'Secondary copy on player gate', foreground: palette.muted, background: palette.playerGate, minimumRatio: 4.5 },
-  { name: 'Secondary copy on selected mint surface', foreground: palette.muted, background: palette.mint, minimumRatio: 4.5 },
-  { name: 'Secondary copy on pressed sky surface', foreground: palette.muted, background: palette.paleBlue, minimumRatio: 4.5 },
-  { name: 'Action accent on warm paper', foreground: palette.blue, background: palette.background, minimumRatio: 4.5 },
-  { name: 'Action accent on card white', foreground: palette.blue, background: palette.white, minimumRatio: 4.5 },
-  { name: 'Action accent on selected sky', foreground: palette.blue, background: palette.paleBlue, minimumRatio: 4.5 },
-  { name: 'Selected navigation icon on warm sticker', foreground: palette.blue, background: palette.butter, minimumRatio: 3 },
-  { name: 'Selected navigation outline on warm sticker', foreground: palette.outline, background: palette.butter, minimumRatio: 3 },
-  { name: 'Focus ring against card', foreground: palette.focus, background: palette.white, minimumRatio: 3 },
-  { name: 'Focus ring against warm paper', foreground: palette.focus, background: palette.background, minimumRatio: 3 },
-  { name: 'Focus ring against selected mint', foreground: palette.focus, background: palette.mint, minimumRatio: 3 },
-  { name: 'Focus ring against pressed sky', foreground: palette.focus, background: palette.paleBlue, minimumRatio: 3 },
-  { name: 'Crayon outline against card', foreground: palette.outline, background: palette.white, minimumRatio: 3 },
-  { name: 'Crayon outline against paper', foreground: palette.outline, background: palette.background, minimumRatio: 3 },
-  { name: 'Crayon outline against selected mint', foreground: palette.outline, background: palette.mint, minimumRatio: 3 },
-  { name: 'Crayon outline against information sky', foreground: palette.outline, background: palette.paleBlue, minimumRatio: 3 },
-  { name: 'Crayon outline against success mint', foreground: palette.outline, background: palette.paleGreen, minimumRatio: 3 },
-  { name: 'Crayon outline against warning butter', foreground: palette.outline, background: palette.paleAmber, minimumRatio: 3 },
-  { name: 'Crayon outline against error coral', foreground: palette.outline, background: palette.paleRed, minimumRatio: 3 },
-  { name: 'Crayon marker against warm paper', foreground: palette.crayonMarker, background: palette.background, minimumRatio: 3 },
-  { name: 'Crayon marker against card white', foreground: palette.crayonMarker, background: palette.white, minimumRatio: 3 },
+  { name: 'Error text on cream', foreground: palette.error, background: palette.background, minimumRatio: 4.5 },
+  { name: 'Field border on card', foreground: palette.fieldBorder, background: palette.white, minimumRatio: 3 },
+  { name: 'Selected mark on lavender', foreground: palette.violet, background: palette.lavender, minimumRatio: 3 },
+  { name: 'Focus ring on cream', foreground: palette.focus, background: palette.background, minimumRatio: 3 },
+  { name: 'Focus ring on card', foreground: palette.focus, background: palette.white, minimumRatio: 3 },
+  { name: 'Focus ring on lavender', foreground: palette.focus, background: palette.lavender, minimumRatio: 3 },
 ] as const;
 
 export function ScreenFrame({
   title,
-  subtitle,
-  step,
+  stage,
   onBack,
   backDisabled = false,
-  brandAdornment,
-  brandIcon,
-  showBrand = true,
   contentCentered = false,
   scrollEnabled = true,
-  visualTone = 'default',
   safeAreaEdges = ['top', 'right', 'bottom', 'left'],
+  footer,
   children,
 }: PropsWithChildren<{
   title: string;
-  subtitle?: string;
-  step?: string;
+  stage?: FlowStage;
   onBack?: () => void;
   backDisabled?: boolean;
-  brandAdornment?: React.ReactNode;
-  brandIcon?: React.ComponentProps<typeof Ionicons>['name'];
-  showBrand?: boolean;
   contentCentered?: boolean;
   scrollEnabled?: boolean;
-  visualTone?: 'default' | 'creative';
   safeAreaEdges?: Edge[];
+  /** The screen's actions: they stay in reach while the content scrolls. */
+  footer?: React.ReactNode;
 }>): React.JSX.Element {
   const [backFocused, setBackFocused] = useState(false);
-  const creative = visualTone === 'creative';
+  useScreenBack(onBack, backDisabled);
 
   return (
-    <LinearGradient
-      colors={creative ? [palette.background, '#F5EDFC', '#FFF8EF'] : [palette.background, palette.white]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.screen}
-    >
+    <View style={styles.screen}>
       <SafeAreaView edges={safeAreaEdges} style={styles.safeArea}>
-        <View style={[styles.topBar, creative && styles.creativeTopBar]}>
+        <View style={styles.topBar}>
           {onBack ? (
             <TouchableOpacity
               accessibilityRole="button"
@@ -153,43 +109,98 @@ export function ScreenFrame({
               onPress={onBack}
               onFocus={() => setBackFocused(true)}
               onBlur={() => setBackFocused(false)}
-              style={[styles.backButton, creative && styles.creativeBackButton, backDisabled && styles.disabledOutline, backFocused && styles.focusRing]}
+              style={[styles.backButton, backDisabled && styles.disabledSurface, backFocused && styles.focusRing]}
             >
-              <Ionicons name="arrow-back" size={19} color={creative ? '#7435D5' : palette.ink} accessible={false} />
+              <Ionicons name="arrow-back" size={22} color={backDisabled ? palette.disabledText : palette.violet} accessible={false} />
             </TouchableOpacity>
-          ) : brandAdornment ? brandAdornment : showBrand ? brandIcon ? (
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.brandMark}>
-              <Ionicons name={brandIcon} size={25} color="#5A287F" accessible={false} />
-            </View>
-          ) : (
-            <Image
-              source={require('../../../../assets/applied/sketch2life-logo.png')}
-              style={styles.brandLogo}
-              resizeMode="contain"
-              accessible={false}
-            />
           ) : null}
-          <View style={styles.headingBlock}>
-            <Text accessibilityRole="header" style={[styles.heading, creative && styles.creativeHeading]}>{title}</Text>
-            {subtitle ? <Text style={[styles.subtitle, creative && styles.creativeSubtitle]}>{subtitle}</Text> : null}
-          </View>
-          {step ? <Text style={styles.stepText}>{step}</Text> : null}
+          <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
         </View>
         <ScreenScrollView
           style={styles.contentScroll}
-          contentContainerStyle={[styles.scrollContent, creative && styles.creativeScrollContent, contentCentered && styles.centeredScrollContent]}
+          contentContainerStyle={[styles.scrollContent, contentCentered && styles.centeredScrollContent]}
           keyboardShouldPersistTaps="handled"
           scrollEnabled={scrollEnabled}
         >
+          {stage === undefined ? null : <StepPath stage={stage} />}
           {children}
         </ScreenScrollView>
+        {footer ? <View style={styles.footer}>{footer}</View> : null}
       </SafeAreaView>
-    </LinearGradient>
+    </View>
   );
 }
 
-export function Card({ children, style, variant = 'default' }: PropsWithChildren<{ style?: object; variant?: VisualVariant }>): React.JSX.Element {
-  return <View style={[styles.card, style, styles.cardEdge, variant === 'creative' && styles.creativeCard]}>{children}</View>;
+const flowStages = ['Tranh', 'Nhân vật', 'Truyện', 'Video'] as const;
+export type FlowStage = 0 | 1 | 2 | 3;
+
+const stageDots = [8, 109, 211, 312] as const;
+const stageSegments = ['c34-8 66 7 101 0', 's66-7 101 0', 's68 6 102-1'] as const;
+
+/** One drawn line through the four real steps; the part already walked is the logo's yellow. */
+export function StepPath({ stage, labels = true }: { stage: FlowStage; labels?: boolean }): React.JSX.Element {
+  const walked = `M8 12${stageSegments.slice(0, stage).join('')}`;
+  return (
+    <View accessible accessibilityLabel={`Bước ${stage + 1} trên ${flowStages.length}: ${flowStages[stage]}`}>
+      <Svg width="100%" style={styles.pathCanvas} viewBox="0 0 320 22">
+        <Path d={`M8 12${stageSegments.join('')}`} fill="none" stroke={palette.line} strokeWidth={5} strokeLinecap="round" />
+        {stage > 0 ? <Path d={walked} fill="none" stroke={palette.sun} strokeWidth={5} strokeLinecap="round" /> : null}
+        {stageDots.map((x, index) => (
+          <Circle key={x} cx={x} cy={index === 3 ? 11 : 12} r={index === stage ? 7 : 5} fill={index <= stage ? palette.violet : palette.idle} />
+        ))}
+      </Svg>
+      {labels ? (
+        <View style={styles.pathLabels}>
+          {flowStages.map((name, index) => <Text key={name} style={[styles.pathLabel, index === stage && styles.pathLabelOn]}>{name}</Text>)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function Card({ children, style }: PropsWithChildren<{ style?: object }>): React.JSX.Element {
+  return <View style={[styles.card, style]}>{children}</View>;
+}
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+/** A white block of rows: an icon and a name, nothing explained under it. */
+export function ListGroup({ children }: PropsWithChildren): React.JSX.Element {
+  const rows = React.Children.toArray(children).filter(Boolean);
+  return (
+    <View style={styles.listGroup}>
+      {rows.map((row, index) => <View key={index} style={index > 0 && styles.listDivider}>{row}</View>)}
+    </View>
+  );
+}
+
+export function ListRow({ icon, label, onPress, disabled = false, spoken }: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  /** What a screen reader says, when it should say more than the row shows. */
+  spoken?: string;
+}): React.JSX.Element {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={spoken ?? label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      activeOpacity={0.86}
+      style={[styles.listRow, focused && styles.focusRing]}
+    >
+      <Ionicons name={icon} size={22} color={disabled ? palette.disabledText : palette.violet} accessible={false} />
+      <Text style={[styles.listLabel, disabled && styles.disabledLabel]}>{label}</Text>
+      <Ionicons name="chevron-forward" size={18} color={palette.muted} accessible={false} />
+    </TouchableOpacity>
+  );
 }
 
 export function PrimaryButton({
@@ -197,8 +208,8 @@ export function PrimaryButton({
   onPress,
   disabled = false,
   busy = false,
-  variant = 'default',
-}: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean; variant?: VisualVariant }): React.JSX.Element {
+  icon,
+}: { label: string; onPress: () => void; disabled?: boolean; busy?: boolean; icon?: IconName }): React.JSX.Element {
   const [focused, setFocused] = useState(false);
 
   return (
@@ -211,14 +222,46 @@ export function PrimaryButton({
       onBlur={() => setFocused(false)}
       disabled={disabled || busy}
       activeOpacity={0.86}
-      style={[styles.primaryButton, variant === 'creative' && styles.creativePrimaryButton, (disabled || busy) && styles.disabledButton, focused && styles.focusRing]}
+      style={[styles.button, styles.primaryButton, (disabled || busy) && styles.disabledSurface, focused && styles.focusRing]}
     >
-      {busy ? <ActivityIndicator color={disabled ? palette.disabledText : variant === 'creative' ? '#FFFFFF' : palette.white} /> : <Text style={[styles.primaryButtonText, variant === 'creative' && styles.creativePrimaryButtonText, disabled && styles.disabledLabel]}>{label}</Text>}
+      {busy ? <ActivityIndicator color={palette.disabledText} /> : (
+        <>
+          {icon ? <Ionicons name={icon} size={20} color={disabled ? palette.disabledText : palette.actionText} accessible={false} /> : null}
+          <Text style={[styles.primaryButtonText, !icon && styles.stretched, disabled && styles.disabledLabel]}>{label}</Text>
+        </>
+      )}
     </TouchableOpacity>
   );
 }
 
-export function SecondaryButton({ label, onPress, disabled = false, variant = 'default' }: { label: string; onPress: () => void; disabled?: boolean; variant?: VisualVariant }): React.JSX.Element {
+/** A square button that shows only an icon; its name is what a screen reader says. */
+export function IconButton({ icon, label, onPress, disabled = false, selected }: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  selected?: boolean;
+}): React.JSX.Element {
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled, expanded: selected }}
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      disabled={disabled}
+      activeOpacity={0.86}
+      style={[styles.iconButton, disabled && styles.disabledSurface, focused && styles.focusRing]}
+    >
+      <Ionicons name={icon} size={22} color={disabled ? palette.disabledText : palette.violet} accessible={false} />
+    </TouchableOpacity>
+  );
+}
+
+export function SecondaryButton({ label, onPress, disabled = false, icon }: { label: string; onPress: () => void; disabled?: boolean; icon?: IconName }): React.JSX.Element {
   const [focused, setFocused] = useState(false);
 
   return (
@@ -231,9 +274,10 @@ export function SecondaryButton({ label, onPress, disabled = false, variant = 'd
       onBlur={() => setFocused(false)}
       disabled={disabled}
       activeOpacity={0.86}
-      style={[styles.secondaryButton, variant === 'creative' && styles.creativeSecondaryButton, disabled && styles.disabledOutline, focused && styles.focusRing]}
+      style={[styles.button, styles.secondaryButton, disabled && styles.disabledSurface, focused && styles.focusRing]}
     >
-      <Text style={[styles.secondaryButtonText, variant === 'creative' && styles.creativeSecondaryButtonText, disabled && styles.disabledLabel]}>{label}</Text>
+      {icon ? <Ionicons name={icon} size={20} color={disabled ? palette.disabledText : palette.violetDeep} accessible={false} /> : null}
+      <Text style={[styles.secondaryButtonText, !icon && styles.stretched, disabled && styles.disabledLabel]}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -281,7 +325,7 @@ export function ConfirmButton({
             <Text style={styles.confirmTitle}>{title}</Text>
             <Text style={styles.confirmMessage}>{message}</Text>
             <View style={styles.confirmActions}>
-              <SecondaryButton label="Quay lại" onPress={() => setConfirmationVisible(false)} />
+              <View style={styles.confirmBack}><SecondaryButton label="Quay lại" onPress={() => setConfirmationVisible(false)} /></View>
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel={confirmLabel}
@@ -325,7 +369,7 @@ export function TextButton({ label, onPress, disabled = false }: { label: string
   );
 }
 
-export function Field({ label, multiline, style, onFocus, onBlur, accessibilityLabel, variant = 'default', ...props }: TextInputProps & { label: string; variant?: VisualVariant }): React.JSX.Element {
+export function Field({ label, multiline, style, onFocus, onBlur, accessibilityLabel, ...props }: TextInputProps & { label: string }): React.JSX.Element {
   const [focused, setFocused] = useState(false);
 
   return (
@@ -344,29 +388,48 @@ export function Field({ label, multiline, style, onFocus, onBlur, accessibilityL
           onBlur?.(event);
         }}
         placeholderTextColor={palette.muted}
-        selectionColor={palette.focus}
-        style={[styles.field, variant === 'creative' && styles.creativeField, multiline && styles.multilineField, focused && styles.fieldFocused, focused && variant === 'creative' && styles.creativeFieldFocused, style]}
+        selectionColor={palette.violet}
+        style={[styles.field, multiline && styles.multilineField, focused && styles.fieldFocused, style]}
       />
     </View>
   );
 }
 
-export function Notice({ text, tone = 'info', variant = 'default' }: { text: string; tone?: 'info' | 'success' | 'warning' | 'error'; variant?: VisualVariant }): React.JSX.Element {
+export function Notice({ text, tone = 'info', actionLabel, onAction }: {
+  text: string;
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
+}): React.JSX.Element {
   const toneStyle = tone === 'success' ? styles.noticeSuccess : tone === 'warning' ? styles.noticeWarning : tone === 'error' ? styles.noticeError : styles.noticeInfo;
-  const toneTextStyle = tone === 'success' ? styles.noticeSuccessText : tone === 'warning' ? styles.noticeWarningText : tone === 'error' ? styles.noticeErrorText : styles.noticeInfoText;
+  const toneColor = tone === 'success' ? palette.success : tone === 'warning' ? palette.warning : tone === 'error' ? palette.error : palette.ink;
   const iconName = tone === 'success' ? 'checkmark-circle-outline' : tone === 'warning' ? 'warning-outline' : tone === 'error' ? 'alert-circle-outline' : 'information-circle-outline';
-  const iconColor = tone === 'success' ? palette.success : tone === 'warning' ? palette.warning : tone === 'error' ? palette.error : palette.info;
 
   return (
-    <View accessible accessibilityRole={tone === 'error' ? 'alert' : 'summary'} style={[styles.notice, toneStyle, variant === 'creative' && styles.creativeNotice, variant === 'creative' && tone === 'info' && styles.creativeNoticeInfo]}>
-      <Ionicons name={iconName} size={17} color={variant === 'creative' && tone === 'info' ? palette.creativePrimary : iconColor} accessible={false} />
-      <Text style={[styles.noticeText, toneTextStyle, variant === 'creative' && tone === 'info' && styles.creativeNoticeInfoText]}>{text}</Text>
+    <View accessible={!onAction} accessibilityRole={tone === 'error' ? 'alert' : 'summary'} style={[styles.notice, toneStyle]}>
+      <Ionicons name={iconName} size={18} color={tone === 'info' ? palette.violet : toneColor} accessible={false} />
+      <Text style={[styles.noticeText, { color: toneColor }]}>{text}</Text>
+      {actionLabel && onAction ? (
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel={actionLabel} onPress={onAction} style={styles.noticeAction}>
+          <Text style={styles.noticeActionText}>{actionLabel}</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 }
 
-export function SectionTitle({ children, variant = 'default' }: PropsWithChildren<{ variant?: VisualVariant }>): React.JSX.Element {
-  return <Text accessibilityRole="header" style={[styles.sectionTitle, variant === 'creative' && styles.creativeSectionTitle]}>{children}</Text>;
+/** Buttons side by side, each in an equal half: a label can never collapse to nothing. */
+export function ButtonRow({ children }: PropsWithChildren): React.JSX.Element {
+  const cells = React.Children.toArray(children).filter(Boolean);
+  return (
+    <View style={styles.buttonRow}>
+      {cells.map((cell, index) => <View key={index} style={styles.buttonCell}>{cell}</View>)}
+    </View>
+  );
+}
+
+export function SectionTitle({ children }: PropsWithChildren): React.JSX.Element {
+  return <Text accessibilityRole="header" style={styles.sectionTitle}>{children}</Text>;
 }
 
 export function ChoiceRow({ title, detail, selected, onPress }: { title: string; detail?: string; selected?: boolean; onPress: () => void }): React.JSX.Element {
@@ -395,77 +458,67 @@ export function ChoiceRow({ title, detail, selected, onPress }: { title: string;
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
   safeArea: { flex: 1 },
-  topBar: { minHeight: 72, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderBottomColor: palette.outline, backgroundColor: palette.background },
-  creativeTopBar: { minHeight: 76, paddingHorizontal: 18, paddingVertical: 11, gap: 12, borderBottomWidth: 1, borderBottomColor: '#EDE4F3', backgroundColor: 'rgba(255,255,255,0.54)' },
-  brandLogo: { width: 48, height: 48 },
-  brandMark: { width: 48, height: 48, borderRadius: 16, borderWidth: 1, borderColor: '#E6D4F0', backgroundColor: '#F4E8FB', alignItems: 'center', justifyContent: 'center' },
-  backButton: { width: touchTargets.minimum, height: touchTargets.minimum, borderRadius: 999, borderWidth: outlineWidths.control, borderColor: palette.outline, backgroundColor: palette.paleBlue, alignItems: 'center', justifyContent: 'center' },
-  creativeBackButton: { borderWidth: 1.3, borderColor: '#DCCCF0', backgroundColor: '#F1E7FF' },
-  headingBlock: { flex: 1, minWidth: 0, gap: 3 },
-  heading: { color: palette.ink, fontSize: 19, lineHeight: 22, fontWeight: '800', minWidth: 0, flexShrink: 1 },
-  creativeHeading: { color: '#281451', fontSize: 20, lineHeight: 25, letterSpacing: -0.2 },
-  subtitle: { color: palette.muted, fontSize: 11, lineHeight: 15, minWidth: 0, flexShrink: 1 },
-  creativeSubtitle: { color: '#70667C', fontSize: 12, lineHeight: 17 },
-  stepText: { color: palette.ink, fontSize: 9, lineHeight: 12, fontWeight: '800', minWidth: 0, maxWidth: 96, flexShrink: 1, textAlign: 'center', paddingHorizontal: 7, paddingVertical: 5, borderWidth: 1, borderColor: palette.outline, borderTopLeftRadius: 10, borderTopRightRadius: 12, borderBottomRightRadius: 9, borderBottomLeftRadius: 11, backgroundColor: palette.lilac, overflow: 'hidden' },
+  topBar: { minHeight: 68, paddingHorizontal: 20, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  backButton: { width: touchTargets.minimum, height: touchTargets.minimum, borderRadius: radius.full, backgroundColor: palette.lavender, alignItems: 'center', justifyContent: 'center' },
+  heading: { flex: 1, minWidth: 0, color: palette.ink, fontSize: textSize.title, lineHeight: 30, fontWeight: '800' },
   contentScroll: { flex: 1, minHeight: 0 },
-  scrollContent: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 15, paddingTop: 14, paddingBottom: 18, gap: 11 },
-  creativeScrollContent: { paddingTop: 9, paddingBottom: 10, gap: 9 },
-  centeredScrollContent: { flexGrow: 1, justifyContent: 'center' },
-  card: { backgroundColor: palette.white, padding: 13, gap: 12, shadowColor: palette.ink, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.09, shadowRadius: 18, elevation: 3 },
-  cardEdge: { borderWidth: outlineWidths.card, borderColor: palette.outline, borderTopLeftRadius: 22, borderTopRightRadius: 25, borderBottomRightRadius: 19, borderBottomLeftRadius: 23 },
-  creativeCard: { backgroundColor: '#FFFEFF', borderWidth: 1.4, borderColor: palette.creativeBorder, shadowColor: '#492474', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 16, elevation: 2 },
-  primaryButton: { minHeight: touchTargets.primary, borderTopLeftRadius: 14, borderTopRightRadius: 16, borderBottomRightRadius: 13, borderBottomLeftRadius: 15, borderWidth: outlineWidths.primary, borderColor: palette.outline, backgroundColor: palette.ink, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 9, elevation: 2 },
-  creativePrimaryButton: { borderColor: palette.creativePrimary, backgroundColor: palette.creativePrimary, borderRadius: 18, shadowColor: palette.creativePrimary, shadowOpacity: 0.2, shadowRadius: 10, elevation: 4 },
-  // alignSelf stretch: Android measures bold centred text too narrow and cuts the last word of a label.
-  primaryButtonText: { alignSelf: 'stretch', color: palette.white, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
-  creativePrimaryButtonText: { color: '#FFFFFF' },
-  disabledButton: { backgroundColor: palette.disabledSurface, borderColor: palette.outline },
+  scrollContent: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 16 },
+  centeredScrollContent: { justifyContent: 'center' },
+  footer: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12, gap: 8 },
+  buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  buttonCell: { flex: 1, minWidth: 0 },
+  pathCanvas: { aspectRatio: 320 / 22 },
+  pathLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
+  pathLabel: { color: palette.muted, fontSize: textSize.small, lineHeight: 18 },
+  pathLabelOn: { color: palette.violet, fontWeight: '800' },
+  card: { backgroundColor: palette.white, borderRadius: radius.m, padding: 16, gap: 12 },
+  listGroup: { backgroundColor: palette.white, borderRadius: radius.m, paddingHorizontal: 14, paddingVertical: 4 },
+  listDivider: { borderTopWidth: 1, borderTopColor: palette.line },
+  listRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: radius.s },
+  listLabel: { flex: 1, minWidth: 0, color: palette.ink, fontSize: textSize.body, lineHeight: 20, fontWeight: '700' },
+  button: { minHeight: touchTargets.primary, borderRadius: radius.full, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingVertical: 12 },
+  primaryButton: { backgroundColor: palette.action },
+  secondaryButton: { backgroundColor: palette.lavender },
+  // Full width: Android measures bold centred text too narrow and cuts the last word of a label.
+  stretched: { flex: 1 },
+  primaryButtonText: { color: palette.actionText, fontSize: textSize.body, lineHeight: 20, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
+  secondaryButtonText: { color: palette.violetDeep, fontSize: textSize.body, lineHeight: 20, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
+  disabledSurface: { backgroundColor: palette.disabledSurface },
+  iconButton: { width: touchTargets.primary, height: touchTargets.primary, borderRadius: radius.full, backgroundColor: palette.lavender, alignItems: 'center', justifyContent: 'center' },
   disabledLabel: { color: palette.disabledText },
-  secondaryButton: { minHeight: 48, borderTopLeftRadius: 14, borderTopRightRadius: 16, borderBottomRightRadius: 13, borderBottomLeftRadius: 15, borderColor: palette.outline, borderWidth: 1.8, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, backgroundColor: palette.white },
-  creativeSecondaryButton: { borderColor: palette.creativeBorder, borderWidth: 1.4, backgroundColor: palette.creativeLavender, borderRadius: 16 },
-  secondaryButtonText: { color: palette.ink, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
-  creativeSecondaryButtonText: { color: palette.creativePrimary },
-  disabledOutline: { backgroundColor: palette.disabledSurface, borderColor: palette.outline },
-  focusRing: { borderColor: palette.focus, borderWidth: outlineWidths.focus, shadowColor: palette.focus, shadowOpacity: 0.18, shadowRadius: 3, elevation: 3 },
-  textButton: { minHeight: touchTargets.minimum, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 12 },
-  textButtonLabel: { color: palette.blue, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
+  focusRing: { borderWidth: focusWidth, borderColor: palette.focus },
+  textButton: { minHeight: touchTargets.minimum, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.s },
+  textButtonLabel: { alignSelf: 'stretch', color: palette.violet, fontSize: textSize.body, lineHeight: 20, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   destructiveText: { color: palette.error },
-  confirmOverlay: { flex: 1, backgroundColor: 'rgba(52,46,40,0.44)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  confirmDialog: { width: '100%', maxWidth: 420, borderWidth: outlineWidths.card, borderColor: palette.outline, borderTopLeftRadius: 21, borderTopRightRadius: 24, borderBottomRightRadius: 19, borderBottomLeftRadius: 22, padding: 14, gap: 12, backgroundColor: palette.white, shadowColor: palette.ink, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.09, shadowRadius: 18, elevation: 5 },
-  confirmTitle: { color: palette.ink, fontSize: 17, lineHeight: 22, fontWeight: '800', flexShrink: 1 },
-  confirmMessage: { color: palette.muted, fontSize: 12, lineHeight: 17, flexShrink: 1 },
-  confirmActions: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  confirmAction: { flex: 1, minWidth: 0, minHeight: touchTargets.primary, borderTopLeftRadius: 14, borderTopRightRadius: 16, borderBottomRightRadius: 13, borderBottomLeftRadius: 15, borderWidth: outlineWidths.primary, borderColor: palette.outline, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 9 },
+  confirmOverlay: { flex: 1, backgroundColor: 'rgba(40,20,81,0.45)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  confirmDialog: { width: '100%', maxWidth: 420, borderRadius: radius.m, padding: 20, gap: 12, backgroundColor: palette.white },
+  confirmTitle: { color: palette.ink, fontSize: textSize.section, lineHeight: 24, fontWeight: '800', flexShrink: 1 },
+  confirmMessage: { color: palette.muted, fontSize: textSize.body, lineHeight: 21, flexShrink: 1 },
+  confirmActions: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 6 },
+  confirmBack: { flex: 1, minWidth: 0 },
+  confirmAction: { flex: 1, minWidth: 0, minHeight: touchTargets.primary, borderRadius: radius.full, backgroundColor: palette.action, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 12 },
   confirmActionDestructive: { backgroundColor: palette.dangerFill },
-  confirmActionText: { color: palette.white, fontSize: 12, lineHeight: 16, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
-  fieldWrap: { gap: 4, minWidth: 0 },
-  fieldLabel: { color: palette.ink, fontSize: 12, lineHeight: 16, fontWeight: '700', flexShrink: 1 },
-  field: { borderWidth: 1.4, borderColor: palette.outline, borderRadius: 12, minHeight: 44, paddingHorizontal: 10, paddingVertical: 9, color: palette.ink, backgroundColor: palette.white, fontSize: 13, flexShrink: 1 },
-  creativeField: { borderColor: palette.creativeBorder, borderRadius: 14, color: palette.creativeInk, backgroundColor: '#FFFEFF' },
-  fieldFocused: { borderWidth: outlineWidths.focus, borderColor: palette.focus, shadowColor: palette.focus, shadowOpacity: 0.18, shadowRadius: 3, elevation: 2 },
-  creativeFieldFocused: { borderColor: palette.creativePrimary, shadowColor: palette.creativePrimary },
-  multilineField: { minHeight: 68, paddingTop: 9, textAlignVertical: 'top' },
-  notice: { minHeight: touchTargets.minimum, paddingHorizontal: 10, paddingVertical: 9, borderTopLeftRadius: 13, borderTopRightRadius: 15, borderBottomRightRadius: 12, borderBottomLeftRadius: 14, borderWidth: 1.4, borderColor: palette.outline, flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  creativeNotice: { borderColor: palette.creativeBorder, borderRadius: 15 },
-  creativeNoticeInfo: { backgroundColor: palette.creativeLavender },
-  noticeInfo: { backgroundColor: palette.paleBlue },
-  noticeSuccess: { backgroundColor: palette.paleGreen },
-  noticeWarning: { backgroundColor: palette.paleAmber },
-  noticeError: { backgroundColor: palette.paleRed },
-  noticeText: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: 11, lineHeight: 15 },
-  noticeInfoText: { color: palette.info },
-  creativeNoticeInfoText: { color: palette.creativeInk },
-  noticeSuccessText: { color: palette.success },
-  noticeWarningText: { color: palette.warning },
-  noticeErrorText: { color: palette.error },
-  sectionTitle: { color: palette.ink, fontSize: 16, lineHeight: 20, fontWeight: '800', marginBottom: 2, minWidth: 0, flexShrink: 1 },
-  creativeSectionTitle: { color: palette.creativeInk },
-  choice: { minHeight: 60, minWidth: 0, padding: 8, borderRadius: 12, borderWidth: 1.3, borderColor: palette.outline, backgroundColor: palette.white, flexDirection: 'row', alignItems: 'center', gap: 8, shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.08, shadowRadius: 9, elevation: 1 },
-  choiceSelected: { borderWidth: 2, borderColor: palette.outline, backgroundColor: palette.mint },
+  confirmActionText: { alignSelf: 'stretch', color: palette.actionText, fontSize: textSize.body, lineHeight: 20, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
+  fieldWrap: { gap: 6, minWidth: 0 },
+  fieldLabel: { color: palette.ink, fontSize: textSize.small, lineHeight: 18, fontWeight: '700', flexShrink: 1 },
+  field: { borderWidth: 1, borderColor: palette.fieldBorder, borderRadius: radius.s, minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, color: palette.ink, backgroundColor: palette.white, fontSize: textSize.body, flexShrink: 1 },
+  fieldFocused: { borderWidth: focusWidth, borderColor: palette.violet },
+  multilineField: { minHeight: 80, textAlignVertical: 'top' },
+  notice: { minHeight: touchTargets.minimum, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.s, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  noticeInfo: { backgroundColor: palette.lavender },
+  noticeSuccess: { backgroundColor: palette.successSoft },
+  noticeWarning: { backgroundColor: palette.warningSoft },
+  noticeError: { backgroundColor: palette.errorSoft },
+  noticeText: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: textSize.small, lineHeight: 19, fontWeight: '600' },
+  noticeAction: { minHeight: touchTargets.minimum, paddingHorizontal: 14, borderRadius: radius.full, backgroundColor: palette.white, alignItems: 'center', justifyContent: 'center' },
+  noticeActionText: { color: palette.violet, fontSize: textSize.small, lineHeight: 18, fontWeight: '800' },
+  sectionTitle: { color: palette.ink, fontSize: textSize.section, lineHeight: 24, fontWeight: '800', minWidth: 0, flexShrink: 1 },
+  choice: { minHeight: 60, minWidth: 0, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.s, borderWidth: 2, borderColor: 'transparent', backgroundColor: palette.white, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  choiceSelected: { borderColor: palette.violet, backgroundColor: palette.lavender },
   choiceCopy: { flex: 1, minWidth: 0, flexShrink: 1, gap: 2 },
-  choiceTitle: { color: palette.ink, fontSize: 12, lineHeight: 16, fontWeight: '700', flexShrink: 1 },
-  choiceDetail: { color: palette.muted, fontSize: 10, lineHeight: 13, flexShrink: 1 },
-  choiceMark: { width: 21, height: 21, borderWidth: 1.7, borderColor: palette.outline, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.white },
-  choiceMarkSelected: { borderColor: palette.outline, backgroundColor: palette.action },
-  choiceCheck: { color: palette.actionText, fontSize: 13, fontWeight: '900' },
+  choiceTitle: { color: palette.ink, fontSize: textSize.body, lineHeight: 20, fontWeight: '700', flexShrink: 1 },
+  choiceDetail: { color: palette.muted, fontSize: textSize.small, lineHeight: 18, flexShrink: 1 },
+  choiceMark: { width: 24, height: 24, borderWidth: 2, borderColor: palette.fieldBorder, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.white },
+  choiceMarkSelected: { borderColor: palette.violet, backgroundColor: palette.violet },
+  choiceCheck: { color: palette.actionText, fontSize: textSize.small, fontWeight: '900' },
 });
