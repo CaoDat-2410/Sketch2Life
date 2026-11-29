@@ -8,6 +8,29 @@ import { inputCopy as c } from "../../services/teacherRunCopy";
 const run = (extra: Partial<TeacherRun> = {}) => ({run_id:"run",run_state:"INPUT_REVIEW",run_revision:4,context_revision:2,context_confirmed:false,context_snapshot_sha256:"abc",context_snapshot:{age_months:48,objectives:["Vẽ"],teacher_direction:"Quan sát",activity_title:"Vẽ cây"},candidate:null,understanding_revision:null,job_state:null,...extra} as TeacherRun);
 function setup(value=run(), initialTranscript: unknown = undefined) {const fail=vi.fn();const refresh=vi.fn(async()=>{});const lifecycle=vi.fn();vi.spyOn(teacherRunApi,"transcript").mockResolvedValue((initialTranscript ?? {state:"NONE",text:null,transcript_revision:null,transcript_sha256:null}) as never);render(<TeacherRunInputs run={value} refresh={refresh} fail={fail} lifecycle={lifecycle}/>);return {fail,refresh,lifecycle};}
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("reports upload progress and retries a failed session with a fresh key",async()=>{
+  setup();
+  let rejectUpload!: (error: Error) => void;
+  const upload=vi.spyOn(uploads,"uploadFileForPurpose").mockImplementationOnce(async(_file,_run,_purpose,_media,options)=>new Promise((_resolve,reject)=>{options?.onSession?.({upload_id:"failed",state:"OPEN"} as never);rejectUpload=reject;})).mockResolvedValueOnce("asset");
+  vi.spyOn(uploads.teacherOccurrenceApi,"getUpload").mockResolvedValue({upload_id:"failed",state:"FAILED",error_code:"MALWARE_DETECTED"} as never);
+  vi.spyOn(teacherRunApi,"attachArtwork").mockResolvedValue({} as never);
+  fireEvent.change(screen.getByLabelText(c.drawing),{target:{files:[new File(["x"],"art.png")]}});
+  fireEvent.click(screen.getByRole("button",{name:c.upload}));
+  expect(screen.getByRole("status").textContent).toContain("Đang tải ảnh lên.");
+  rejectUpload(new BackendApiError("rejected","MALWARE_DETECTED",422));
+  expect((await screen.findByRole("alert")).textContent).toContain("tệp không qua được kiểm tra an toàn");
+  await waitFor(()=>expect((screen.getByRole("button",{name:c.upload}) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button",{name:c.upload}));
+  await waitFor(()=>expect(upload).toHaveBeenCalledTimes(2));
+  expect(upload.mock.calls[0][4]?.keys?.create).not.toBe(upload.mock.calls[1][4]?.keys?.create);
+  expect((await screen.findByRole("status")).textContent).toContain("Tải ảnh thành công.");
+});
+it("shows audio upload success",async()=>{
+  setup();vi.spyOn(uploads,"uploadFileForPurpose").mockResolvedValue("asset");vi.spyOn(teacherRunApi,"idea").mockResolvedValue({} as never);
+  fireEvent.change(screen.getByLabelText(c.audio),{target:{files:[new File(["x"],"sound.wav")]}});
+  fireEvent.click(screen.getByRole("button",{name:c.submitIdea}));
+  expect((await screen.findByRole("status")).textContent).toContain("Tải tệp ghi âm thành công.");
+});
 it("sends a trimmed text idea with the current run revision",async()=>{setup();const send=vi.spyOn(teacherRunApi,"idea").mockResolvedValue({} as never);fireEvent.change(screen.getByLabelText(c.idea),{target:{value:"  hello  "}});fireEvent.click(screen.getByRole("button",{name:c.submitIdea}));await waitFor(()=>expect(send).toHaveBeenCalledWith("run",{expected_run_revision:4,text:"hello"},expect.any(String)));});
 it("refuses a whitespace only idea before a request",async()=>{setup();const send=vi.spyOn(teacherRunApi,"idea");fireEvent.change(screen.getByLabelText(c.idea),{target:{value:"   "}});fireEvent.click(screen.getByRole("button",{name:c.submitIdea}));expect(screen.getByText(c.invalidIdea)).toBeTruthy();expect(send).not.toHaveBeenCalled();});
 it("uploads artwork and posts the returned handle with its revision",async()=>{setup();const upload=vi.spyOn(uploads,"uploadFileForPurpose").mockResolvedValue("upl_secret");const attach=vi.spyOn(teacherRunApi,"attachArtwork").mockResolvedValue({} as never);fireEvent.change(screen.getByLabelText(c.drawing),{target:{files:[new File(["x"],"art.png")]}});fireEvent.click(screen.getByRole("button",{name:c.upload}));await waitFor(()=>expect(attach).toHaveBeenCalledWith("run","upl_secret",4,expect.any(String)));expect(upload).toHaveBeenCalledWith(expect.any(File),"run","RUN_ARTWORK","image/png",expect.any(Object));expect(document.body.textContent).not.toContain("upl_secret");});

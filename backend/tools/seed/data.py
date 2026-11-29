@@ -1,7 +1,7 @@
 """Pure S1 seed data (FEAT-066 SEED-1, package §3.2 to §3.5; design §4.1).
 
 Synthetic data only. Nothing here touches a database or reads settings. Stable text IDs
-keep the ``seed-`` prefix and stay within 36 characters; UUID columns use UUIDv5 from one
+stay within 36 characters; UUID columns use UUIDv5 from one
 fixed namespace.
 """
 
@@ -26,7 +26,7 @@ from sketch2life.domain.parent_profiles import ProfileSnapshot
 SEED_NAMESPACE = uuid.UUID("6f1c3c2e-6a51-5d0e-9a43-2b6c1f0e5a17")
 SEED_ISSUER = "urn:sketch2life:seed:issuer"
 SEED_TIME = datetime(2026, 11, 18, 0, 0, tzinfo=UTC)
-MEMBERSHIP_EXPIRES_AT = datetime(2030, 1, 1, 0, 0, tzinfo=UTC)
+MEMBERSHIP_EXPIRES_AT = datetime(2099, 12, 31, 0, 0, tzinfo=UTC)
 SUPPORTED_AGE_BAND_REF = "age-36-71-months-v1"
 PARENT_CONTEXT_SCHEMA = "sketch2life.parent-context.v1"
 FAILED_RUN_ERROR_CODE = "VIDEO_TECHNICAL_FAILURE"
@@ -144,15 +144,19 @@ def derive_visibility(internal_visibility: str, grants: list[dict[str, Any]], no
 
 
 def org_id(key: str) -> str:
-    return f"seed-org-{key}"
+    return {"a": "org-hoa-sen", "b": "org-sao-mai", "c": "org-huong-duong",
+            "d": "org-hoa-mi", "e": "org-tuoi-tho", "f": "org-anh-duong",
+            "g": "org-binh-minh", "h": "org-vang-anh"}[key]
 
 
 def manager_subject(key: str) -> str:
-    return f"seed-mgr-{key}"
+    return {"a": "ql-ha-nguyen", "b": "ql-quang-vu", "c": "ql-yen-bui",
+            "d": "ql-khoa-dang", "e": "ql-linh-ngo", "f": "ql-son-hoang",
+            "g": "ql-thao-duong", "h": "ql-huy-trinh"}[key]
 
 
 def class_id(key: str, number: int) -> str:
-    return f"seed-org-{key}-class-{number}"
+    return f"{org_id(key)}-lop-{number}"
 
 
 def class_age_group(key: str, number: int) -> str:
@@ -176,13 +180,13 @@ def managed_child_display_name(child_id: str) -> str:
     """Generate a stable fictional full name from a seed managed-profile id."""
     parts = child_id.split("-")
     try:
-        org_index = ORGANIZATION_KEYS.index(parts[2])
-        class_number = int(parts[3])
-        child_number = int(parts[4])
+        org_index = ORGANIZATION_KEYS.index(parts[1])
+        class_number = int(parts[2])
+        child_number = int(parts[3])
     except (IndexError, ValueError):
         slot = int.from_bytes(hashlib.sha256(child_id.encode("utf-8")).digest()[:2], "big") % 640
     else:
-        if parts[:2] != ["seed", "ch"] or not 1 <= class_number <= 10 or not 1 <= child_number <= 8:
+        if parts[0] != "hs" or not 1 <= class_number <= 10 or not 1 <= child_number <= 8:
             raise ValueError("managed child id is outside the seed name space")
         slot = org_index * 80 + (class_number - 1) * 8 + child_number - 1
     gender = slot % 2
@@ -211,20 +215,22 @@ def managed_profile_age(child_number: int, age_group: str, profiles_in_class: in
     return round(minimum + (child_number - 1) * (maximum - minimum) / (profiles_in_class - 1))
 
 
-PLATFORM_ADMIN_SUBJECT = "seed-admin"
-ORG_A_TEACHERS = ("seed-tch-a1", "seed-tch-a2", "seed-tch-a3")
-NO_ORG_TEACHER_SUBJECT = "seed-tch-noorg"
+PLATFORM_ADMIN_SUBJECT = "qt-quan"
+ORG_A_TEACHERS = ("gv-lan-le", "gv-mai-pham", "gv-ngoc-tran")
+NO_ORG_TEACHER_SUBJECT = "gv-truc-do"
 PARENT_SUBJECTS = {
-    "p1": "seed-parent-p1",
-    "p2": "seed-parent-p2",
-    "p3": "seed-parent-p3",
-    "p4": "seed-parent-p4",
-    "p5": "seed-parent-p5",
+    "p1": "ph-hung-nguyen",
+    "p2": "ph-hoa-tran",
+    "p3": "ph-nam-le",
+    "p4": "ph-huong-pham",
+    "p5": "ph-tuan-do",
 }
 
 
 def teacher_subject(key: str) -> str:
-    return f"seed-tch-{key}"
+    return {"b": "gv-hanh-vo", "c": "gv-nhi-phan", "d": "gv-trang-ly",
+            "e": "gv-duyen-ho", "f": "gv-my-cao", "g": "gv-tam-dinh",
+            "h": "gv-chi-luu"}[key]
 
 
 # Synthetic sign-in e-mail and display name of the demo accounts, keyed by subject. The database
@@ -256,8 +262,8 @@ DEMO_ACCOUNT_PROFILES: dict[str, tuple[str, str]] = {
     PARENT_SUBJECTS["p4"]: ("huong.pham@sketch2life.com.test", "Phạm Thu Hương"),
     PARENT_SUBJECTS["p5"]: ("tuan.do@sketch2life.com.test", "Đỗ Anh Tuấn"),
     # The two extra parents of stage s12 (s12_story_v4a_data.PARENT_SPECS).
-    "seed-parent-s12-p6": ("loan.vu@sketch2life.com.test", "Vũ Thanh Loan"),
-    "seed-parent-s12-p7": ("phuc.bui@sketch2life.com.test", "Bùi Hữu Phúc"),
+    "ph-loan-vu": ("loan.vu@sketch2life.com.test", "Vũ Thanh Loan"),
+    "ph-phuc-bui": ("phuc.bui@sketch2life.com.test", "Bùi Hữu Phúc"),
 }
 
 
@@ -421,7 +427,7 @@ def managed_profile_rows() -> list[dict[str, Any]]:
         for number in range(1, CLASS_COUNTS[key] + 1):
             count = ORG_A_PROFILES_PER_CLASS[number - 1] if key == "a" else 1
             rows.extend(
-                managed_profile_row(f"seed-ch-{key}-{number}-{index}", key, number, index, count)
+                managed_profile_row(f"hs-{key}-{number}-{index}", key, number, index, count)
                 for index in range(1, count + 1)
             )
     return rows
@@ -443,7 +449,7 @@ def enrollment_rows() -> list[dict[str, Any]]:
 
 # --- Parent groups ---------------------------------------------------------------------
 
-PARENT_GROUP_IDS = ("seed-pg-a-1", "seed-pg-a-2")
+PARENT_GROUP_IDS = ("nhom-ph-mam-1", "nhom-ph-choi-2")
 
 
 def parent_group_rows() -> list[dict[str, Any]]:
@@ -467,7 +473,7 @@ def parent_group_member_rows() -> list[dict[str, Any]]:
     )
     return [
         {
-            "membership_id": f"seed-pgm-{group_id[-1]}-{parent_key}",
+            "membership_id": f"thanh-vien-{group_id[-1]}-{parent_key}",
             "parent_group_id": group_id,
             "parent_principal_ref": PARENT_SUBJECTS[parent_key],
             "state": state,
@@ -1044,11 +1050,11 @@ LESSON_AUTHOR = ORG_A_TEACHERS[0]
 
 
 def lesson_id(key: str) -> str:
-    return f"seed-lesson-{key}"
+    return f"bai-hoc-{key}"
 
 
 def version_id(key: str, number: int) -> str:
-    return f"seed-lv-{key}-{number}"
+    return f"bai-hoc-{key}-ban-{number}"
 
 
 def access_grant_rows() -> list[dict[str, Any]]:
@@ -1057,7 +1063,7 @@ def access_grant_rows() -> list[dict[str, Any]]:
     return [
         {
             **base,
-            "access_grant_id": "seed-gr-1",
+            "access_grant_id": "quyen-xem-1",
             "lesson_id": lesson_id("l1"),
             "version_id": version_id("l1", 2),
             "audience_kind": "ORGANIZATION",
@@ -1071,7 +1077,7 @@ def access_grant_rows() -> list[dict[str, Any]]:
         },
         {
             **base,
-            "access_grant_id": "seed-gr-2",
+            "access_grant_id": "quyen-xem-2",
             "lesson_id": lesson_id("l1"),
             "version_id": version_id("l1", 1),
             "audience_kind": "PARENT_GROUP",
@@ -1085,7 +1091,7 @@ def access_grant_rows() -> list[dict[str, Any]]:
         },
         {
             **base,
-            "access_grant_id": "seed-gr-3",
+            "access_grant_id": "quyen-xem-3",
             "lesson_id": lesson_id("l2"),
             "version_id": version_id("l2", 1),
             "audience_kind": "PRINCIPAL",
@@ -1099,7 +1105,7 @@ def access_grant_rows() -> list[dict[str, Any]]:
         },
         {
             **base,
-            "access_grant_id": "seed-gr-4",
+            "access_grant_id": "quyen-xem-4",
             "lesson_id": lesson_id("l3"),
             "version_id": version_id("l3", 1),
             "audience_kind": "PUBLIC",
@@ -1167,7 +1173,7 @@ def version_activity_rows() -> list[dict[str, Any]]:
             for order, activity in enumerate(content["activities"], start=1):
                 rows.append(
                     {
-                        "activity_id": f"seed-la-{key}-{number}-{order}",
+                        "activity_id": f"hoat-dong-{key}-{number}-{order}",
                         "version_id": version_id(key, number),
                         "activity_order": order,
                         "activity_json": activity,

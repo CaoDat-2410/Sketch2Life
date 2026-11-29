@@ -486,7 +486,7 @@ def _seed_products_and_quota(session_factory: Callable[[], Session], now: dateti
         )
         try:
             for index, product in enumerate(s13_system_demo_data.QUOTA_PRODUCTS):
-                commerce.save_product(
+                saved_product = commerce.save_product(
                     dict(product),
                     key=(
                         "seed:s13:quota-product-parent"
@@ -506,6 +506,23 @@ def _seed_products_and_quota(session_factory: Callable[[], Session], now: dateti
                 != s13_system_demo_data.ORGANIZATION_QUOTA_UNITS
             ):
                 raise StageError("S13_INCLUDED_QUOTA_UNEXPECTED")
+            # Settle the organization TOP_UP through the sandbox commands. Unlike the
+            # monthly included grant, this purchased balance does not expire.
+            billing = SandboxBillingService(
+                session, actor=data.PLATFORM_ADMIN_SUBJECT,
+                settings=_SANDBOX_SETTINGS, clock=lambda: now,
+            )
+            invoice = billing.create_invoice(
+                {"offer_id": saved_product["offer_id"], "owner_kind": "ORGANIZATION",
+                 "owner_ref": data.org_id("a")},
+                "seed:s13:top-up-invoice",
+            )
+            billing.settle(
+                invoice["invoice_id"],
+                {"event_id": data.seed_uuid_text("s13:top-up-payment"),
+                 "paid": True, "amount_vnd": invoice["amount_vnd"]},
+                invoice["revision"], "seed:s13:top-up-settle",
+            )
             commerce.allocate(
                 organization_ref=data.org_id("a"),
                 teacher_ref=data.ORG_A_TEACHERS[0],
@@ -558,6 +575,14 @@ def _seed_capacity(session_factory: Callable[[], Session], now: datetime) -> Non
             raise StageError("S13_SANDBOX_CAPACITY_SETUP_FAILED") from None
         if settled.get("state") != "PAID" or settled.get("provider") != "SANDBOX":
             raise StageError("S13_SANDBOX_CAPACITY_SETUP_UNEXPECTED")
+        # Local demo override: the paid invoice still records its original one-year term.
+        subscription = session.scalar(
+            select(SubscriptionModel).where(SubscriptionModel.organization_ref == data.org_id("a"))
+        )
+        if subscription is None:
+            raise StageError("S13_SUBSCRIPTION_MISSING")
+        subscription.period_end = datetime(2099, 12, 31, tzinfo=UTC)
+        session.commit()
 
 
 def run_s13(engine: Engine) -> StageResult:

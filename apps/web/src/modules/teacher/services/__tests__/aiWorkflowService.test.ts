@@ -61,3 +61,11 @@ describe("Teacher AI workflow errors", () => {
   });
 
 });
+
+it("requests only the subject and step count for preview", async () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jsonResponse({ drawings: [null, null, null, null] }, 200));
+  vi.stubGlobal("fetch", fetchMock);
+  await aiWorkflowService.previewDrawing("tree", 4);
+  expect(fetchMock.mock.calls[0][0]).toBe("https://api.example.test/api/teacher/v1/organizations/org-test/ai/preview-drawing");
+  expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toEqual({ drawing_subject: "tree", step_count: 4 });
+});

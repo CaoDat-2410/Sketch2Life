@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Plus, RefreshCw } from "lucide-react";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
-import { Alert, Button, ConfirmDialog, FormField } from "../../../../shared/ui";
+import { Alert, Button, ConfirmDialog, FormField, StatusBadge, type StatusTone } from "../../../../shared/ui";
 import { AdminBe1Error } from "../services/be1Client";
 import { managerBusinessService, type ParentGroup, type ParentGroupMember, type ParentGroupMemberCounts, type ParentGroupMemberFilter } from "../services/managerBusinessService";
 import { MAX_PARENT_GROUP_INVITATIONS, parseParentPrincipalRefs } from "./parentGroupInvitationBatch";
@@ -42,6 +42,14 @@ function memberStateLabel(state: string) {
   };
   return labels[state] ?? "Trạng thái chưa rõ";
 }
+
+const memberStateTones: Record<ParentGroupMember["state"], StatusTone> = {
+  INVITED: "info",
+  ACCEPTED: "success",
+  DECLINED: "neutral",
+  REVOKED: "danger",
+  EXPIRED: "warn",
+};
 
 function revokeActionLabel(member: ParentGroupMember) {
   return member.state === "INVITED" ? "Thu hồi lời mời" : "Thu hồi thành viên";
@@ -614,32 +622,6 @@ export function ParentGroupsPage() {
                 {copyMessage && <p role="status" aria-live="polite">{copyMessage}</p>}
               </div>
             )}
-            <FormField label="Lọc trạng thái" htmlFor="parent-group-member-state">
-              <select
-                id="parent-group-member-state"
-                className="cozy-input"
-                value={memberFilter}
-                disabled={inviting}
-                onChange={(event) => changeMemberFilter(event.target.value as ParentGroupMemberFilter | "ALL")}
-              >
-                <option value="ALL">Tất cả trạng thái</option>
-                <option value="INVITED">Đã mời</option>
-                <option value="ACCEPTED">Đã chấp nhận</option>
-                <option value="DECLINED">Đã từ chối</option>
-                <option value="REVOKED">Đã thu hồi</option>
-                <option value="EXPIRED">Hết hạn</option>
-              </select>
-            </FormField>
-            {memberCounts && (
-              <dl className="manager-business-parent-groups-counts" aria-label="Số lượng thành viên theo trạng thái">
-                <div><dt>Đã mời</dt><dd>{memberCounts.invited}</dd></div>
-                <div><dt>Đã chấp nhận</dt><dd>{memberCounts.accepted}</dd></div>
-                <div><dt>Đã từ chối</dt><dd>{memberCounts.declined}</dd></div>
-                <div><dt>Đã thu hồi</dt><dd>{memberCounts.revoked}</dd></div>
-                <div><dt>Hết hạn</dt><dd>{memberCounts.expired}</dd></div>
-                <div><dt>Tổng</dt><dd>{memberCounts.total}</dd></div>
-              </dl>
-            )}
             {memberSuccess && <Alert role="status" tone="success">{memberSuccess}</Alert>}
             {memberError && <Alert role="alert" tone="danger">{memberError}</Alert>}
             <div className="manager-business-parent-groups-invite">
@@ -657,7 +639,7 @@ export function ParentGroupsPage() {
                 <textarea
                   id="parent-group-principal-refs"
                   className="cozy-input"
-                  rows={5}
+                  rows={3}
                   value={parentPrincipalRefs}
                   onChange={(event) => {
                     setParentPrincipalRefs(event.target.value);
@@ -706,6 +688,34 @@ export function ParentGroupsPage() {
                 </ul>
               )}
             </div>
+            <div className="manager-business-parent-groups-toolbar">
+              <FormField label="Lọc trạng thái" htmlFor="parent-group-member-state">
+                <select
+                  id="parent-group-member-state"
+                  className="cozy-input"
+                  value={memberFilter}
+                  disabled={inviting}
+                  onChange={(event) => changeMemberFilter(event.target.value as ParentGroupMemberFilter | "ALL")}
+                >
+                  <option value="ALL">Tất cả trạng thái</option>
+                  <option value="INVITED">Đã mời</option>
+                  <option value="ACCEPTED">Đã chấp nhận</option>
+                  <option value="DECLINED">Đã từ chối</option>
+                  <option value="REVOKED">Đã thu hồi</option>
+                  <option value="EXPIRED">Hết hạn</option>
+                </select>
+              </FormField>
+              {memberCounts && (
+                <dl className="manager-business-parent-groups-counts" aria-label="Số lượng thành viên theo trạng thái">
+                  <div><dt>Đã mời</dt><dd>{memberCounts.invited}</dd></div>
+                  <div><dt>Đã chấp nhận</dt><dd>{memberCounts.accepted}</dd></div>
+                  <div><dt>Đã từ chối</dt><dd>{memberCounts.declined}</dd></div>
+                  <div><dt>Đã thu hồi</dt><dd>{memberCounts.revoked}</dd></div>
+                  <div><dt>Hết hạn</dt><dd>{memberCounts.expired}</dd></div>
+                  <div><dt>Tổng</dt><dd>{memberCounts.total}</dd></div>
+                </dl>
+              )}
+            </div>
             {membersLoading && members.length === 0 ? (
               <p className="manager-business-state manager-business-parent-groups-empty" role="status">Đang tải danh sách phụ huynh…</p>
             ) : members.length === 0 ? (
@@ -715,28 +725,30 @@ export function ParentGroupsPage() {
                 {members.map((member, index) => {
                   const signature = membershipSignature(selectedGroupId, member);
                   const expiredInvite = member.state === "INVITED" && member.expires_at !== null && Date.parse(member.expires_at) < clockNow;
+                  const displayState = expiredInvite ? "EXPIRED" : member.state;
                   const canRevoke = member.state === "INVITED" || member.state === "ACCEPTED";
                   const actionLabel = revokeActionLabel(member);
                   return (
-                    <li key={member.membership_id}>
-                      <div className="manager-business-parent-groups-member-row">
-                        <div className="manager-business-group-copy">
-                          <strong>Phụ huynh {index + 1}</strong>
-                          <small className="manager-business-parent-groups-member-id">{shortMembershipId(member.membership_id)}</small>
-                          <small>{expiredInvite ? "Hết hạn" : memberStateLabel(member.state)}</small>
-                          <small>Mời: {formatTimestamp(member.invited_at)} · Hết hạn: {formatTimestamp(member.expires_at)}</small>
-                          <small>Chấp nhận: {formatTimestamp(member.accepted_at)}</small>
-                        </div>
-                        {canRevoke && (
-                          <button
-                            type="button"
-                            className="manager-business-button manager-business-parent-groups-revoke"
-                            disabled={revokingSignature !== null || Boolean(activePendingRevoke)}
-                            onClick={() => requestRevokeMember(member)}
-                          >
-                            {revokingSignature === signature ? "Đang thu hồi…" : retryRevokeSignatures.has(signature) ? `Thử lại: ${actionLabel}` : actionLabel}
-                          </button>
-                        )}
+                    <li key={member.membership_id} className="manager-business-parent-groups-member-row">
+                      <div className="manager-business-parent-groups-member-identity">
+                        <strong>Phụ huynh {index + 1}</strong>
+                        <StatusBadge tone={memberStateTones[displayState]} size="sm">{memberStateLabel(displayState)}</StatusBadge>
+                        <code className="manager-business-parent-groups-member-id">{shortMembershipId(member.membership_id)}</code>
+                      </div>
+                      {canRevoke && (
+                        <button
+                          type="button"
+                          className="manager-business-button manager-business-parent-groups-revoke"
+                          disabled={revokingSignature !== null || Boolean(activePendingRevoke)}
+                          onClick={() => requestRevokeMember(member)}
+                        >
+                          {revokingSignature === signature ? "Đang thu hồi…" : retryRevokeSignatures.has(signature) ? `Thử lại: ${actionLabel}` : actionLabel}
+                        </button>
+                      )}
+                      <div className="manager-business-parent-groups-member-dates">
+                        <span>Mời: {formatTimestamp(member.invited_at)}</span>
+                        <span>Hết hạn: {formatTimestamp(member.expires_at)}</span>
+                        <span>Chấp nhận: {formatTimestamp(member.accepted_at)}</span>
                       </div>
                     </li>
                   );

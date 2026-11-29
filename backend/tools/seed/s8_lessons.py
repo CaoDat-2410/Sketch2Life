@@ -151,7 +151,7 @@ def _insert_document_rows(
                 .values(
                     source_document_id=document_id,
                     occurrence_id=occurrence_id,
-                    asset_ref=f"synthetic-asset-{spec.key}",
+                    asset_ref=f"tai-lieu-{spec.key}",
                     asset_version=1,
                     upload_session_ref=data.seed_uuid_text(f"s8:upload:{spec.key}"),
                     extraction_job_ref=data.seed_uuid_text(f"s8:extraction-job:{spec.key}"),

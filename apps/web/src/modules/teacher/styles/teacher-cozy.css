@@ -515,3 +515,9 @@ html[data-cozy="1"][data-portal="teacher"] .teacher-lesson-heading .teacher-less
   html[data-cozy="1"][data-portal="teacher"] .s2l-app-shell .koi-teacher-band.koi-teacher-band > .teacher-occurrence-steps.teacher-occurrence-steps { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   html[data-cozy="1"][data-portal="teacher"] .s2l-app-shell .koi-teacher-band.koi-teacher-band > .teacher-occurrence-steps.teacher-occurrence-steps > button { min-height: 56px; }
 }
+/* Sketch Deck step: give the heading row, status, chips and actions room instead of stacking them flush. */
+html[data-cozy="1"][data-portal="teacher"] .teacher-sketch-deck-panel.teacher-sketch-deck-panel { display: flex; flex-direction: column; gap: 14px; }
+html[data-cozy="1"][data-portal="teacher"] .teacher-sketch-deck-panel.teacher-sketch-deck-panel > * { margin-block: 0; }
+html[data-cozy="1"][data-portal="teacher"] .teacher-sketch-deck-panel > .teacher-occurrence-section-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+html[data-cozy="1"][data-portal="teacher"] .teacher-sketch-deck-panel > .teacher-occurrence-section-title h2 { margin: 0; }
+html[data-cozy="1"][data-portal="teacher"] .teacher-sketch-deck-panel > button { align-self: flex-start; }

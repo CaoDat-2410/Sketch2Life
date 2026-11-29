@@ -270,3 +270,65 @@ def test_teacher_lesson_suggestion_objectives_use_the_deck_limit_before_provider
         runtime = getattr(application.state, "be1_runtime", None)
         if runtime is not None and runtime.engine is not None:
             runtime.engine.dispose()
+
+
+def test_preview_drawing_uses_local_recipe_without_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+    application = _app(monkeypatch)
+    with TestClient(application) as client:
+        response = client.post(
+            "/api/teacher/v1/organizations/org-1/ai/preview-drawing",
+            json={"drawing_subject": "tree", "step_count": 4},
+        )
+    assert response.status_code == 200, response.text
+    drawings = response.json()["drawings"]
+    assert len(drawings) == 4
+    assert all(item["source"] == "recipe" for item in drawings)
+    assert any(item["strokes"] for item in drawings)
+
+
+@pytest.mark.parametrize("body", [
+    {"drawing_subject": "tree", "step_count": 3},
+    {"drawing_subject": "tree", "step_count": 9},
+    {"drawing_subject": "  ", "step_count": 4},
+    {"drawing_subject": "tree", "step_count": 4, "child": "extra"},
+])
+def test_preview_drawing_rejects_invalid_body(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]
+) -> None:
+    with TestClient(_app(monkeypatch)) as client:
+        response = client.post("/api/teacher/v1/organizations/org-1/ai/preview-drawing", json=body)
+    assert response.status_code == 422
+
+
+def test_preview_drawing_unknown_subject_is_text_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    with TestClient(_app(monkeypatch)) as client:
+        response = client.post(
+            "/api/teacher/v1/organizations/org-1/ai/preview-drawing",
+            json={"drawing_subject": "unknown subject xyzzy", "step_count": 4},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"drawings": [None] * 4}
+
+
+def test_preview_drawing_checks_teacher_assignment_before_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    application = _app(monkeypatch)
+
+    def reject(_db: object, _principal: object, organization_id: str, *, roles: set[str]) -> None:
+        assert organization_id == "org-1"
+        assert roles == {"teacher"}
+        raise HTTPException(status_code=403)
+
+    monkeypatch.setattr(teacher_ai, "require_assignment", reject)
+    monkeypatch.setattr(
+        teacher_ai, "resolve_local_drawing", lambda **_kwargs: pytest.fail("resolved")
+    )
+    with TestClient(application) as client:
+        response = client.post(
+            "/api/teacher/v1/organizations/org-1/ai/preview-drawing",
+            json={"drawing_subject": "tree", "step_count": 4},
+        )
+    assert response.status_code == 403

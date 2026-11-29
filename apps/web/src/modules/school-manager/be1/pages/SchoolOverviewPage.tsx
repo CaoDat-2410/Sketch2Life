@@ -1,44 +1,61 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, BookOpen, GraduationCap, School, Users } from "lucide-react";
+import { ArrowRight, BookOpenCheck, ClipboardCheck, Gauge, GraduationCap, School, ShieldCheck, Users } from "lucide-react";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
+import { StatusBadge } from "../../../../shared/ui";
 import {
   managerBusinessService,
   type Be1Organization,
 } from "../services/managerBusinessService";
 
-const SUMMARY_CARDS = [
+const DESTINATIONS = [
   {
+    id: "classes",
     title: "Lớp học",
-    description: "Xem và quản lý các lớp học trong phạm vi nhà trường.",
+    description: "Tạo lớp và quản lý trạng thái lớp.",
     href: "/school/classes",
     action: "Mở lớp học",
     icon: School,
-    state: "Quản lý lớp",
   },
   {
+    id: "review",
     title: "Duyệt học liệu",
-    description: "Rà soát yêu cầu công khai học liệu theo phiên bản hiện hành.",
+    description: "Rà soát yêu cầu công khai học liệu.",
     href: "/school/review-content",
     action: "Mở yêu cầu",
-    icon: BookOpen,
-    state: "Phê duyệt",
+    icon: BookOpenCheck,
   },
   {
+    id: "roster",
     title: "Danh sách lớp & đồng ý",
-    description: "Theo dõi sĩ số học sinh và trạng thái xác nhận của phụ huynh theo lớp.",
+    description: "Theo dõi sĩ số và xác nhận của phụ huynh.",
     href: "/school/teachers",
     action: "Xem theo lớp",
-    icon: Users,
-    state: "Sĩ số & Xác nhận",
+    icon: ClipboardCheck,
   },
   {
+    id: "parent-groups",
     title: "Nhóm phụ huynh",
-    description: "Tạo nhóm và quản lý lời mời phụ huynh trong trường.",
+    description: "Tạo nhóm và quản lý lời mời.",
     href: "/school/parent-groups",
     action: "Mở nhóm",
     icon: Users,
-    state: "Phụ huynh",
+  },
+  {
+    id: "assignments",
+    title: "Phân công giáo viên",
+    description: "Mời và phân công giáo viên theo lớp.",
+    href: "/school/teacher-assignments",
+    action: "Mở phân công",
+    icon: GraduationCap,
+  },
+  {
+    id: "capacity",
+    title: "Sức chứa",
+    description: "Xem giới hạn lớp và gói sức chứa.",
+    href: "/school/capacity",
+    action: "Xem sức chứa",
+    icon: Gauge,
   },
 ];
 
@@ -71,65 +88,56 @@ export function SchoolOverviewPage() {
   }, []);
 
   return (
-    <div className="s2l-page manager-business-page manager-overview">
+    <div className="s2l-page school-manager-overview">
       <PageHeading
         eyebrow="Quản lý trường"
         title="Tổng quan nhà trường"
         description="Dữ liệu và thao tác chỉ mở trong phạm vi nhà trường đã được xác minh."
       />
 
-      <section className="manager-business-card manager-overview-school" aria-labelledby="school-organization-title">
-        <div className="manager-business-card-heading">
+      <section className="school-manager-overview-identity" aria-labelledby="school-organization-title">
+        <div className="school-manager-overview-identity-main">
+          <span className="school-manager-overview-icon"><School size={20} aria-hidden="true" /></span>
           <div>
-            <p className="manager-business-eyebrow">Phạm vi hiện tại</p>
-            <h2 id="school-organization-title">Thông tin trường học</h2>
+            <p className="school-manager-overview-identity-label">Nhà trường</p>
+            <h2 id="school-organization-title">{organization?.display_name ?? "Thông tin trường học"}</h2>
+            {organizationLoading ? (
+              <p role="status">Đang tải thông tin nhà trường…</p>
+            ) : organizationError ? (
+              <p role="alert">{organizationError}</p>
+            ) : !organization && (
+              <p>Chưa có thông tin trường học.</p>
+            )}
           </div>
-          <span className="manager-business-chip">Đã xác minh</span>
         </div>
-        {organizationLoading ? (
-          <p className="manager-business-state" role="status">Đang tải thông tin nhà trường…</p>
-        ) : organizationError ? (
-          <p className="manager-business-alert" role="alert">{organizationError}</p>
-        ) : organization ? (
-          <dl className="manager-business-organization">
-            <div>
-              <dt>Tên trường</dt>
-              <dd>{organization.display_name}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="manager-business-state">Chưa có thông tin trường học.</p>
-        )}
+        <StatusBadge tone="success" icon={<ShieldCheck size={14} aria-hidden="true" />}>Đã xác minh</StatusBadge>
       </section>
 
-      <section className="manager-business-grid" aria-label="Nghiệp vụ đang khả dụng">
-        {SUMMARY_CARDS.map((card) => {
+      <nav className="school-manager-overview-grid" aria-label="Nghiệp vụ nhà trường">
+        {DESTINATIONS.map((card) => {
           const Icon = card.icon;
+          const titleId = `school-overview-${card.id}-title`;
+          const descriptionId = `school-overview-${card.id}-description`;
           return (
-            <article className="manager-business-card manager-business-summary" key={card.href}>
-              <span className="manager-business-icon"><Icon size={19} aria-hidden="true" /></span>
-              <div className="manager-business-card-heading">
-                <h2>{card.title}</h2>
-                <span className="manager-business-chip">{card.state}</span>
+            <Link
+              className="school-manager-overview-card"
+              key={card.href}
+              to={card.href}
+              aria-labelledby={titleId}
+              aria-describedby={descriptionId}
+            >
+              <div className="school-manager-overview-card-heading">
+                <span className="school-manager-overview-icon"><Icon size={20} aria-hidden="true" /></span>
+                <h2 id={titleId}>{card.title}</h2>
               </div>
-              <p>{card.description}</p>
-              <Link to={card.href}>{card.action}<ArrowRight size={16} aria-hidden="true" /></Link>
-            </article>
+              <p id={descriptionId}>{card.description}</p>
+              <span className="school-manager-overview-action">
+                {card.action}<ArrowRight size={16} aria-hidden="true" />
+              </span>
+            </Link>
           );
         })}
-      </section>
-
-      <section className="manager-business-card manager-business-limitation">
-        <span className="manager-business-icon"><GraduationCap size={19} aria-hidden="true" /></span>
-        <div>
-          <p className="manager-business-eyebrow">Phạm vi vận hành</p>
-          <h2>Sức chứa và phân công giáo viên</h2>
-        </div>
-          <p>
-            Tạo lớp, mời giáo viên, phân công, đổi và gỡ giáo viên phụ trách theo lớp.
-          </p>
-        <span className="manager-business-chip">Sẵn sàng</span>
-      </section>
+      </nav>
     </div>
   );
 }

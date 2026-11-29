@@ -10,9 +10,21 @@ import { ActionKeys } from "../services/actionKeys";
 import { inputCopy as c } from "../services/teacherRunCopy";
 import { cleanIdea, runFileMediaType, type RunUploadPurpose } from "../services/teacherRunInputs";
 import { availableActions } from "../services/teacherRunLogic";
+import { TeacherRunWaiting } from "./TeacherRunWaiting";
 
 type Props = { run: TeacherRun; refresh: () => Promise<void>; fail: (error: unknown) => void; lifecycle: (value: LifecycleEnvelope) => void };
 type UploadAttempt = { file: File; create: string; complete: string; command: string; abort: string; session?: UploadSession; controller: AbortController };
+
+const uploadReasons: Record<string, string> = {
+  MALWARE_DETECTED: "tệp không qua được kiểm tra an toàn",
+  UPLOAD_CHECKSUM_MISMATCH: "mã kiểm tra tệp không khớp",
+  UPLOAD_INCOMPLETE: "tệp chưa được tải lên đầy đủ",
+  UPLOAD_CONTENT_MISMATCH: "nội dung tệp không khớp định dạng",
+  MEDIA_TYPE_MISMATCH: "nội dung tệp không khớp định dạng",
+  UNSUPPORTED_MEDIA_TYPE: "định dạng tệp không được hỗ trợ",
+  MEDIA_TOO_LARGE: "tệp quá lớn", AUDIO_TOO_LARGE: "tệp quá lớn",
+  SCANNER_UNAVAILABLE: "dịch vụ kiểm tra an toàn chưa sẵn sàng",
+};
 
 export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   const baseId = useId();
@@ -33,6 +45,7 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [uploadFeedback, setUploadFeedback] = useState<{ purpose: RunUploadPurpose; state: "loading" | "success" | "error"; reason?: string } | null>(null);
   const [pollVersion, setPollVersion] = useState(0);
   const attempts = useRef<Partial<Record<RunUploadPurpose, UploadAttempt>>>({});
   const keys = useRef(new ActionKeys());
@@ -87,8 +100,10 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   useEffect(() => () => { for (const a of Object.values(attempts.current)) a?.controller.abort(); }, []);
 
   async function upload(file: File, purpose: RunUploadPurpose) {
-    const mediaType = runFileMediaType(file, purpose);
     const a = attempt(file, purpose);
+    setUploadFeedback({ purpose, state: "loading" });
+    try {
+    const mediaType = runFileMediaType(file, purpose);
     const ref = await uploadFileForPurpose(file, run.run_id, purpose, mediaType, {
       keys: { create: a.create, complete: a.complete },
       signal: a.controller.signal,
@@ -97,7 +112,18 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
         if (a.controller.signal.aborted) void teacherOccurrenceApi.abortOpenUpload(value.upload_id, a.abort).catch(fail);
       },
     });
+    setUploadFeedback({ purpose, state: "success" });
     return { ref, attempt: a };
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") { setUploadFeedback(null); throw error; }
+      if (a.session && error instanceof BackendApiError && error.status !== 0) {
+        const status = await teacherOccurrenceApi.getUpload(a.session.upload_id).catch(() => a.session);
+        if (status && ["FAILED", "ABORTED", "EXPIRED"].includes(status.state)) delete attempts.current[purpose];
+      }
+      const reason = error instanceof BackendApiError ? uploadReasons[error.code] : undefined;
+      setUploadFeedback({ purpose, state: "error", reason });
+      throw error;
+    }
   }
 
   async function stop() {
@@ -203,6 +229,11 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   return (
     <div className="cozy-form-stack">
       {message && <p className="s2l-alert" role="alert">{message}</p>}
+      {uploadFeedback && <p className={uploadFeedback.state === "error" ? "s2l-alert" : "s2l-note"} role={uploadFeedback.state === "error" ? "alert" : "status"}>
+        {uploadFeedback.state === "loading" && <span className="tp-upload-spinner" aria-hidden="true" />}
+        {uploadFeedback.purpose === "RUN_ARTWORK" ? (uploadFeedback.state === "loading" ? "Đang tải ảnh lên." : uploadFeedback.state === "success" ? "Tải ảnh thành công." : "Tải ảnh thất bại.") : (uploadFeedback.state === "loading" ? "Đang tải tệp ghi âm lên." : uploadFeedback.state === "success" ? "Tải tệp ghi âm thành công." : "Tải tệp ghi âm thất bại.")}
+        {uploadFeedback.state === "error" && <> {uploadFeedback.reason && <>{uploadFeedback.reason}. </>}Hãy chọn tệp và thử lại.</>}
+      </p>}
       {actions.artwork && (
         <section className="cozy-form-section cozy-form-stack tp-run-section">
           <div className="tp-form-section-intro"><h3>1. Tải tranh vẽ của bé</h3></div>
@@ -244,7 +275,7 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
       )}
       {actions.transcript && transcript?.state === "PENDING" && (
         <section className="cozy-form-section cozy-form-stack tp-run-section">
-          <p className="s2l-note">{c.pending}</p>
+          <TeacherRunWaiting text={c.pending} />
           <FormActionBar>
             <button type="button" className="s2l-button" onClick={() => setPollVersion((v) => v + 1)}>{c.refresh}</button>
           </FormActionBar>

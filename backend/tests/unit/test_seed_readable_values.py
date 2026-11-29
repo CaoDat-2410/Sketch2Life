@@ -15,6 +15,8 @@ from tools.seed import (
     s11_org_run_shares_data,
     s12_story_v4a_data,
     s13_system_demo_data,
+    s14_screen_demo_data,
+    s14_svg,
 )
 
 _READABLE_FIELDS = frozenset(
@@ -22,6 +24,7 @@ _READABLE_FIELDS = frozenset(
         "action",
         "adult_confirmed_idea",
         "alt_text",
+        "alt_text_vi",
         "body",
         "child_name",
         "description",
@@ -36,6 +39,7 @@ _READABLE_FIELDS = frozenset(
         "feedback_text",
         "file_name",
         "idea",
+        "license_id",
         "interests_summary",
         "instructions_text",
         "materials_text",
@@ -66,6 +70,7 @@ _READABLE_FIELDS = frozenset(
         "title",
         "title_vi",
         "topic",
+        "topic_key",
         "typed_idea",
         "visual",
         "visual_prompt",
@@ -75,7 +80,7 @@ _READABLE_FIELDS = frozenset(
 _READABLE_CONTAINERS = frozenset(
     {"activities", "character_anchors", "scenes", "story", "story_content", "visible_features"}
 )
-_BANNED_WORD = re.compile(r"\b(?:seed|test|demo|placeholder|agy|synthetic|lorem)\b", re.I)
+_BANNED_WORD = re.compile(r"\b(?:seed|test|demo|sample|placeholder|agy|synthetic|lorem)\b", re.I)
 _RAW_ID = re.compile(
     r"\bseed-[a-z0-9][a-z0-9-]*\b|"
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
@@ -149,6 +154,8 @@ def _fixture_values() -> list[tuple[str, str]]:
                 "offers": s13_system_demo_data.QUOTA_PRODUCTS,
             },
         ),
+        ("s14", s14_svg.PAYLOAD.model_dump(mode="json")),
+        ("s14", {"title": s14_screen_demo_data.NOTIFICATION_KIND.replace("_", " ")}),
     ]
     return [
         (f"{stage}.{path}", value)

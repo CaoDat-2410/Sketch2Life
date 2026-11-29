@@ -194,6 +194,8 @@ def run_s10(engine: Engine) -> StageResult:
         before = count_stage_rows(connection)
     try:
         seed_inbox(create_core_session_factory(engine))
+    except StageError:
+        raise
     except SQLAlchemyError:
         raise StageError("S10_DATABASE_ERROR") from None
     except NotificationError:

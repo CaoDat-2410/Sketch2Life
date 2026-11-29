@@ -281,6 +281,7 @@ def test_compatibility_app_preserves_baseline_route_surface() -> None:
         "/api/teacher/v1/organizations/{organization_id}/ai/lesson-plan-suggestions",
         "/api/teacher/v1/organizations/{organization_id}/ai/sketch-decks",
         "/api/teacher/v1/organizations/{organization_id}/ai/lesson-visuals",
+        "/api/teacher/v1/organizations/{organization_id}/ai/preview-drawing",
         # FEAT-066 goal v4 E2 T-TCH2: current assignment history and own-profile read.
         "/api/teacher/v1/organizations/{organization_id}/history",
         "/api/teacher/v1/me/profile",

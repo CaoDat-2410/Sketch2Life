@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import date
 from types import SimpleNamespace
 from typing import cast
 
@@ -101,6 +102,12 @@ def test_every_confirmed_seeded_plan_has_activities() -> None:
 
 def test_house_lesson_is_pinnable_by_occurrence_teacher() -> None:
     occurrence = next(row for row in fixtures.OCCURRENCES if row.key == "o3")
+    assert occurrence.title == "Ngôi nhà của bé"
+    assert occurrence.class_number == 1
+    assert occurrence.scheduled_date == date(2026, 12, 5)
+    assert (occurrence.lesson_key, occurrence.lesson_version_no) == ("l4", 1)
+    approved = [plan for plan in fixtures.PLANS if plan.occurrence_key == "o3" and plan.confirm]
+    assert approved and len(approved[-1].activity_orders) >= 2
     item = next(row for row in data.library_item_rows() if row["lesson_id"] == data.lesson_id("l4"))
     version = next(
         row for row in data.library_version_rows() if row["version_id"] == data.version_id("l4", 1)

@@ -23,9 +23,9 @@ CLASS_STATES = (
 )
 
 PROFILE_CREATE_CHILD_IDS = (
-    "seed-ch-a-1-6",
-    "seed-ch-a-1-7",
-    "seed-ch-a-1-8",
+    "hs-a-1-6",
+    "hs-a-1-7",
+    "hs-a-1-8",
 )
 MOVED_CHILD_ID = PROFILE_CREATE_CHILD_IDS[0]
 MOVE_FROM_CLASS_NUMBER = 1
@@ -36,7 +36,7 @@ def lifecycle_profile_rows() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for class_spec in CLASS_STATES:
         for child_number in range(1, class_spec.children + 1):
-            child_id = f"seed-ch-a-{class_spec.class_number}-{child_number}"
+            child_id = f"hs-a-{class_spec.class_number}-{child_number}"
             rows.append(
                 data.managed_profile_row(
                     child_id,

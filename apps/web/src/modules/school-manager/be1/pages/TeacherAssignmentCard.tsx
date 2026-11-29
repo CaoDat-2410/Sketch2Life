@@ -422,7 +422,13 @@ export function TeacherAssignmentCard({
           : (
             <form className="cozy-form-stack" onSubmit={(event) => { void handleAssignmentSubmit(event); }}>
               <div className="cozy-form-grid">
-                <FormField className="cozy-span-4" label="Giáo viên của tổ chức" htmlFor="manager-assignment-teacher" required>
+                <FormField
+                  className="cozy-span-4"
+                  label="Giáo viên của tổ chức"
+                  htmlFor="manager-assignment-teacher"
+                  help={!busy && !loading && !candidateRef ? (isReassignment ? "Chọn giáo viên khác để đổi người phụ trách." : "Chọn giáo viên để bật nút phân công.") : undefined}
+                  required
+                >
                   <Select id="manager-assignment-teacher" aria-label="Giáo viên của tổ chức" value={candidateRef} onChange={(event) => setCandidateSelection({ scope: candidateScope, ref: event.target.value })} disabled={busy || loading || Boolean(activePendingAction)}>
                     <option value="" disabled>{isReassignment ? "Chọn Giáo viên khác" : "Chọn Giáo viên"}</option>
                     {assignableCandidates.map((item, index) => (
@@ -437,13 +443,10 @@ export function TeacherAssignmentCard({
                   </Button>
                 </div>
               </div>
-              {!busy && !loading && !candidateRef && (
-                <p className="cozy-form-disabled-hint">{isReassignment ? "Chọn Giáo viên khác ở trên để đổi người phụ trách." : "Chọn Giáo viên ở trên để bật nút phân công."}</p>
-              )}
             </form>
           )}
         {isReassignment && (
-          <div className="cozy-form-actions" style={{ marginTop: 0 }}>
+          <div className="cozy-form-actions manager-teacher-assignment-remove" style={{ marginTop: 0 }}>
             <Button type="button" variant="secondary" onClick={requestOffboard} disabled={busy || Boolean(activePendingAction)} loading={busy}>
               Gỡ giáo viên phụ trách
             </Button>

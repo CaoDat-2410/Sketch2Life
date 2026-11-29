@@ -1,7 +1,7 @@
 import { ModalPortal } from "../../../../shared/ui/ModalPortal";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
-import { Alert, EmptyState } from "../../../../shared/ui";
+import { Alert } from "../../../../shared/ui";
 import { AdminBe1Error, adminOrganizationId } from "../services/be1Client";
 import { authService } from "../services/authService";
 import {
@@ -172,112 +172,116 @@ export function DataRequestsPage() {
         description="Tạo yêu cầu xuất hoặc xóa dữ liệu trong phạm vi nhà trường, rồi kiểm tra trạng thái bằng mã yêu cầu."
       />
 
-      <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-create-title">
-        <div className="manager-business-card-heading">
-          <div>
-            <p className="manager-business-eyebrow">Khởi tạo</p>
+      <div className="manager-data-requests-layout">
+        <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-create-title">
+          <div className="manager-business-card-heading">
             <h2 id="manager-data-request-create-title">Tạo yêu cầu</h2>
           </div>
-        </div>
-        <form className="manager-business-data-form" onSubmit={handleCreateSubmit}>
-          <fieldset className="manager-data-request-types">
-            <legend>Loại yêu cầu</legend>
-            <label>
-              <input type="radio" name="manager-data-request-type" value="export" checked={requestType === "export"} onChange={() => setRequestType("export")} />
-              Xuất dữ liệu
-            </label>
-            <label>
-              <input type="radio" name="manager-data-request-type" value="delete" checked={requestType === "delete"} onChange={() => setRequestType("delete")} />
-              Xóa dữ liệu
-            </label>
-          </fieldset>
+          <form className="manager-business-data-form" onSubmit={handleCreateSubmit}>
+            <fieldset className="manager-data-request-types">
+              <legend>Loại yêu cầu</legend>
+              <label>
+                <input type="radio" name="manager-data-request-type" value="export" checked={requestType === "export"} onChange={() => setRequestType("export")} aria-labelledby="manager-data-export-label" aria-describedby="manager-data-export-help" />
+                <span className="manager-data-request-choice-copy">
+                  <strong id="manager-data-export-label">Xuất dữ liệu</strong>
+                  <small id="manager-data-export-help">Yêu cầu một bản sao dữ liệu của tham chiếu đã nhập.</small>
+                </span>
+              </label>
+              <label className="manager-data-request-choice-danger">
+                <input type="radio" name="manager-data-request-type" value="delete" checked={requestType === "delete"} onChange={() => setRequestType("delete")} aria-labelledby="manager-data-delete-label" aria-describedby="manager-data-delete-help" />
+                <span className="manager-data-request-choice-copy">
+                  <strong id="manager-data-delete-label">Xóa dữ liệu</strong>
+                  <small id="manager-data-delete-help">Dữ liệu có thể bị xóa vĩnh viễn.</small>
+                </span>
+              </label>
+            </fieldset>
 
-          <label className="manager-data-request-target" htmlFor="manager-data-request-target-ref">
-            Tham chiếu đích
-            <input
-              id="manager-data-request-target-ref"
-              name="target_ref"
-              type="text"
-              value={targetRef}
-              minLength={1}
-              maxLength={256}
-              required
-              aria-describedby="manager-data-request-target-help"
-              onChange={(event) => setTargetRef(event.target.value)}
-            />
-          </label>
-          <p id="manager-data-request-target-help" className="manager-business-subtle manager-data-request-help">
-            Nhập mã tham chiếu được cung cấp, chẳng hạn mã trẻ, lớp hoặc tổ chức.
-          </p>
-          {formError && <Alert role="alert" tone="danger">{formError}</Alert>}
-          {requestMessage && <Alert role="status">{requestMessage}</Alert>}
-          <button type="submit" className="manager-business-button is-primary" disabled={isSubmitting}>
-            {isSubmitting ? "Đang gửi…" : "Gửi yêu cầu"}
-          </button>
-        </form>
-      </section>
-
-      <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-lookup-title">
-        <div className="manager-business-card-heading">
-          <div>
-            <p className="manager-business-eyebrow">Tra cứu</p>
-            <h2 id="manager-data-request-lookup-title">Kiểm tra trạng thái</h2>
-          </div>
-        </div>
-        <form className="manager-data-request-lookup" onSubmit={(event) => { event.preventDefault(); void checkRequest(); }}>
-          <label htmlFor="manager-data-request-id">Mã yêu cầu</label>
-          <div className="manager-data-request-lookup-row">
-            <input
-              id="manager-data-request-id"
-              name="request_id"
-              type="text"
-              value={lookupId}
-              onChange={(event) => setLookupId(event.target.value)}
-              required
-            />
-            <button type="submit" className="manager-business-button" disabled={isLookingUp}>
-              {isLookingUp ? "Đang kiểm tra…" : "Kiểm tra trạng thái"}
+            <label className="manager-data-request-target" htmlFor="manager-data-request-target-ref">
+              Tham chiếu đích
+              <input
+                id="manager-data-request-target-ref"
+                name="target_ref"
+                type="text"
+                value={targetRef}
+                minLength={1}
+                maxLength={256}
+                required
+                aria-describedby="manager-data-request-target-help"
+                onChange={(event) => setTargetRef(event.target.value)}
+              />
+            </label>
+            <p id="manager-data-request-target-help" className="manager-business-subtle manager-data-request-help">
+              Nhập mã tham chiếu được cung cấp, chẳng hạn mã trẻ, lớp hoặc tổ chức.
+            </p>
+            {formError && <Alert role="alert" tone="danger">{formError}</Alert>}
+            {requestMessage && <Alert role="status">{requestMessage}</Alert>}
+            <button type="submit" className="manager-business-button is-primary" disabled={isSubmitting}>
+              {isSubmitting ? "Đang gửi…" : "Gửi yêu cầu"}
             </button>
-          </div>
-        </form>
-        {lookupError && <Alert role="alert" tone="danger">{lookupError}</Alert>}
-        {isLookingUp && <Alert role="status">Đang tải trạng thái yêu cầu…</Alert>}
+          </form>
+        </section>
 
-        {result && (
-          <article className="manager-data-request-result" aria-label="Kết quả yêu cầu dữ liệu">
-            <p className="manager-business-eyebrow">{result.request_type ? requestTypeLabel(result.request_type) : "Yêu cầu dữ liệu"}</p>
-            <h3>{result.request_id}</h3>
-            <p><strong>Trạng thái:</strong> {requestStateLabel(result.state, result.completion_claimed)}</p>
-            {result.unresolved_items !== undefined && <p><strong>Mục chưa xử lý:</strong> {result.unresolved_items}</p>}
-            <p>{result.completion_claimed ? "Hệ thống xác nhận yêu cầu đã hoàn tất." : "Hệ thống chưa xác nhận yêu cầu hoàn tất."}</p>
-          </article>
-        )}
-      </section>
-
-      <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-session-title">
-        <div className="manager-business-card-heading">
-          <div>
-            <p className="manager-business-eyebrow">Phiên hiện tại</p>
-            <h2 id="manager-data-request-session-title">Mã yêu cầu đã tạo</h2>
-          </div>
-          <span className="manager-business-chip">{createdRequestIds.length}</span>
-        </div>
-        <p className="manager-business-subtle">Mã chỉ được lưu trong phiên trình duyệt này. Hệ thống chưa có lịch sử để khôi phục mã sau khi phiên kết thúc.</p>
-        {createdRequestIds.length === 0 ? (
-          <EmptyState title="Chưa có mã yêu cầu nào trong phiên này." />
-        ) : (
-          <ul className="manager-data-request-id-list" aria-label="Mã yêu cầu đã tạo trong phiên này">
-            {createdRequestIds.map((id) => (
-              <li key={id}>
-                <code>{id}</code>
-                <button type="button" className="manager-business-button" disabled={isLookingUp} onClick={() => { setLookupId(id); void checkRequest(id); }}>
-                  Kiểm tra trạng thái
+        <div className="manager-data-requests-side">
+          <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-lookup-title">
+            <div className="manager-business-card-heading">
+              <h2 id="manager-data-request-lookup-title">Kiểm tra trạng thái</h2>
+            </div>
+            <form className="manager-data-request-lookup" onSubmit={(event) => { event.preventDefault(); void checkRequest(); }}>
+              <label htmlFor="manager-data-request-id">Mã yêu cầu</label>
+              <div className="manager-data-request-lookup-row">
+                <input
+                  id="manager-data-request-id"
+                  name="request_id"
+                  type="text"
+                  value={lookupId}
+                  onChange={(event) => setLookupId(event.target.value)}
+                  required
+                />
+                <button type="submit" className="manager-business-button" disabled={isLookingUp}>
+                  {isLookingUp ? "Đang kiểm tra…" : "Kiểm tra trạng thái"}
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              </div>
+            </form>
+            {lookupError && <Alert role="alert" tone="danger">{lookupError}</Alert>}
+            {isLookingUp && <Alert role="status">Đang tải trạng thái yêu cầu…</Alert>}
+
+            {result && (
+              <article className="manager-data-request-result" aria-label="Kết quả yêu cầu dữ liệu">
+                <p className="manager-business-eyebrow">{result.request_type ? requestTypeLabel(result.request_type) : "Yêu cầu dữ liệu"}</p>
+                <h3>{result.request_id}</h3>
+                <p><strong>Trạng thái:</strong> {requestStateLabel(result.state, result.completion_claimed)}</p>
+                {result.unresolved_items !== undefined && <p><strong>Mục chưa xử lý:</strong> {result.unresolved_items}</p>}
+                <p>{result.completion_claimed ? "Hệ thống xác nhận yêu cầu đã hoàn tất." : "Hệ thống chưa xác nhận yêu cầu hoàn tất."}</p>
+              </article>
+            )}
+          </section>
+
+          <section className="manager-business-card manager-data-request-card" aria-labelledby="manager-data-request-session-title">
+            <div className="manager-business-card-heading">
+              <div>
+                <p className="manager-business-eyebrow">Phiên hiện tại</p>
+                <h2 id="manager-data-request-session-title">Mã yêu cầu đã tạo</h2>
+              </div>
+              <span className="manager-business-chip">{createdRequestIds.length}</span>
+            </div>
+            <p className="manager-business-subtle">Mã chỉ được lưu trong phiên trình duyệt này. Hãy lưu lại mã nếu bạn cần tra cứu sau.</p>
+            {createdRequestIds.length === 0 ? (
+              <p className="manager-data-request-empty">Chưa có mã yêu cầu nào trong phiên này.</p>
+            ) : (
+              <ul className="manager-data-request-id-list" aria-label="Mã yêu cầu đã tạo trong phiên này">
+                {createdRequestIds.map((id) => (
+                  <li key={id}>
+                    <code>{id}</code>
+                    <button type="button" className="manager-business-button" disabled={isLookingUp} onClick={() => { setLookupId(id); void checkRequest(id); }}>
+                      Kiểm tra trạng thái
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
 
       {deleteConfirmationOpen && (
         <ModalPortal><div className="manager-business-confirm-backdrop">

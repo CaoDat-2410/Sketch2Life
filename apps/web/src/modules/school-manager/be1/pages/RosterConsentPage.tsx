@@ -529,9 +529,8 @@ export function RosterConsentPage() {
         </div>}
       </section>
 
-      {selectedClassId && <>
-
-        <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack koi-roster-move" aria-label="Sắp xếp hồ sơ trong lớp">
+      <div className="koi-roster-layout">
+        {selectedClassId && <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack koi-roster-move" aria-label="Sắp xếp hồ sơ trong lớp">
           <div className="manager-business-card-heading">
             <div>
               <p className="manager-business-eyebrow">Xếp lớp</p>
@@ -546,7 +545,11 @@ export function RosterConsentPage() {
           )}
           {moveActionError && <Alert role="alert" tone="danger">{moveActionError}</Alert>}
           {moveActionMessage && <Alert role="status">{moveActionMessage}</Alert>}
-          <FormField label="Lớp đích" htmlFor="manager-profile-target-class">
+          <FormField
+            label="Lớp đích"
+            htmlFor="manager-profile-target-class"
+            help={targetClasses.length === 0 ? "Không có lớp đang hoạt động khác để chuyển hồ sơ." : undefined}
+          >
             <Select
               id="manager-profile-target-class"
               value={targetClassId}
@@ -563,9 +566,6 @@ export function RosterConsentPage() {
               ))}
             </Select>
           </FormField>
-          {targetClasses.length === 0 && (
-            <p className="manager-business-state">Không có lớp đang hoạt động khác để chuyển hồ sơ.</p>
-          )}
           {profileRefsState === "loading" ? (
             <Alert role="status">Đang tải mã tham chiếu hồ sơ…</Alert>
           ) : profileRefsState === "error" ? (
@@ -579,9 +579,7 @@ export function RosterConsentPage() {
                 <tbody>
                   {profileRefs.map((childId, index) => {
                     const rowNumber = index + 1;
-                    const shortRef = childId.length > 16
-                      ? `${childId.slice(0, 8)}…${childId.slice(-4)}`
-                      : childId;
+                    const shortRef = childId.length > 16 ? `${childId.slice(0, 8)}…${childId.slice(-4)}` : null;
                     const canMove = classState === "loaded"
                       && selectedClass?.state === "active"
                       && Boolean(targetClassId)
@@ -593,11 +591,12 @@ export function RosterConsentPage() {
                       <tr key={childId}>
                         <td>Hồ sơ {rowNumber}</td>
                         <td>
-                          <code>{shortRef}</code>
-                          <details>
-                            <summary>Xem mã tham chiếu đầy đủ</summary>
-                            <code>{childId}</code>
-                          </details>
+                          {shortRef ? (
+                            <details>
+                              <summary aria-label={`Xem mã tham chiếu đầy đủ: ${shortRef}`}><code>{shortRef}</code></summary>
+                              <code>{childId}</code>
+                            </details>
+                          ) : <code>{childId}</code>}
                         </td>
                         <td>
                           <button
@@ -619,10 +618,10 @@ export function RosterConsentPage() {
           ) : (
             <p className="manager-business-state">Chọn lớp để đọc mã tham chiếu hồ sơ.</p>
           )}
-        </section>
+        </section>}
 
-        <section className="manager-business-grid manager-business-grid-two" aria-label="Dữ liệu lớp">
-          <article className="manager-business-card">
+        <div className="koi-roster-side">
+          {selectedClassId && <article className="manager-business-card">
             <div className="manager-business-card-heading">
               <div>
                 <p className="manager-business-eyebrow">Sĩ số lớp</p>
@@ -640,10 +639,16 @@ export function RosterConsentPage() {
             ) : (
               <p className="manager-business-state">Chọn lớp để đọc tóm tắt danh sách.</p>
             )}
-            <p className="manager-business-subtle">Quản lý trường chỉ xem số hồ sơ; không hiển thị tên, tuổi, mã hồ sơ, ảnh, video hoặc nội dung câu chuyện.</p>
-          </article>
+            <p className="manager-business-subtle">Quản lý trường xem sĩ số và mã tham chiếu ẩn danh. Tên, tuổi, ảnh, video và nội dung câu chuyện không được hiển thị.</p>
+          </article>}
 
-          <article className="manager-business-card">
+          <TeacherAssignmentCard
+            key={selectedClass?.class_id ?? "none"}
+            selectedClass={selectedClass}
+            onAssigned={() => setReloadCount((value) => value + 1)}
+          />
+
+          {selectedClassId && <article className="manager-business-card">
             <div className="manager-business-card-heading">
               <div>
                 <p className="manager-business-eyebrow">Xác nhận phụ huynh</p>
@@ -694,9 +699,9 @@ export function RosterConsentPage() {
               <p className="manager-business-state">Chọn lớp để đọc trạng thái đồng ý.</p>
             )}
             <p className="manager-business-subtle">Danh sách không nêu trẻ hoặc mục đích. Thu hồi bản ghi đang chờ là vĩnh viễn và không thể hoàn tác.</p>
-          </article>
-        </section>
-      </>}
+          </article>}
+        </div>
+      </div>
 
       {pendingRevoke && (
         <ModalPortal><div className="manager-business-confirm-backdrop">
@@ -760,12 +765,6 @@ export function RosterConsentPage() {
           </section>
         </div></ModalPortal>
       )}
-
-      <TeacherAssignmentCard
-        key={selectedClass?.class_id ?? "none"}
-        selectedClass={selectedClass}
-        onAssigned={() => setReloadCount((value) => value + 1)}
-      />
     </div>
   );
 }

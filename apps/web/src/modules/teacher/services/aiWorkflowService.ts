@@ -79,6 +79,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 const prefix = () => `/api/teacher/v1/organizations/${organizationId()}/ai`
 
 export const aiWorkflowService = {
+  previewDrawing: (drawing_subject: string, step_count: number) =>
+    post<{ drawings: unknown[] }>(`${prefix()}/preview-drawing`, { drawing_subject, step_count }),
   suggestLessonPlan: (input: TeacherLessonSuggestionInput) =>
     post<AiResponse<Record<string, unknown>>>(`${prefix()}/lesson-plan-suggestions`, input),
 }

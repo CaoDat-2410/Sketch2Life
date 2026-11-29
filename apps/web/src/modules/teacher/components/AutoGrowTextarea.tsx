@@ -19,7 +19,19 @@ export function AutoGrowTextarea({ value, onValueChange, singleLine = false, cla
   useLayoutEffect(() => { fit(); }, [value, fit]);
   useEffect(() => {
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    // A textarea inside a hidden tab measures zero, so fit again once its width changes (shown, or relaid).
+    let width = ref.current?.offsetWidth ?? 0;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const next = ref.current?.offsetWidth ?? 0;
+      if (next === width) return;
+      width = next;
+      fit();
+    });
+    if (ref.current) observer?.observe(ref.current);
+    return () => {
+      window.removeEventListener("resize", fit);
+      observer?.disconnect();
+    };
   }, [fit]);
   const change = (event: ChangeEvent<HTMLTextAreaElement>) => {
     onValueChange(singleLine ? event.target.value.replace(/[\r\n]+/g, " ") : event.target.value);

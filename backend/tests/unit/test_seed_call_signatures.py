@@ -395,30 +395,19 @@ def test_seed_calls_bind_to_current_product_signatures() -> None:
     )
 
 
-def test_s7b_story_reservation_uses_the_parent_router_account_id() -> None:
+def test_s7b_first_story_uses_activity_selection() -> None:
     source_path = SEED_ROOT / "s7b_story_states.py"
     tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
     function = next(
-        node
-        for node in tree.body
+        node for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "_ensure_story_revision"
     )
-    reservation = next(
-        node
-        for node in ast.walk(function)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "reserve_story_revision"
-    )
-    account_id = next(
-        keyword.value for keyword in reservation.keywords if keyword.arg == "account_id"
-    )
-    assert ast.unparse(account_id) == "identity.account_id"
+    calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
     assert any(
-        isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "identity" for target in node.targets)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == "_require_parent"
-        for node in ast.walk(function)
+        isinstance(node.func, ast.Name) and node.func.id == "_ensure_parent_activity_selection"
+        for node in calls
+    )
+    assert not any(
+        isinstance(node.func, ast.Attribute) and node.func.attr == "reserve_story_revision"
+        for node in calls
     )

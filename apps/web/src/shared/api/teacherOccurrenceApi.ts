@@ -230,9 +230,10 @@ export async function uploadFileForPurpose(file: File, targetRef: string, purpos
     // Creating again with the same key replays the first answer (always OPEN, no parts), so the live state is read back:
     // it tells a resumed upload which parts exist and a finished one its asset ref.
     const session = await teacherOccurrenceApi.getUpload(created.upload_id);
+    options.onSession?.(session);
     if (options.signal?.aborted) throw new DOMException("Upload stopped", "AbortError");
     if (session.state === "COMPLETED" && session.asset_ref) return session.asset_ref;
-    if (session.state !== "OPEN") throw new BackendApiError("Phiên tải lên không còn mở. Hãy chọn tệp và tải lại.", "UPLOAD_SESSION_NOT_OPEN", 409);
+    if (session.state !== "OPEN") throw new BackendApiError("Phiên tải lên không còn mở. Hãy chọn tệp và tải lại.", session.error_code ?? "UPLOAD_SESSION_NOT_OPEN", 409);
     const partSize = session.part_size_bytes;
     if (!Number.isInteger(partSize) || partSize < 1 || partSize > MAX_UPLOAD_PART_BYTES) throw new BackendApiError("Kích thước phần tải lên không hợp lệ.", "INVALID_UPLOAD_SESSION", 502);
     const accepted = new Set(session.accepted_parts.map((part) => part.part_no));
@@ -246,8 +247,9 @@ export async function uploadFileForPurpose(file: File, targetRef: string, purpos
       options.onProgress?.(done, file.size);
     }
     const complete = await teacherOccurrenceApi.completeUpload(session.upload_id, { expected_size_bytes: file.size, expected_sha256: fullHash }, keys.complete);
+    options.onSession?.(complete);
     if (options.signal?.aborted) throw new DOMException("Upload stopped", "AbortError");
-    if (complete.state !== "COMPLETED" || !complete.asset_ref) throw new BackendApiError("Tệp chưa sẵn sàng để đính kèm.", "ASSET_NOT_READY", 409);
+    if (complete.state !== "COMPLETED" || !complete.asset_ref) throw new BackendApiError("Tệp chưa sẵn sàng để đính kèm.", complete.error_code ?? "ASSET_NOT_READY", 409);
     return complete.asset_ref;
 }
 

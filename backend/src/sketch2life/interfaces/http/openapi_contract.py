@@ -12266,6 +12266,20 @@ _SKETCH_DECK_VERIFICATION: Final = (
     "SRS Rev66 FR-T-18/20, FR-AI-14, AC-34, BR-42/43; worker output shape NOT VERIFIED"
 )
 SKETCH_DECK_OPERATIONS: Final[dict[tuple[str, str], OperationMetadata]] = {
+    ("post", "/api/teacher/v1/organizations/{organization_id}/ai/preview-drawing"): {
+        "purpose": "Resolve local progressive drawing strokes for an unpersisted preview.",
+        "request_inputs": "path `organization_id*`: string; application/json (required): PreviewDrawingRequest",
+        "handler": "teacher_ai.py::preview_drawing",
+        "responses": tuple(
+            {**row, "description": "Validation Error", "schema_name": "HTTPValidationError"}
+            if row["status"] == "422" else row
+            for row in _occurrence_responses(("200", "Preview drawings", "object"), "400", "401", "403", "422")
+        ),
+        "surface": "Teacher AI lesson preparation",
+        "tag": "Teacher — Lesson Authoring",
+        "authentication": "HTTPBearer (bearer)",
+        "verification": "FR-T-18; local catalog or recipe only.",
+    },
     ("post", _TEACHER_AI_SKETCH_DECK_PATH): {
         "purpose": "Generate an unpersisted Teacher-reviewed Sketch Deck draft from explicitly "
         "supplied plan fields. The caller must review the draft before use.",

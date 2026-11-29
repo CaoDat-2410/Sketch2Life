@@ -340,7 +340,7 @@ export function CapacityPage() {
           <article><span>Sức chứa hiện tại</span><strong>{number(data.capacity)}</strong><small>lớp</small></article>
           <article><span>Lớp đang hoạt động</span><strong>{number(data.active_class_count)}</strong><small>lớp</small></article>
           <article><span>Còn chỗ</span><strong>{number(data.available_slots)}</strong><small>lớp</small></article>
-          <article><span>Trạng thái gói</span><strong>{subscriptionLabel(data.subscription_state)}</strong></article>
+          <article className="manager-quota-subscription-stat"><span>Trạng thái gói</span><strong>{subscriptionLabel(data.subscription_state)}</strong></article>
         </section>
 
         <section className="manager-business-card manager-quota-section">

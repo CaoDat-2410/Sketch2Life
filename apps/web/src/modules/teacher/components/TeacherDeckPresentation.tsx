@@ -39,6 +39,9 @@ type DeckSlide = Readonly<{
   preparation: string[]
   instructions: string[]
   safetyNotes: string[]
+  drawingSubject?: string
+  observationNotes?: string[]
+  activityKindLabel?: string
 }>
 
 export type TeacherSketchDeck = Readonly<{
@@ -340,6 +343,7 @@ export function TeacherDeckPresentation({
                 <div className="flex h-full items-center">
                   <div className="w-full max-w-4xl">
                     <p className="mb-4 text-[0.78em] font-bold uppercase tracking-wide text-slate-500">Hôm nay chúng ta sẽ</p>
+                    {slide.drawingSubject && <p>Đối tượng cần vẽ: {slide.drawingSubject}</p>}
                     <TextList items={slide.bullets} emptyLabel="Cùng quan sát chủ đề và chia sẻ điều con nhận ra." />
                   </div>
                 </div>
@@ -399,12 +403,14 @@ export function TeacherDeckPresentation({
               {slide.kind === 'approved_activity' && (
                 <div className="grid h-full min-h-0 gap-x-8 gap-y-3 md:grid-cols-2">
                   <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-2" tabIndex={0} aria-label="Mục tiêu, vật liệu và chuẩn bị hoạt động">
+                    {slide.activityKindLabel && <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Loại hoạt động</h2><p>{slide.activityKindLabel}</p></section>}
                     <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Mục tiêu</h2><TextList items={slide.goal} emptyLabel="Quan sát và khám phá chủ đề." /></section>
                     <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Vật liệu</h2><TextList items={slide.materials} emptyLabel="Theo phần chuẩn bị trong giáo án." /></section>
                     <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Chuẩn bị</h2><TextList items={slide.preparation} emptyLabel="Giáo viên chuẩn bị trước hoạt động." /></section>
                   </div>
                   <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-2" tabIndex={0} aria-label="Cách thực hiện và lưu ý an toàn">
                     <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Cách thực hiện</h2><TextList items={slide.instructions} emptyLabel="Thực hiện theo kế hoạch đã duyệt." /></section>
+                    {Boolean(slide.observationNotes?.length) && <section><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-blue-700">Lưu ý quan sát</h2><TextList items={slide.observationNotes ?? []} /></section>}
                     {slide.safetyNotes.length > 0 && <section className="rounded-xl border border-amber-300 bg-amber-50 p-3"><h2 className="text-[0.72em] font-bold uppercase tracking-wide text-amber-900">Lưu ý an toàn</h2><TextList items={slide.safetyNotes} /></section>}
                   </div>
                 </div>

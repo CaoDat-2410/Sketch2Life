@@ -796,23 +796,12 @@ def _ensure_story_revision(
         reservation = _ensure_parent_activity_selection(
             factory, principal, record, selection_case
         )
-        if reservation is None:
-            with factory() as session:
-                try:
-                    identity = _require_parent(session, principal)
-                    reservation = _build_story_service(session).reserve_story_revision(
-                        principal=principal,
-                        account_id=identity.account_id,
-                        run_id=run_id,
-                        expected_understanding_revision=record.understanding_revision,
-                        rewrite_instruction=None,
-                        idempotency_key=_story_key(reserve_key_case),
-                        model_id="sketch2life-story-v1",
-                        model_revision="1",
-                        prompt_version="seed-story.v1",
-                    )
-                except (ParentStoryRunError, ParentStoryRunServiceError) as exc:
-                    raise _raise_command_error(exc) from None
+        if reservation is None and not _has_story_receipt(
+            factory, run_id, _story_key(selection_case)
+        ):
+            raise StageError("S7B_ACTIVITY_SELECTION_NOT_RECORDED")
+        # Selection starts the initial story atomically. Never call the legacy
+        # reservation command before a selection exists.
     if reservation is not None and not reservation.replayed:
         generator = FixtureStoryGenerator()
         generator.register(worker_input_sha256(reservation.worker_input), result)

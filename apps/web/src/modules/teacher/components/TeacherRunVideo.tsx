@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FormField } from "../../../shared/ui";
 import { FormActionBar } from "./FormActionBar";
+import { TeacherRunWaiting } from "./TeacherRunWaiting";
 import { BackendApiError } from "../../../shared/api/backendApi";
 import { canWatchTeacherRun, readTeacherPlayback } from "../../../shared/api/teacherPlayback";
 import { teacherRunApi, type TeacherRun } from "../../../shared/api/teacherRunApi";
@@ -66,7 +67,7 @@ export function TeacherRunVideo({ run, fail, execute, planFenced = false }: Prop
         <h3>Video mẫu</h3>
         {video && <p>{text.remaining(video.video_requests_remaining)}</p>}
       </div>
-      {(run.run_state === "VIDEO_ADMISSION_PENDING" || video?.state === "ADMISSION_PENDING") && <p className="s2l-note">{text.pending}</p>}
+      {(run.run_state === "VIDEO_ADMISSION_PENDING" || video?.state === "ADMISSION_PENDING") && <TeacherRunWaiting text={text.pending} />}
       {safetyBlocked && <p className="s2l-alert">{text.blocked}</p>}
       {failureMessage && <p className="s2l-alert" role="alert">{failureMessage}</p>}
       {canGenerate && (

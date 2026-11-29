@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Trash2 } from 'lucide-react'
+import './TeacherAiLessonWorkflowPage.css'
 import { Alert, Button, FormField, Select } from '../../../shared/ui'
 import { PageHeading } from '../../../shared/components/FeatureAvailability'
 import { AutoGrowTextarea } from '../components/AutoGrowTextarea'
+import { TeacherDeckPresentation } from '../components/TeacherDeckPresentation'
+import { useTeacherLessonPreview } from '../services/useTeacherLessonPreview'
 import {
   backendApi,
   backendMessage,
@@ -48,6 +52,12 @@ type ActivityDraft = {
 
 type SaveCommand = { signature: string; key: string }
 type SavedLesson = { title: string; signature: string }
+type ReviewTab = 'drawing' | 'knowledge' | 'activity'
+const reviewTabs: Array<{ id: ReviewTab; label: string }> = [
+  { id: 'drawing', label: 'Bản vẽ' },
+  { id: 'knowledge', label: 'Kiến thức' },
+  { id: 'activity', label: 'Hoạt động' },
+]
 
 const textLength = (value: string) => [...value].length
 
@@ -159,6 +169,8 @@ function useClearSeenAiTaskMark(key: AiTaskKey, visible: boolean, mark?: AiTaskM
 }
 
 export function TeacherAiLessonWorkflowPage() {
+  const [requestOpen, setRequestOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<ReviewTab>('drawing')
   const [topic, setTopic] = useAiWorkflowState('topic', '')
   const [ageMonths, setAgeMonths] = useAiWorkflowState('ageMonths', '')
   const [drawingSubject, setDrawingSubject] = useAiWorkflowState('drawingSubject', '')
@@ -194,6 +206,8 @@ export function TeacherAiLessonWorkflowPage() {
     () => objectivesText.split(/\r?\n|;/).map((value) => value.trim()).filter(Boolean),
     [objectivesText],
   )
+
+  const preview = useTeacherLessonPreview({ topic, ageMonths: Number(ageMonths) || 0, title: lessonTitle, drawingSubject, objectives, actions, placements, knowledge: knowledgeText, activities: activities.map(({ observation_notes: _observation, ...activity }) => activity) })
 
   function markDraftEdited() {
     setReviewConfirmed(false)
@@ -283,6 +297,8 @@ export function TeacherAiLessonWorkflowPage() {
           }))
         : []
       setSuggestion(result)
+      setRequestOpen(false)
+      setActiveTab('drawing')
       setLessonTitle(typeof result.title === 'string' ? result.title : topic.trim())
       setScriptDirectionText(typeof result.script_direction === 'string' ? result.script_direction : '')
       setActions(initialActions)
@@ -327,12 +343,18 @@ export function TeacherAiLessonWorkflowPage() {
     }
     const stepError = drawingStepsError(actions, placements)
     if (stepError) {
+      setActiveTab('drawing')
       setError(stepError)
       return
     }
     const content = lessonContent()
     const contentError = lessonContentError(content)
     if (contentError) {
+      if (contentError.startsWith('Các bước vẽ')) setActiveTab('drawing')
+      else if (contentError.startsWith('Ghi chú kiến thức') || contentError.startsWith('Định hướng kịch bản')) setActiveTab('knowledge')
+      else if (contentError.startsWith('Hoạt động') || contentError.startsWith('Giáo án cần từ 1 đến 24 hoạt động')) setActiveTab('activity')
+      else if (!content.title) document.getElementById('ai-lesson-title')?.focus()
+      else setRequestOpen(true)
       setError(contentError)
       return
     }
@@ -367,7 +389,7 @@ export function TeacherAiLessonWorkflowPage() {
   const savedLessonForDraft = savedLesson?.signature === currentSignature ? savedLesson : null
 
   return (
-    <div className="teacher-ai-workflow mx-auto max-w-5xl space-y-5 px-6 py-7">
+    <div className="teacher-ai-workflow mx-auto max-w-5xl space-y-5 px-6 py-7" spellCheck={false}>
       <PageHeading
         eyebrow="Giáo viên · Soạn nội dung"
         title="Gợi ý giáo án AI"
@@ -381,6 +403,11 @@ export function TeacherAiLessonWorkflowPage() {
       {notice && <Alert tone="success" role="status">{notice}</Alert>}
 
       <section className="cozy-form-card cozy-form-card--wide cozy-form-stack">
+        {suggestion && <div className="ai-request-summary">
+          <div><strong>Yêu cầu của bạn</strong><p>{topic} · {drawingSubject} · {ageMonths} tháng · {activityCount} hoạt động {activityKind === 'outdoor' ? 'ngoài trời' : activityKind === 'indoor' ? 'trong lớp' : 'trong lớp và ngoài trời'}</p></div>
+          <Button type="button" variant="secondary" aria-expanded={requestOpen} aria-controls="ai-request-form" onClick={() => setRequestOpen((open) => !open)}>{requestOpen ? 'Xong' : 'Sửa yêu cầu'}</Button>
+        </div>}
+        <div id="ai-request-form" hidden={Boolean(suggestion) && !requestOpen} className="cozy-form-stack">
         <div className="cozy-form-grid">
         <FormField className="cozy-span-3" label="Chủ đề" htmlFor="ai-topic" required error={promptErrors.topic}>
           <input id="ai-topic" className="cozy-input" maxLength={120} value={topic} onChange={(event) => { setTopic(event.target.value); markDraftEdited(); setPromptErrors((prev) => ({ ...prev, topic: undefined })); }} placeholder="Ví dụ: vòng đời của bướm" />
@@ -409,6 +436,7 @@ export function TeacherAiLessonWorkflowPage() {
             {busy === 'suggestion' ? 'Đang tạo bản nháp…' : 'Gợi ý giáo án bằng AI'}
           </Button>
         </div>
+        </div>
       </section>
 
       {suggestion && (
@@ -421,65 +449,57 @@ export function TeacherAiLessonWorkflowPage() {
             <FormField label="Tên giáo án" htmlFor="ai-lesson-title" required>
               <input id="ai-lesson-title" className="cozy-input" maxLength={160} value={lessonTitle} onChange={(event) => { setLessonTitle(event.target.value); markDraftEdited(); }} />
             </FormField>
-            <div className="cozy-form-grid">
-            <section className="cozy-form-section cozy-form-stack cozy-span-3">
+            <div className="ai-review-head">
+              <div className="ai-review-tabs" role="tablist" aria-label="Nội dung giáo án">
+                {reviewTabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={`ai-tab-${tab.id}`} aria-controls={`ai-panel-${tab.id}`} aria-selected={activeTab === tab.id} tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => setActiveTab(tab.id)} onKeyDown={(event) => {
+                  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') return
+                  event.preventDefault()
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? reviewTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + reviewTabs.length) % reviewTabs.length
+                  setActiveTab(reviewTabs[next].id)
+                  document.getElementById(`ai-tab-${reviewTabs[next].id}`)?.focus()
+                }}>{tab.label}</button>)}
+              </div>
+              <Button ref={preview.buttonRef} type="button" variant="secondary" disabled={!preview.deck.slides.length} onClick={preview.openPreview}>Xem thử slide</Button>
+            </div>
+            <section id="ai-panel-drawing" role="tabpanel" aria-labelledby="ai-tab-drawing" hidden={activeTab !== 'drawing'} className="ai-review-panel">
+            <div className="cozy-form-section cozy-form-stack">
               <div className="cozy-form-section-head">
                 <h3>Các bước vẽ<span className="cozy-form-required" aria-hidden="true">*</span></h3>
               </div>
+              <p className="s2l-muted-copy">“{DEFAULT_PLACEMENT}” là giá trị mặc định, không phải gợi ý của AI. Hãy sửa lại cho đúng vị trí của từng bước.</p>
               {actions.map((value, index) => (
-                <FormField key={`action-${index}`} label={`Bước ${index + 1}`} htmlFor={`ai-action-${index}`} required>
+                <div className="ai-drawing-row" key={`action-${index}`}>
+                  <span className="ai-drawing-number" aria-hidden="true">{index + 1}</span>
                   <AutoGrowTextarea
                     id={`ai-action-${index}`}
                     singleLine
                     maxLength={4000}
                     aria-label={`Bước vẽ ${index + 1}`}
+                    aria-required="true"
                     value={value}
                     onValueChange={(next) => { setActions((items) => items.map((item, i) => i === index ? next : item)); markDraftEdited(); }}
                   />
-                  {actions.length > 1 && (
-                    <Button type="button" variant="secondary" size="sm" aria-label={`Bỏ bước ${index + 1}`} onClick={() => removeDrawingStep(index)}>
-                      Bỏ bước
-                    </Button>
-                  )}
-                </FormField>
+                  <AutoGrowTextarea id={`ai-placement-${index}`} singleLine maxLength={4000} aria-label={`Vị trí bước ${index + 1}`} aria-required="true" value={placements[index] ?? ''} onValueChange={(next) => { setPlacements((items) => items.map((item, i) => i === index ? next : item)); markDraftEdited(); }} />
+                  {actions.length > 1 && <Button type="button" variant="secondary" size="sm" aria-label={`Bỏ bước ${index + 1}`} onClick={() => removeDrawingStep(index)}><Trash2 size={16} aria-hidden="true" /></Button>}
+                </div>
               ))}
               <div>
                 <Button type="button" variant="secondary" onClick={() => { setActions((items) => [...items, '']); setPlacements((items) => [...items, '']); markDraftEdited(); }}>
                   Thêm bước
                 </Button>
               </div>
-            </section>
-            <section className="cozy-form-section cozy-form-stack cozy-span-3">
-              <div className="cozy-form-section-head">
-                <h3>
-                  Vị trí đặt nét (theo từng{" "}
-                  <span className="cozy-form-label-tail">
-                    bước)<span className="cozy-form-required" aria-hidden="true">*</span>
-                  </span>
-                </h3>
-              </div>
-              <p className="s2l-muted-copy">“{DEFAULT_PLACEMENT}” là giá trị mặc định, không phải gợi ý của AI. Hãy sửa lại cho đúng vị trí của từng bước.</p>
-              {placements.map((value, index) => (
-                <FormField key={`placement-${index}`} label={`Vị trí bước ${index + 1}`} htmlFor={`ai-placement-${index}`} required>
-                  <AutoGrowTextarea
-                    id={`ai-placement-${index}`}
-                    singleLine
-                    maxLength={4000}
-                    aria-label={`Vị trí bước ${index + 1}`}
-                    value={value}
-                    onValueChange={(next) => { setPlacements((items) => items.map((item, i) => i === index ? next : item)); markDraftEdited(); }}
-                  />
-                </FormField>
-              ))}
-            </section>
             </div>
+            </section>
+            <div id="ai-panel-knowledge" role="tabpanel" aria-labelledby="ai-tab-knowledge" hidden={activeTab !== 'knowledge'} className="ai-review-panel cozy-form-stack">
             <FormField label="Ghi chú kiến thức" htmlFor="ai-knowledge" required>
               <AutoGrowTextarea id="ai-knowledge" maxLength={5000} value={knowledgeText} onValueChange={(next) => { setKnowledgeText(next); markDraftEdited(); }} rows={3} />
             </FormField>
             <FormField label="Định hướng kịch bản" htmlFor="ai-script-direction">
               <AutoGrowTextarea id="ai-script-direction" maxLength={2000} value={scriptDirectionText} onValueChange={(next) => { setScriptDirectionText(next); markDraftEdited(); }} rows={3} />
             </FormField>
+            </div>
           </div>
+          <div id="ai-panel-activity" role="tabpanel" aria-labelledby="ai-tab-activity" hidden={activeTab !== 'activity'} className="ai-review-panel cozy-form-stack">
           {activities.map((activity, index) => (
             <section key={activity.activity_ref} className="cozy-form-section cozy-form-grid">
               <div className="cozy-form-section-head">
@@ -497,7 +517,7 @@ export function TeacherAiLessonWorkflowPage() {
               <FormField className="cozy-span-3" label="Chuẩn bị" htmlFor={`ai-act-preparation-${index}`}>
                 <AutoGrowTextarea id={`ai-act-preparation-${index}`} maxLength={2000} aria-label={`Chuẩn bị hoạt động ${index + 1}`} value={activity.preparation} onValueChange={(next) => updateActivity(index, { preparation: next })} rows={2} />
               </FormField>
-              <FormField className="cozy-span-3" label="Cách thực hiện" htmlFor={`ai-act-instructions-${index}`} required>
+              <FormField label="Cách thực hiện" htmlFor={`ai-act-instructions-${index}`} required>
                 <AutoGrowTextarea id={`ai-act-instructions-${index}`} maxLength={5000} aria-label={`Cách thực hiện hoạt động ${index + 1}`} value={activity.instructions} onValueChange={(next) => updateActivity(index, { instructions: next })} rows={3} />
               </FormField>
               <FormField label="Ghi chú quan sát" htmlFor={`ai-act-observation-${index}`}>
@@ -515,6 +535,8 @@ export function TeacherAiLessonWorkflowPage() {
               </FormField>
             </section>
           ))}
+          </div>
+          <div className="ai-save-bar">
           <label className="flex min-h-11 items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800">
             <input type="checkbox" checked={reviewConfirmed} onChange={(event) => { setReviewConfirmed(event.target.checked); setError('') }} className="mt-1" />
             <span>Tôi đã đọc và rà soát các trường giáo án, hoạt động và lưu ý an toàn ở trên.</span>
@@ -530,8 +552,11 @@ export function TeacherAiLessonWorkflowPage() {
               {busy === 'save' ? 'Đang lưu giáo án…' : savedLessonForDraft ? 'Đã lưu thành giáo án' : 'Lưu thành giáo án'}
             </Button>
           </div>
+          </div>
         </section>
       )}
+
+      {preview.open && preview.deck.slides.length > 0 && <TeacherDeckPresentation deck={preview.deck} onClose={preview.closePreview} />}
 
       {savedLessonForDraft && (
         <section className="cozy-form-card cozy-form-card--wide cozy-form-stack" aria-labelledby="saved-lesson-heading">

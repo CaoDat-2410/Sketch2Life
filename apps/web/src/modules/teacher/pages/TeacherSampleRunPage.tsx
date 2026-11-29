@@ -1,6 +1,7 @@
 ﻿import { TeacherRunInputs } from "../components/TeacherRunInputs";
 import { TeacherRunStory } from "../components/TeacherRunStory";
 import { TeacherRunVideo } from "../components/TeacherRunVideo";
+import { TeacherRunWaiting } from "../components/TeacherRunWaiting";
 import { FormActionBar } from "../components/FormActionBar";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -12,7 +13,7 @@ import { teacherOccurrenceApi, type Occurrence, type PlanRevision } from "../../
 import { teacherRunApi, type ChildSelection, type RunResponse, type TeacherRun } from "../../../shared/api/teacherRunApi";
 import { teacherQuotaApi } from "../../../shared/api/teacherQuotaApi";
 import { ActionKeys } from "../services/actionKeys";
-import { rememberSampleRun } from "../services/lastSampleRun";
+import { recalledSampleRun, rememberSampleRun } from "../services/lastSampleRun";
 import { ageLabel, copy, deleteErrorCopy, errorCopy, stateLabel, storyVideoCopy } from "../services/teacherRunCopy";
 import { availableActions, shouldPoll, waitingForFirstStory } from "../services/teacherRunLogic";
 
@@ -127,6 +128,17 @@ function SampleRunForOccurrence({ id }: { id: string }) {
           const [current, occurrence] = await Promise.all([active(), loadOccurrence()]);
           if (alive && "story_run" in current && !current.story_run && occurrence?.sample_video.run_ref) {
             await refreshRun(occurrence.sample_video.run_ref);
+          } else if (alive && "story_run" in current && !current.story_run) {
+            // A finished sample that was not yet shown to the class has no active run and no run_ref.
+            const remembered = recalledSampleRun(id);
+            if (remembered) {
+              try {
+                const byId = await teacherRunApi.get(remembered);
+                if (alive && byId.data && "story_run" in byId.data && byId.data.story_run?.run_state === "COMPLETED" && byId.data.story_run.occurrence_id === id) applyRun(byId.data);
+              } catch (e) {
+                if (!(e instanceof BackendApiError && e.status === 404)) throw e;
+              }
+            }
           }
         } catch (e) {
           if (alive) fail(e);
@@ -136,7 +148,7 @@ function SampleRunForOccurrence({ id }: { id: string }) {
     }
     void load();
     return () => { alive = false; };
-  }, [valid, id, active, loadOccurrence, refreshRun, fail]);
+  }, [valid, id, active, loadOccurrence, refreshRun, applyRun, fail]);
 
   useEffect(() => {
     if (!selection?.confirmation_expires_at || selection.state !== "CONFIRMED") return;
@@ -225,6 +237,7 @@ function SampleRunForOccurrence({ id }: { id: string }) {
     }
   }
 
+  const [sampleExists, setSampleExists] = useState(false);
   async function create() {
     if (!selection?.child || !selection.selection_id || !selection.selection_sha256 || !selection.plan || !activity || !selection.confirmation_expires_at || Date.parse(selection.confirmation_expires_at) <= Date.now()) return;
     const input = { profile_ref: { kind: "MANAGED_PROFILE" as const, id: selection.child.profile_id }, occurrence_id: id, plan: selection.plan, activity_id: activity, selection_id: selection.selection_id, selection_sha256: selection.selection_sha256 };
@@ -240,6 +253,7 @@ function SampleRunForOccurrence({ id }: { id: string }) {
         } catch (err) { fail(err); }
       } else {
         fail(e);
+        if (e instanceof BackendApiError && e.code === "SAMPLE_VIDEO_ALREADY_EXISTS") setSampleExists(true);
         if (e instanceof BackendApiError && e.code === "STALE_REVISION") {
           try { await loadOccurrence(); selectionEtag.current = undefined; await readSelection(selection); } catch (err) { fail(err); }
         }
@@ -377,11 +391,15 @@ function SampleRunForOccurrence({ id }: { id: string }) {
                 <Link className="s2l-button" to={`/teacher/t06-sample-story-run?occurrence=${encodeURIComponent(run.occurrence_id)}`}>{copy.openOther}</Link>
               </div>
             )}
+            {isOwnRun && run.run_state === "COMPLETED" && (
+              <p className="s2l-note" role="status">Buổi này đã có video mẫu. Bấm "Chiếu cho lớp" để phát.</p>
+            )}
             {isOwnRun && (run.story_revision_no === null || !run.story) && (
               <p className="s2l-muted-copy">
                 {run.run_state === "SCRIPT_GENERATING" ? copy.generatingStory : waitingForFirstStory(run) ? copy.waitingStory : copy.firstStory}
               </p>
             )}
+            {isOwnRun && ["INPUT_PROCESSING", "STORY_GENERATING", "SCRIPT_GENERATING", "SCRIPT_GENERATION_UNKNOWN", "VIDEO_QUEUED", "VIDEO_GENERATING", "VIDEO_SAFETY_VALIDATING"].includes(run.run_state) && <TeacherRunWaiting text={stateLabel(run.run_state)} />}
             <FormActionBar danger={destructiveAction}>
               {run.occurrence_id === id && (
                 <Link className="s2l-button" to={`/teacher/t07-video-presentation-confirmation?occurrence=${encodeURIComponent(id)}`}>Chiếu cho lớp</Link>
@@ -396,7 +414,16 @@ function SampleRunForOccurrence({ id }: { id: string }) {
         </div>
       )}
 
-      {!loading && !run && !lifecycle && occ && (
+      {!loading && !run && sampleExists && (
+        <section className="s2l-data-card cozy-form-stack">
+          <p className="s2l-note">Buổi này đã có video mẫu nên không tạo thêm được.</p>
+          <FormActionBar>
+            <Link className="s2l-button is-primary" to={`/teacher/t07-video-presentation-confirmation?occurrence=${encodeURIComponent(id)}`}>Chiếu cho lớp</Link>
+          </FormActionBar>
+        </section>
+      )}
+
+      {!loading && !run && !lifecycle && !sampleExists && occ && (
         <section className="s2l-data-card cozy-form-stack">
           <div className="tp-form-column">
             {!canDraw ? (

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TeacherAiLessonWorkflowPage } from "../TeacherAiLessonWorkflowPage";
 import { aiWorkflowService } from "../../services/aiWorkflowService";
@@ -62,7 +62,7 @@ async function suggestSteps(drawing_steps_text: string, subject_learning_notes?:
   fireEvent.change(screen.getByLabelText(/Mục tiêu quan sát/), { target: { value: "Quan sát" } });
   fireEvent.click(screen.getByRole("button", { name: "Gợi ý giáo án bằng AI" }));
   await screen.findByLabelText("Vị trí bước 1");
-  await waitFor(() => expect((screen.getByRole("button", { name: "Gợi ý giáo án bằng AI" }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sửa yêu cầu" })).toBeTruthy());
 }
 
 function mockLessonSave() {
@@ -70,6 +70,58 @@ function mockLessonSave() {
 }
 
 describe("TeacherAiLessonWorkflowPage draft review and save", () => {
+  it("previews edited draft values without saving or requesting AI, and keeps the form on close", async () => {
+    const saveSpy = mockLessonSave();
+    await suggestSteps("Vẽ đầu\nVẽ thân");
+    const suggestSpy = vi.mocked(aiWorkflowService.suggestLessonPlan);
+    fireEvent.change(screen.getByLabelText("Tên giáo án"), { target: { value: "Bài học đã sửa" } });
+    fireEvent.change(screen.getByLabelText("Bước vẽ 1"), { target: { value: "Vẽ tai mới" } });
+    fireEvent.change(screen.getByLabelText("Vị trí bước 1"), { target: { value: "Phía trên" } });
+    fireEvent.change(screen.getByLabelText("Ghi chú kiến thức"), { target: { value: "Kiến thức mới" } });
+    fireEvent.change(screen.getByLabelText("Mục tiêu hoạt động 1"), { target: { value: "Mục tiêu mới" } });
+    fireEvent.change(screen.getByLabelText("Vật liệu hoạt động 1"), { target: { value: "Vật liệu mới" } });
+    fireEvent.change(screen.getByLabelText("Chuẩn bị hoạt động 1"), { target: { value: "Chuẩn bị mới" } });
+    fireEvent.change(screen.getByLabelText("Cách thực hiện hoạt động 1"), { target: { value: "Cách làm mới" } });
+    fireEvent.change(screen.getByLabelText("Lưu ý an toàn hoạt động 1"), { target: { value: "An toàn mới" } });
+    const previewButton = screen.getByRole("button", { name: "Xem thử slide" });
+    fireEvent.click(previewButton);
+    const dialog = screen.getByRole("dialog", { name: "Trình chiếu Sketch Deck" });
+    expect(within(dialog).getByRole("heading", { name: "Bài học đã sửa" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Slide 2: Các bước vẽ" }));
+    expect(within(dialog).getByText("Vẽ tai mới")).toBeTruthy();
+    expect(within(dialog).getByText(/Phía trên/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Slide 3: Kiến thức" }));
+    expect(within(dialog).getByText("Kiến thức mới")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Slide 4: Quan sát mèo" }));
+    for (const value of ["Mục tiêu mới", "Vật liệu mới", "Chuẩn bị mới", "Cách làm mới", "An toàn mới"]) {
+      expect(within(dialog).getByText(value)).toBeTruthy();
+    }
+    fireEvent.click(within(dialog).getByRole("button", { name: "Đóng trình chiếu" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByLabelText("Tên giáo án") as HTMLInputElement).value).toBe("Bài học đã sửa");
+    expect((screen.getByLabelText("Bước vẽ 1") as HTMLTextAreaElement).value).toBe("Vẽ tai mới");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    expect(document.activeElement).toBe(previewButton);
+    expect(suggestSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
+  it("keeps request and tab values while switching, and opens the tab with an invalid field", async () => {
+    const saveSpy = mockLessonSave();
+    await suggestSteps("Vẽ đầu\nVẽ thân");
+    const edit = screen.getByRole("button", { name: "Sửa yêu cầu" });
+    expect(edit.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(edit);
+    expect((screen.getByLabelText(/Chủ đề/) as HTMLInputElement).value).toBe("Con mèo");
+    fireEvent.click(screen.getByRole("button", { name: "Xong" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Kiến thức" }));
+    fireEvent.change(screen.getByLabelText("Ghi chú kiến thức"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Hoạt động" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thành giáo án" }));
+    expect(screen.getByRole("tab", { name: "Kiến thức" }).getAttribute("aria-selected")).toBe("true");
+    expect((screen.getByLabelText("Ghi chú kiến thức") as HTMLTextAreaElement).value).toBe("");
+    expect(saveSpy).not.toHaveBeenCalled();
+  });
   it("normalizes generated knowledge list markers without dropping notes", async () => {
     await suggestSteps(
       "Vẽ đầu\nVẽ tai\nVẽ thân",
@@ -258,4 +310,35 @@ describe("TeacherAiLessonWorkflowPage draft review and save", () => {
     expect(document.body.textContent).not.toMatch(/Qwen|Backend|Modal|Mã yêu cầu|req-1|schema|contract|token|organization_id/i);
     expect(getAiTaskMark("suggestion")?.status).toBe("done");
   });
+});
+
+
+it("opens immediately and adds local strokes without saving", async () => {
+  let resolvePreview!: (value: { drawings: unknown[] }) => void;
+  const preview = vi.spyOn(aiWorkflowService, "previewDrawing").mockReturnValue(new Promise((resolve) => { resolvePreview = resolve; }));
+  const save = mockLessonSave();
+  await suggestSteps("first\nsecond\nthird\nfourth");
+  fireEvent.click(screen.getByRole("button", { name: /Xem th\u1eed slide/ }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: /Slide 2:/ }));
+  expect(within(dialog).getByText("first")).toBeTruthy();
+  expect(dialog.querySelector("svg[role=img]")).toBeNull();
+  expect(preview).toHaveBeenCalledWith("con m\u00e8o", 4);
+  const drawing = { viewbox: [0, 0, 100, 100], strokes: [{ kind: "line", x1: 0, y1: 0, x2: 20, y2: 20, stroke: "#1f2937", stroke_width: 2 }], source: "catalog", sha256: "a".repeat(64) };
+  resolvePreview({ drawings: [drawing, drawing, drawing, drawing] });
+  await waitFor(() => expect(dialog.querySelector("svg[role=img]")).not.toBeNull());
+  expect(within(dialog).getByText("first")).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+});
+
+
+it("keeps text-only preview when local drawing lookup fails", async () => {
+  const preview = vi.spyOn(aiWorkflowService, "previewDrawing").mockRejectedValue(new Error("unavailable"));
+  await suggestSteps("first\nsecond\nthird\nfourth");
+  fireEvent.click(screen.getByRole("button", { name: /Xem th\u1eed slide/ }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: /Slide 2:/ }));
+  await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+  expect(within(dialog).getByText("first")).toBeTruthy();
+  expect(dialog.querySelector("svg[role=img]")).toBeNull();
 });

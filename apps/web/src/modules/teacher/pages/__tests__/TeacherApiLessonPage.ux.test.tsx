@@ -192,6 +192,29 @@ afterEach(() => {
 });
 
 describe("TeacherApiLessonPage UX restructure", () => {
+  it("previews unsaved lesson edits without saving or changing the form", async () => {
+    vi.spyOn(backendApi, "teacherLesson").mockResolvedValueOnce(makeDetail("lesson-1", "Giáo án một"));
+    const updateLesson = vi.spyOn(backendApi, "updateLesson");
+    const createLesson = vi.spyOn(backendApi, "createLesson");
+    render(<MemoryRouter><PortalSessionProvider><TeacherApiLessonPage /></PortalSessionProvider></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Giáo án một/ }));
+    const title = await screen.findByDisplayValue("Giáo án một");
+    fireEvent.change(title, { target: { value: "Giáo án đã sửa" } });
+    fireEvent.change(screen.getByLabelText(/Mục tiêu học tập/), { target: { value: "Mục tiêu đã sửa" } });
+    fireEvent.click(screen.getByRole("button", { name: "Xem thử slide" }));
+    const dialog = screen.getByRole("dialog", { name: "Trình chiếu Sketch Deck" });
+    expect(within(dialog).getByRole("heading", { name: "Giáo án đã sửa" })).toBeTruthy();
+    expect(within(dialog).getByText("Mục tiêu đã sửa")).toBeTruthy();
+    expect(within(dialog).getByText(/36 tháng/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Đóng trình chiếu" }));
+    expect(screen.queryByRole("dialog", { name: "Trình chiếu Sketch Deck" })).toBeNull();
+    expect((title as HTMLInputElement).value).toBe("Giáo án đã sửa");
+    expect((screen.getByLabelText(/Mục tiêu học tập/) as HTMLTextAreaElement).value).toBe("Mục tiêu đã sửa");
+    expect(updateLesson).not.toHaveBeenCalled();
+    expect(createLesson).not.toHaveBeenCalled();
+  });
+
   it("warns before unload only while lesson content has unsaved changes", async () => {
     vi.spyOn(backendApi, "teacherLesson").mockResolvedValueOnce(makeDetail("lesson-1", "Giáo án một"));
     const updateLesson = vi.spyOn(backendApi, "updateLesson").mockResolvedValueOnce(

@@ -70,7 +70,7 @@ OCCURRENCES = (
         "Ngôi nhà của bé",
         1,
         data.ORG_A_TEACHERS[0],
-        date(2026, 12, 2),
+        date(2026, 12, 5),
         "l4",
         1,
     ),

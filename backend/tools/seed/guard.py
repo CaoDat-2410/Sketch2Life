@@ -36,6 +36,7 @@ _LIBPQ_VARIABLES = (
 )
 _OTHER_URL_VARIABLES = ("S1A_P_ALEMBIC_DATABASE_URL", "STORYRUN_LITE_DATABASE_URL")
 _ALLOWED_ENVS = frozenset({"local", "test"})
+LOCAL_DEMO_DATABASE = "sketch2life"
 
 
 class SeedGuardError(RuntimeError):
@@ -81,17 +82,25 @@ def check_target(environ: dict[str, str] | None = None) -> GuardedTarget:
     if not database or "/" in database:
         raise _refuse("the seed URL must name exactly one database")
     lowered = database.lower()
-    if "seed" not in lowered:
+    # The disposable compose stack names its database "sketch2life". That exact name is accepted
+    # only inside that stack (local flag, compose host and port), never for loopback or remote URLs.
+    demo_container = (
+        env.get("S2L_LOCAL_DEMO") == "1"
+        and env.get("SKETCH2LIFE_ENV") == "local"
+        and (host or "").lower() == "postgres"
+        and port == 5432
+    )
+    if "seed" not in lowered and not (demo_container and lowered == LOCAL_DEMO_DATABASE):
         raise _refuse("the database name must contain 'seed'")
     if any(part in lowered for part in _FORBIDDEN_NAME_PARTS):
         raise _refuse("the database name is reserved for another task")
     if not host:
         raise _refuse("the seed URL must name an explicit host")
-    if host.lower() not in _LOOPBACK_HOSTS:
+    if host.lower() not in _LOOPBACK_HOSTS and not demo_container:
         raise _refuse("the seed host must be a loopback address")
     if port is None:
         raise _refuse("the seed URL must name an explicit port")
-    if port in _FORBIDDEN_PORTS:
+    if port in _FORBIDDEN_PORTS and not demo_container:
         raise _refuse("ports 5432 and 5433 are not allowed for the seed")
     if query or fragment:
         raise _refuse("the seed URL must not carry a query string")

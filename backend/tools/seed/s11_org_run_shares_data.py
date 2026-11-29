@@ -16,14 +16,14 @@ PARENT_GROUP_A1 = data.PARENT_GROUP_IDS[0]
 
 TEACHER_RUN_ID = data.seed_uuid_text("story-run:s11-org-a-teacher-cancel")
 TEACHER_RUN_INPUT_ID = data.seed_uuid_text("story-run-input:s11-org-a-teacher-cancel:1")
-TEACHER_RUN_PROFILE_REF = "seed-ch-a-1-1"
+TEACHER_RUN_PROFILE_REF = "hs-a-1-1"
 TEACHER_RUN_CREATED_AT = datetime(2026, 11, 21, 8, 0, tzinfo=UTC)
 TEACHER_RUN_STATE = "PREPARATION_REVIEW"
 TEACHER_RUN_CANCEL_KEY = "teacher-run-cancel"
 TEACHER_RUN_REVISION = 1
 TEACHER_RUN_TOPIC = "Khu vườn sau cơn mưa"
 TEACHER_RUN_IDEA = "Em muốn vẽ những luống rau xanh bên chiếc bình tưới nhỏ."
-TEACHER_PROFILE_REVISION_REF = data.seed_uuid_text("managed-profile-revision:seed-ch-a-1-1:1")
+TEACHER_PROFILE_REVISION_REF = data.seed_uuid_text("managed-profile-revision:hs-a-1-1:1")
 TEACHER_CONTEXT_SNAPSHOT: dict[str, Any] = {
     "schema_version": data.PARENT_CONTEXT_SCHEMA,
     "profile_revision_ref": TEACHER_PROFILE_REVISION_REF,

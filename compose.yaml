@@ -6,7 +6,6 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    profiles: ["email"]
     working_dir: /workspace/backend
     command: ["python", "-m", "sketch2life.infrastructure.platform_admin.email_worker", "--loop"]
     environment:

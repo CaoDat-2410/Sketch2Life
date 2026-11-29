@@ -667,10 +667,10 @@ export function TeacherOccurrencePage() {
                   <FormField className="cozy-span-6" label="Tên buổi dạy" htmlFor="occurrence-title" required help="Tên ngắn giúp dễ nhận biết buổi học." error={issueFor("title")}>
                     <input id="occurrence-title" className="cozy-input" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={200} placeholder="Ví dụ: Buổi vẽ lá cây" />
                   </FormField>
-                  <FormField className="cozy-span-3" label="Ngày dự kiến" htmlFor="occurrence-date" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>} error={issueFor("scheduled_date")}>
+                  <FormField className="cozy-span-6" label="Ngày dự kiến" htmlFor="occurrence-date" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>} error={issueFor("scheduled_date")}>
                     <DateField id="occurrence-date" type="date" value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} />
                   </FormField>
-                  <FormField className="cozy-span-3" label="Ghim giáo án đã duyệt" htmlFor="occurrence-lesson" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>} error={issueFor("lesson_version_ref")}>
+                  <FormField className="cozy-span-6" label="Ghim giáo án đã duyệt" htmlFor="occurrence-lesson" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>} error={issueFor("lesson_version_ref")}>
                     <Select id="occurrence-lesson" value={selectedLessonId} onChange={(event) => setSelectedLessonId(event.target.value)}>
                       <option value="">Không ghim giáo án</option>{lessons.map((item) => <option key={item.lesson_id} value={item.lesson_id}>{item.title}</option>)}
                     </Select>

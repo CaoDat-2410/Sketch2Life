@@ -700,9 +700,9 @@ export function AuditPage() {
                 render: (r) => <span className="pa-audit-scope-cell">
                   <span className={"pa-audit-scope-tag" + (r.organization_id === "platform" ? " is-platform" : "")}>
                     {r.organization_id === "platform" ? <ShieldCheck size={14} aria-hidden="true" /> : <Building2 size={14} aria-hidden="true" />}
-                    {r.organization_id === "platform" ? "Nền tảng" : "Tổ chức"}
+                    {r.organization_id === "platform" ? "Nền tảng" : r.organization_id ? "Tổ chức" : "Tài khoản phụ huynh"}
                   </span>
-                  {r.organization_id !== "platform" && <code title={r.organization_id}>{short(r.organization_id)}</code>}
+                  {r.organization_id && r.organization_id !== "platform" && <code title={r.organization_id}>{short(r.organization_id)}</code>}
                 </span>,
               },
               {

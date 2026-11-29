@@ -41,7 +41,7 @@ def test_class_lifecycle_and_profile_fixtures_are_stable_and_realistic() -> None
         assert row["data_origin"] == "SYNTHETIC_DEV"
         assert row["consent_id"] is None and row["consent_purpose_ref"] is None
     for child_id in fixtures.PROFILE_CREATE_CHILD_IDS:
-        assert child_id.startswith("seed-ch-a-1-") and len(child_id) <= 36
+        assert child_id.startswith("hs-a-1-") and len(child_id) <= 36
     assert fixtures.PROFILE_CREATE_CHILD_IDS[0] == fixtures.MOVED_CHILD_ID
     assert fixtures.MOVE_FROM_CLASS_NUMBER == 1 and fixtures.MOVE_TO_CLASS_NUMBER == 3
     keyed = fixtures.keyed_profile_rows()

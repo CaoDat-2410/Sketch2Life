@@ -34,4 +34,8 @@ html[data-portal="platform"] .pa-svg-catalog-note { display: flex; flex-wrap: wr
 .pa-svg-tab-panel[hidden] { display: none !important; }
 .pa-svg-catalog .pa-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pa-svg-catalog .pa-form > button[type="submit"] { justify-self: end; width: auto; }
-@media (max-width: 640px) { .pa-svg-catalog .pa-form-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .pa-svg-catalog .pa-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .pa-svg-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pa-svg-tabs button { min-width: 0; padding-inline: 4px; }
+}

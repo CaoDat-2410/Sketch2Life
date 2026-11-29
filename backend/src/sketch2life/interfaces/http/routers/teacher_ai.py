@@ -9,16 +9,19 @@ import hashlib
 import json
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import Field
 from sqlalchemy.orm import Session
 from structlog import get_logger
 
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.contracts.schemas.modal_ai import (
+    StrictRequest,
     TeacherLessonSuggestionRequestV1,
     TeacherReviewedPlanRequestV1,
 )
 from sketch2life.domain.age_bands import age_band_for_months
+from sketch2life.domain.lesson_occurrences.sketch_deck import SketchDeckStep
 from sketch2life.infrastructure.ai.modal_function_client import (
     QWEN_TEXT_MODEL_ID,
     QWEN_TEXT_MODEL_REVISION,
@@ -26,7 +29,12 @@ from sketch2life.infrastructure.ai.modal_function_client import (
     ModalFunctionOutcomeUnknown,
     ModalJsonFunctionClient,
 )
+from sketch2life.infrastructure.catalog.svg_assets import SqlSvgCatalogRepository
 from sketch2life.infrastructure.config.settings import get_settings
+from sketch2life.infrastructure.lesson_occurrences.sketch_deck_drawing import (
+    attach_progressive_drawing,
+    resolve_local_drawing,
+)
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
 from sketch2life.interfaces.http.routers.be1_common import require_assignment
 
@@ -138,6 +146,33 @@ def invoke_teacher_sketch_deck_worker(
         "deck": deck,
         "elapsed_seconds": result.elapsed_seconds,
     }
+
+
+class PreviewDrawingRequest(StrictRequest):
+    drawing_subject: str = Field(min_length=1, max_length=160)
+    step_count: int = Field(ge=4, le=8, strict=True)
+
+
+@router.post("/preview-drawing", summary="Resolve local drawing strokes for a draft preview")
+def preview_drawing(
+    organization_id: str,
+    payload: PreviewDrawingRequest,
+    request: Request,
+    principal: VerifiedPrincipal = Depends(get_verified_adult),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_assignment(db, principal, organization_id, roles={"teacher"})
+    storage = getattr(request.app.state, "lesson_library_storage", None)
+    catalog = SqlSvgCatalogRepository(db, storage) if storage is not None else None
+    drawing = resolve_local_drawing(
+        subject=payload.drawing_subject, target_age_band="", catalog=catalog
+    )
+    steps = tuple(
+        SketchDeckStep(None, "preview", index, "drawing", "preview", "", "", "", {})
+        for index in range(1, payload.step_count + 1)
+    )
+    result = attach_progressive_drawing(steps, drawing)
+    return {"drawings": [step.bounded_layout_hints.get("drawing") for step in result]}
 
 
 @router.post("/lesson-plan-suggestions", summary="Suggest a structured lesson-plan draft")

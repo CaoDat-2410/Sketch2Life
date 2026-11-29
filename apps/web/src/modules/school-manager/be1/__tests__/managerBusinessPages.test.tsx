@@ -42,7 +42,7 @@ describe("School Manager SRS-compatible business pages", () => {
     expect(place).toHaveBeenNthCalledWith(1, "class-1", "opaque-ref", 4, "place-key");
     expect(place).toHaveBeenNthCalledWith(2, "class-1", "opaque-ref", 4, "place-key");
   });
-  it("shows the organization name returned by the backend", async () => {
+  it("shows the verified school name and links each overview card to its destination", async () => {
     vi.spyOn(managerBusinessService, "organization").mockResolvedValue({
       contract: "Be1OrganizationV1",
       organization_id: "org-qa",
@@ -51,8 +51,28 @@ describe("School Manager SRS-compatible business pages", () => {
 
     render(<MemoryRouter><SchoolOverviewPage /></MemoryRouter>);
 
-    expect(await screen.findByText("Sketch2Life Manager QA")).toBeTruthy();
+    const identity = await screen.findByRole("region", { name: "Sketch2Life Manager QA" });
+    expect(within(identity).getByText("Đã xác minh")).toBeTruthy();
     expect(screen.queryByText("org-qa")).toBeNull();
+
+    const destinations = within(screen.getByRole("navigation", { name: "Nghiệp vụ nhà trường" }));
+    expect(destinations.getAllByRole("link")).toHaveLength(6);
+
+    const cards = [
+      ["Lớp học", "/school/classes"],
+      ["Duyệt học liệu", "/school/review-content"],
+      ["Danh sách lớp & đồng ý", "/school/teachers"],
+      ["Nhóm phụ huynh", "/school/parent-groups"],
+      ["Phân công giáo viên", "/school/teacher-assignments"],
+      ["Sức chứa", "/school/capacity"],
+    ];
+    for (const [title, href] of cards) {
+      const link = destinations.getByRole("link", { name: title });
+      expect(link.getAttribute("href")).toBe(href);
+      expect(within(link).getByRole("heading", { name: title })).toBeTruthy();
+      link.focus();
+      expect(document.activeElement).toBe(link);
+    }
   });
 
   it("shows the T-7a count summary and consent rows without child names, ids or purposes", async () => {
@@ -80,22 +100,26 @@ describe("School Manager SRS-compatible business pages", () => {
 
   it("shows opaque profile references and only other active classes as move targets", async () => {
     const reference = "opaque-0123456789abcdef";
+    const shortReference = "opaque-profile-1";
     vi.spyOn(classService, "listClasses").mockResolvedValue([
       { class_id: "class-1", display_name: "Lớp Lá 1", state: "active", class_revision: 1 },
       { class_id: "class-2", display_name: "Lớp Lá 2", state: "active", class_revision: 2 },
       { class_id: "class-old", display_name: "Lớp cũ", state: "archived", class_revision: 3 },
     ]);
     vi.spyOn(managerBusinessService, "rosterSummary").mockResolvedValue({
-      contract: "Be1ClassRosterSummaryV1", class_id: "class-1", active_profile_count: 1,
+      contract: "Be1ClassRosterSummaryV1", class_id: "class-1", active_profile_count: 2,
     });
     vi.spyOn(managerBusinessService, "consents").mockResolvedValue([]);
-    vi.spyOn(managerBusinessService, "profileRefs").mockResolvedValue([{ child_id: reference }]);
+    vi.spyOn(managerBusinessService, "profileRefs").mockResolvedValue([{ child_id: reference }, { child_id: shortReference }]);
 
     render(<MemoryRouter><RosterConsentPage /></MemoryRouter>);
 
     expect(await screen.findByText("Hồ sơ 1")).toBeTruthy();
-    expect(screen.getByText("opaque-0…cdef")).toBeTruthy();
-    expect(screen.getByText(reference)).toBeTruthy();
+    const longRef = screen.getByText("opaque-0…cdef");
+    const disclosure = longRef.closest("details");
+    expect(disclosure?.querySelector("summary")?.contains(longRef)).toBe(true);
+    expect(disclosure?.textContent).toContain(reference);
+    expect(screen.getByText(shortReference).closest("details")).toBeNull();
     expect(screen.getByText(/Tên và tuổi bị ẩn khỏi Quản lý trường theo thiết kế/)).toBeTruthy();
     expect(document.body.textContent).not.toContain("display_name");
     expect(document.body.textContent).not.toContain("age_months");

@@ -19,15 +19,15 @@ from sketch2life.interfaces.http.routers.svg_catalog import create_organization_
 from tools.seed import data
 from tools.seed.stage_common import StageError, StageResult, run_stage_main, seed_principal
 
-SOURCE = "https://seed.example.test/s14/khu-vuon.svg"
+SOURCE = "https://hoclieu.example.test/hinh-ve/khu-vuon.svg"
 EXPECTED = {"svg_catalog_assets_s14": 1}
 PAYLOAD = SvgCatalogAssetCreateRequestV1(
     title_vi="Bông hoa trong vườn",
     topic_key="khu-vuon",
     alt_text_vi="Bông hoa có thân, lá và cánh hoa đơn giản.",
     source_uri=SOURCE,
-    license_id="synthetic-demo-original",
-    license_uri="https://seed.example.test/s14/synthetic-demo-original",
+    license_id="tac-gia-sang-tac",
+    license_uri="https://hoclieu.example.test/ban-quyen/tac-gia-sang-tac",
     source_svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     '<path d="M50 90 L50 45 M50 70 L30 60 M50 75 L70 60" stroke="#438552" '
     'stroke-width="4" fill="none"/><circle cx="50" cy="35" r="18" fill="#f4aa55"/></svg>',
@@ -41,9 +41,13 @@ def local_storage() -> Boto3S3CompatibleObjectStorage:
         port = parsed.port
     except ValueError:
         raise StageError("S14_SVG_STORAGE_NOT_LOCAL") from None
+    hosts = {"127.0.0.1", "localhost", "::1"}
+    if os.environ.get("S2L_LOCAL_DEMO") == "1" and os.environ.get("SKETCH2LIFE_ENV") == "local":
+        hosts.add("minio")
     if (
         parsed.scheme not in {"http", "https"}
-        or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or parsed.hostname not in hosts
+        or (parsed.hostname == "minio" and port != 9000)
         or port in {5432, 5433, 8000, 55439}
         or parsed.username is not None
         or parsed.password is not None

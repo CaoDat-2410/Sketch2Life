@@ -14,6 +14,7 @@ import {
 import { Button, FormField, Select } from "../../../shared/ui";
 import { FormActionBar } from "./FormActionBar";
 import { TeacherDeckPresentation } from "./TeacherDeckPresentation";
+import { parseLessonDrawingStep } from "../services/lessonDrawingSteps";
 import { toTeacherSketchDeck } from "../services/teacherSketchDeckAdapter";
 
 type Props = Readonly<{ occurrenceId: string; approvedRevisionNo: number | null }>;
@@ -224,7 +225,7 @@ export function TeacherSketchDeckPanel({ occurrenceId, approvedRevisionNo }: Pro
       const notes = limitLines(splitLessonLines(lesson.content.subject_learning_notes), MAX_KNOWLEDGE_ITEMS);
       if (!topicValue && !actions.length && !notes.length) return;
       setTopic(topicValue);
-      setDrawingSteps(Array.from({ length: Math.max(MIN_STEPS, actions.length) }, (_, index) => ({ action: actions[index] ?? "", placement: "" })));
+      setDrawingSteps(Array.from({ length: Math.max(MIN_STEPS, actions.length) }, (_, index) => parseLessonDrawingStep(actions[index] ?? "")));
       setSubjectKnowledge(notes.length ? notes : [""]);
       setPrefilled(true);
     }).catch(() => { settled = true; });

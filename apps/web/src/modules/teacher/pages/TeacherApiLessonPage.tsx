@@ -25,6 +25,9 @@ import { isTeacherAgeBand, TEACHER_AGE_BANDS } from "../services/ageBands";
 import { LessonVersionsPanel } from "../components/LessonVersionsPanel";
 import { TeacherPrivateSharePanel } from "../components/TeacherPrivateSharePanel";
 import { PublicLessonSearchPanel } from "../components/PublicLessonSearchPanel";
+import { TeacherDeckPresentation } from "../components/TeacherDeckPresentation";
+import { splitPreviewNotes, useTeacherLessonPreview } from "../services/useTeacherLessonPreview";
+import { parseLessonDrawingStep } from "../services/lessonDrawingSteps";
 import type { PublicLessonHit, RemixLessonResult } from "../../../shared/api/teacherLessonLibraryApi";
 
 type LessonTab = "content" | "share" | "versions";
@@ -109,6 +112,30 @@ export function TeacherApiLessonPage() {
   const organizationId = configuredOrganizationId();
   const hasAuthBridge = hasFirebaseAuthBridge();
   const hasUnsavedContent = JSON.stringify(content) !== JSON.stringify(detail?.current_version.content ?? blankContent());
+  const ageBand = TEACHER_AGE_BANDS.find((band) => band.ref === content.target_age_band_ref && band.version === content.target_age_band_version);
+  const drawingLines = splitPreviewNotes(content.drawing_steps_text).map(parseLessonDrawingStep);
+  const preview = useTeacherLessonPreview({
+    topic: content.topic,
+    ageMonths: ageBand ? Number(ageBand.ref.match(/^age-(\d+)-/)?.[1]) || 0 : 0,
+    title: content.title,
+    drawingSubject: content.drawing_subject,
+    showDrawingSubject: true,
+    objectives: content.objectives,
+    actions: drawingLines.map((step) => step.action),
+    placements: drawingLines.map((step) => step.placement),
+    knowledge: content.subject_learning_notes,
+    activities: content.activities.map((activity) => ({
+      activity_ref: null,
+      title: activity.title,
+      goal: activity.objective,
+      materials: activity.materials_text,
+      preparation: activity.preparation_text,
+      instructions: activity.instructions_text,
+      safety_notes: activity.safety_notes,
+      observation_notes: activity.observation_notes,
+      activity_kind_label: { outdoor: "Ngoài trời", indoor: "Trong lớp", mixed: "Kết hợp" }[activity.activity_kind],
+    })),
+  });
 
   useEffect(() => {
     if (!hasUnsavedContent) return;
@@ -518,6 +545,7 @@ export function TeacherApiLessonPage() {
                         Gửi duyệt công khai
                       </Button>
                     )}
+                    {detail && <Button ref={preview.buttonRef} type="button" variant="secondary" disabled={!preview.deck.slides.length} onClick={preview.openPreview}>Xem thử slide</Button>}
                     <Button type="submit" form={`${tabIdBase}-form`} variant="primary" loading={saving} disabled={saving || Boolean(selectedId && !detail)} iconLeft={<Icon name="check" size={16} />}>
                       {saving ? "Đang lưu…" : detail ? "Lưu cập nhật" : "Tạo giáo án"}
                     </Button>
@@ -527,6 +555,7 @@ export function TeacherApiLessonPage() {
             {remixProvenance && detail?.lesson_id === selectedId && (
               <p className="tw-item" role="status">Tạo từ bài công khai “{remixProvenance.title}”.</p>
             )}
+            {preview.open && preview.deck.slides.length > 0 && <TeacherDeckPresentation deck={preview.deck} onClose={preview.closePreview} />}
             {selectedId && !detail && !detailError && <p className="tw-sub">Đang tải nội dung phiên bản hiện tại…</p>}
 
             {detail && (

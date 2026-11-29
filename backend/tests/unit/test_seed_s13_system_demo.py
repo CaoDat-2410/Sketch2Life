@@ -8,9 +8,9 @@ from tools.seed import data, s12_story_v4a_data, s13_system_demo_data
 def test_s13_uses_reserved_accounts_and_vietnamese_product_copy() -> None:
     assert s13_system_demo_data.PARENT_KEY == "p1"
     assert s13_system_demo_data.PARENT_PROFILE_KEY == "k1"
-    assert data.PLATFORM_ADMIN_SUBJECT == "seed-admin"
-    assert data.ORG_A_TEACHERS[0] == "seed-tch-a1"
-    assert s13_system_demo_data.PARENT_FEEDBACK_SUBJECT == "seed-parent-s12-p6"
+    assert data.PLATFORM_ADMIN_SUBJECT == "qt-quan"
+    assert data.ORG_A_TEACHERS[0] == "gv-lan-le"
+    assert s13_system_demo_data.PARENT_FEEDBACK_SUBJECT == "ph-loan-vu"
     assert [product["owner_kind"] for product in s13_system_demo_data.QUOTA_PRODUCTS] == [
         "PARENT_ACCOUNT",
         "ORGANIZATION",

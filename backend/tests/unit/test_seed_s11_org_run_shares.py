@@ -180,7 +180,7 @@ def test_teacher_fixture_rows_match_organization_context_and_have_no_media() -> 
     run, run_input = teacher_run_insert_rows()
     assert run["run_id"] == TEACHER_RUN_ID
     assert run["actor_scope_kind"] == "ORGANIZATION" and run["actor_scope_ref"] == ORG_A
-    assert run["profile_ref"] == TEACHER_RUN_PROFILE_REF == "seed-ch-a-1-1"
+    assert run["profile_ref"] == TEACHER_RUN_PROFILE_REF == "hs-a-1-1"
     assert run["run_state"] == TEACHER_RUN_STATE == "PREPARATION_REVIEW"
     assert run["active_owner_parent_account_id"] is None
     assert run_input["run_input_id"] == TEACHER_RUN_INPUT_ID

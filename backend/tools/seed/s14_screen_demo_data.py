@@ -10,12 +10,12 @@ from tools.seed import data
 CONSENT_ORGANIZATION_ID: Final[str] = data.org_id("a")
 CONSENT_CLASS_ID: Final[str] = data.class_id("a", 3)
 CONSENT_ACTOR_SUBJECT: Final[str] = data.manager_subject("a")
-CONSENT_PURPOSE_REF: Final[str] = "seed:s14:pending-school-activity"
+CONSENT_PURPOSE_REF: Final[str] = "hoat-dong-nha-truong"
 
 NOTIFICATION_OPERATION: Final[str] = "s14.notification.create"
 NOTIFICATION_KEY: Final[str] = "seed:s14:notification:admin"
-NOTIFICATION_KIND: Final[str] = "S14_DEMO_READY"
-NOTIFICATION_RESOURCE: Final[str] = "seed:s14:web-demo"
+NOTIFICATION_KIND: Final[str] = "PLATFORM_LESSON_SUBMIT"
+NOTIFICATION_RESOURCE: Final[str] = "bai-hoc:khu-vuon"
 
 PLATFORM_LESSON_CONTENT: Final[LessonContentInputV1] = LessonContentInputV1(
     locale="vi-VN",
