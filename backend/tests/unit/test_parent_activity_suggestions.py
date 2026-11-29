@@ -101,13 +101,14 @@ def _prepare(
     lessons: tuple[ParentActivityLesson, ...],
     *,
     adult_idea: str = "Con muốn quan sát bướm màu tím cùng mẹ.",
+    interests: str = "Thích động vật và màu tím; tên bé là Linh.",
 ):
     service = ParentActivitySuggestionService(_Catalog(lessons))
     prepared = service.prepare(
         parent_principal_ref="synthetic-parent",
         context_snapshot={
             "age_months": 72,
-            "interests_summary": "Thích động vật và màu tím; tên bé là Linh.",
+            "interests_summary": interests,
             "topic": "Bướm",
             "adult_confirmed_idea": adult_idea,
         },
@@ -116,6 +117,16 @@ def _prepare(
         pinned_lesson_snapshot=None,
     )
     return service, prepared
+
+
+def test_the_activity_worker_only_gets_the_tags_it_accepts() -> None:
+    # FEAT-099 added tags for the story; the deployed activity worker rejects any it does not list.
+    _service, prepared = _prepare(
+        (_lesson(activity=_activity("Quan sát bướm trong vườn")),),
+        interests="Thích khủng long, ô tô và mèo.",
+    )
+
+    assert prepared.worker_input["profile_interest_tags"] == ["animals"]
 
 
 def test_catalog_context_excerpt_stops_at_word_boundary_without_mutating_lesson() -> None:

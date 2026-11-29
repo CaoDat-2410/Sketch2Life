@@ -121,7 +121,21 @@ from sketch2life.infrastructure.story_inputs.modal_adapters import (
     ModalParentStoryGenerator,
 )
 from sketch2life.infrastructure.story_run_lite.composition import runtime_lifespan
+from sketch2life.infrastructure.knowledge.composition import compose_story_knowledge
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
+from sketch2life.infrastructure.story_video.layers.backdrop import load_reviewed
+from sketch2life.infrastructure.story_video.layers.engine import (
+    PAINTED_THINGS,
+    PICTURES,
+    LayersScenePreparation,
+)
+from sketch2life.infrastructure.story_video.layers.things import load_reviewed_things
+from sketch2life.infrastructure.story_video.layers.stills import LayersSceneStills
+from sketch2life.infrastructure.story_video.modal_media_warm_up import (
+    compose_story_media_warm_up,
+)
+from sketch2life.infrastructure.story_video.modal_narration import ModalNarrationSynthesizer
+from sketch2life.infrastructure.story_video.modal_picture_painter import modal_picture_studio
 from sketch2life.infrastructure.story_video.modal_scene_preparation import ModalScenePreparation
 from sketch2life.infrastructure.story_video.modal_scene_renderer import ModalSceneRenderer
 from sketch2life.infrastructure.story_video.playback_tokens import build_playback_codec
@@ -1200,6 +1214,10 @@ def create_app(
     # recorded and confirmed at once).
     application.state.story_generator = None
     application.state.video_prepare_ahead = None
+    application.state.story_media_warm_up = None
+    application.state.story_knowledge = None  # FEAT-101
+    # FEAT-099: scene pictures of a script, composed only with the ``layers`` engine.
+    application.state.video_scene_stills = None
     application.state.subject_edit_reruns_vlm = True
     # FEAT-066 T-1a (OD-03): the video admission ports. None unless the flag story_video_adapters is
     # "local_test" (refused outside local/test by Settings); with none the route answers 503
@@ -1287,14 +1305,39 @@ def create_app(
         application.state.drawing_analyzer = ModalParentDrawingAnalyzer(storage)
         application.state.story_generator = ModalParentStoryGenerator()
         application.state.parent_drawing_recovery_enabled = True
+        if storage_example_settings.story_pipeline:
+            application.state.story_knowledge = compose_story_knowledge(
+                storage_example_settings, runtime.session_factory
+            )
+        application.state.story_media_warm_up = compose_story_media_warm_up(
+            storage_example_settings
+        )
         if (
             storage_example_settings.story_video_prepare_ahead
             and storage_example_settings.story_video_adapters != "unconfigured"
         ):
+            # The voice ahead serves both engines; the video model's pictures and renderer only its
+            # own. FEAT-101: the layers engine paints ahead when the story pipeline is on.
+            ltx = storage_example_settings.story_video_engine == "ltx"
+            painting = (
+                LayersScenePreparation(studio=modal_picture_studio())
+                if not ltx and storage_example_settings.story_pipeline
+                else None
+            )
             application.state.video_prepare_ahead = VideoPrepareAhead(
                 SqlVideoSourceReader(runtime.session_factory, storage),
-                ModalScenePreparation(),
-                ModalSceneRenderer(),
+                ModalScenePreparation() if ltx else painting,
+                ModalSceneRenderer() if ltx else None,
+                ModalNarrationSynthesizer(),
+            )
+        if storage_example_settings.story_video_engine == "layers":
+            # No models here: the pictures show the whole subject on its place, on the CPU.
+            application.state.video_scene_stills = LayersSceneStills(
+                SqlVideoSourceReader(runtime.session_factory, storage),
+                LayersScenePreparation(
+                    pictures=load_reviewed(PICTURES),
+                    things=load_reviewed_things(PAINTED_THINGS),
+                ),
             )
         _LOGGER.info(
             "parent_modal_workers_composed env=%s drawing=true story=true",

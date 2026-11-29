@@ -155,6 +155,40 @@ def apply_extensions(plan: VideoPlan, extra_frames: dict[int, int]) -> VideoPlan
     return replace(plan, total_frames=total, scenes=tuple(scenes))
 
 
+def apply_durations(plan: VideoPlan, frames: dict[int, int]) -> VideoPlan:
+    """A plan in which every scene is rendered with the given number of frames, shorter or longer
+    (FEAT-099): a scene keeps its lines where they were from its start, and later scenes follow.
+
+    The total must stay inside the SRS window and each scene inside the worker's frame limit,
+    otherwise ``ValueError`` names the rule.
+    """
+
+    scenes: list[ScenePlan] = []
+    start = 0
+    for scene in plan.scenes:
+        target = frames.get(scene.index, scene.target_frames)
+        if target > MAX_SCENE_FRAMES:
+            raise ValueError("SCENE_STRETCH_TOO_LONG")
+        moved = round(start * 1000 / FPS) - scene.start_ms
+        lines = tuple(
+            replace(line, start_ms=line.start_ms + moved, end_ms=line.end_ms + moved)
+            for line in scene.lines
+        )
+        scenes.append(
+            replace(
+                scene,
+                start_frame=start,
+                target_frames=target,
+                model_frames=min(nearest_model_frames(target), MAX_SCENE_FRAMES),
+                lines=lines,
+            )
+        )
+        start += target
+    if start > MAX_TOTAL_SECONDS * FPS:
+        raise ValueError("PLAN_STRETCH_EXCEEDS_SRS_WINDOW")
+    return replace(plan, total_frames=start, scenes=tuple(scenes))
+
+
 def _seed(story_sha256: str, index: int) -> int:
     digest = hashlib.sha256(f"{story_sha256}:{index}".encode("ascii")).digest()
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
@@ -207,6 +241,7 @@ __all__ = [
     "ScenePlan",
     "StateLadder",
     "VideoPlan",
+    "apply_durations",
     "apply_stretches",
     "build_video_plan",
     "nearest_model_frames",

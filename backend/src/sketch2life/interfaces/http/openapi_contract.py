@@ -12947,6 +12947,36 @@ MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-validation")] 
     "authentication": "HTTPBearer (bearer)",
     "verification": "FEAT-083 source contract; catalog checks are deterministic; custom validation sends topic and subject only, never child context; runtime not verified",
 }
+MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/subject-resolution")] = {
+    "purpose": "Say what an adult-typed drawing subject is while keeping the adult's words: rules, catalog, then Qwen where it is enabled.",
+    "request_inputs": "application/json (required): ParentSubjectResolutionRequestV1 {topic_id:string, topic:string, subject*:string}",
+    "handler": "parent_topic_suggestions.py::resolve_subject",
+    "responses": (
+        {"status": "200", "description": "What is known about the subject; the typed words are returned unchanged", "media_type": "application/json", "schema_name": "ParentSubjectResolutionV1"},
+        {"status": "401", "description": "Authentication is required", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+        {"status": "403", "description": "The authenticated account is not an active Parent", "media_type": "application/json", "schema_name": "ParentStoryErrorEnvelopeV1"},
+        {"status": "422", "description": "The request does not match the API contract or includes disallowed personal text", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+    ),
+    "surface": "Parent / topic and activity selection",
+    "tag": "Parent StoryRuns",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "FEAT-100 source contract; sends generic topic and subject text only, never child context; runtime not verified",
+}
+MOUNTED_OPERATIONS[("post", "/api/parent/v1/topics/custom-subject-cards")] = {
+    "purpose": "Offer one to three drawing subjects for an adult-typed topic: Qwen drafts where enabled, else the typed topic itself.",
+    "request_inputs": "application/json (required): ParentCustomTopicCardsRequestV1 {draft_id*:uuid, request_id*:uuid, topic*:string, exclude_subjects:list[string]}",
+    "handler": "parent_topic_suggestions.py::custom_topic_cards",
+    "responses": (
+        {"status": "200", "description": "At least one subject card", "media_type": "application/json", "schema_name": "ParentCustomTopicCardsV1"},
+        {"status": "401", "description": "Authentication is required", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+        {"status": "403", "description": "The authenticated account is not an active Parent", "media_type": "application/json", "schema_name": "ParentStoryErrorEnvelopeV1"},
+        {"status": "422", "description": "The request does not match the API contract or includes disallowed personal text", "media_type": "application/json", "schema_name": "HTTPValidationError"},
+    ),
+    "surface": "Parent / topic and activity selection",
+    "tag": "Parent StoryRuns",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "FEAT-100 source contract; sends the generic topic and shown subject names only; runtime not verified",
+}
 
 IDEMPOTENCY_MISMATCH_OPERATION_KEYS: Final[tuple[tuple[str, str], ...]] = (
     ("post", "/api/lesson-library/v1/me/lesson-invitations/{access_grant_id}/accept"),

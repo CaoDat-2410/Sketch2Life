@@ -54,6 +54,15 @@ class Settings(BaseSettings):
     # FEAT-093: "modal_dev" makes the video worker render real videos through the Modal dev apps; "fixture" keeps the
     # synthetic stand-in. Only the worker process reads it (no Modal credential reaches the app or the API route).
     story_video_renderer: Literal["fixture", "modal_dev"] = "fixture"
+    # FEAT-099: ``ltx`` is the video model; ``layers`` moves the child's own drawing on the CPU.
+    story_video_engine: Literal["ltx", "layers"] = "ltx"
+    # FEAT-101: processes that draw ``layers`` scenes at the same time; 0 picks from the processors.
+    story_video_render_processes: int = Field(default=0, ge=0, le=16)
+    # How ``layers`` cuts moving parts. ``off``: the subject moves whole; no model is called.
+    story_video_part_route: Literal[
+        "off", "sam3_text", "sam3_box", "sam2_box", "agree", "chain"
+    ] = "off"
+    story_video_part_threshold: float = Field(default=0.3, ge=0.1, le=0.9)
     # FEAT-094 S6: start the video GPU while the adult reviews the story (costs idle time when abandoned).
     story_video_warm_up: bool = False
     # FEAT-098: while the adult reviews a learning script, prepare its scene pictures and load the
@@ -61,6 +70,12 @@ class Settings(BaseSettings):
     story_video_prepare_ahead: bool = False
     # FEAT-094 phase 4: the story is one learning script (facts, interests, spoken text).
     story_learning: bool = False
+    # FEAT-101: the story pipeline (facts looked up or observed, a director, an AI review, painted
+    # pictures). Needs ``story_learning``; off until the workers are deployed.
+    story_pipeline: bool = False
+    # A contact address or page Wikimedia can reach; without it nothing is looked up.
+    knowledge_contact: str = ""
+    knowledge_budget_seconds: int = Field(default=60, ge=5, le=600)
     # FEAT-094 phase 5: "report" logs what the visual check sees; "enforce" also renders bad scenes again.
     story_video_scene_check: Literal["off", "report", "enforce"] = "off"
     # Per-call timeout of the two admission ports (BR-38: no port call inside a transaction).
@@ -155,6 +170,8 @@ class Settings(BaseSettings):
     ai_provider: Literal["disabled", "lightning_dev", "runpod", "modal_dev"] = "disabled"
     # Checking an adult's own topic with the model (see .env.example); off unless enabled locally.
     parent_topic_subject_ai_enabled: bool = False
+    # FEAT-100: how long an adult waits for the model while choosing a subject.
+    parent_topic_ai_wait_seconds: int = Field(default=25, ge=5, le=600)
     lightning_ai_base_url: str = ""
     lightning_ai_token_file: Path | None = None
     lightning_model_profile: str = "live-p2-understanding-v1"

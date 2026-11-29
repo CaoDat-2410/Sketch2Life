@@ -176,8 +176,14 @@ services:
       SKETCH2LIFE_STORY_VIDEO_WARM_UP: ${SKETCH2LIFE_STORY_VIDEO_WARM_UP:-true}
       # FEAT-098: prepare the scene pictures and load the renderer while the adult reads the script.
       SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD: ${SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD:-true}
+      # FEAT-099: with ``layers`` the API draws a picture of each scene while the adult reads.
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
       # FEAT-094 phase 4: the Parent story is a learning script that the video speaks as written.
       SKETCH2LIFE_STORY_LEARNING: ${SKETCH2LIFE_STORY_LEARNING:-true}
+      # FEAT-101: facts, director, AI review and painted pictures; off until the workers are deployed.
+      SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}
+      # A contact address Wikimedia can reach; empty means nothing is looked up.
+      SKETCH2LIFE_KNOWLEDGE_CONTACT: ${SKETCH2LIFE_KNOWLEDGE_CONTACT:-}
       SKETCH2LIFE_OPS_PROBE_TOKEN: ${SKETCH2LIFE_OPS_PROBE_TOKEN:-}
       MODAL_TOKEN_ID: ${MODAL_TOKEN_ID:-}
       MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET:-}
@@ -252,6 +258,14 @@ services:
       SKETCH2LIFE_DATABASE_URL: postgresql+psycopg://${SKETCH2LIFE_POSTGRES_USER:-sketch2life}:${SKETCH2LIFE_POSTGRES_PASSWORD:-change-me}@postgres:5432/${SKETCH2LIFE_POSTGRES_DB:-sketch2life}
       SKETCH2LIFE_STORY_VIDEO_RENDERER: ${SKETCH2LIFE_STORY_VIDEO_RENDERER:-modal_dev}
       SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK: ${SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK:-report}
+      # FEAT-099: the video engine and, for ``layers``, how moving parts are cut.
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
+      SKETCH2LIFE_STORY_VIDEO_PART_ROUTE: ${SKETCH2LIFE_STORY_VIDEO_PART_ROUTE:-off}
+      SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD: ${SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD:-0.3}
+      # FEAT-101: scenes drawn at the same time (0: from the processors).
+      SKETCH2LIFE_STORY_VIDEO_RENDER_PROCESSES: ${SKETCH2LIFE_STORY_VIDEO_RENDER_PROCESSES:-0}
+      # FEAT-101: paint each scene's background and props (layers engine).
+      SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}
       SKETCH2LIFE_STORY_VIDEO_ADAPTERS: ${SKETCH2LIFE_STORY_VIDEO_ADAPTERS:-local_test}
       SKETCH2LIFE_S3_ENDPOINT: ${SKETCH2LIFE_S3_ENDPOINT-http://minio:9000}
       SKETCH2LIFE_S3_REGION: ${SKETCH2LIFE_S3_REGION:-us-east-1}

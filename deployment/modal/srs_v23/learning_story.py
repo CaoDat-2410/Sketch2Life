@@ -16,7 +16,8 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 REQUEST_SCHEMA = "sketch2life.learning-request.v1"
-FACT_SOURCES = ("CARD", "LESSON", "AI_DRAFT")
+# FEAT-101: CHECKED (looked up and checked) and OBSERVATION (from the drawing) come from the backend.
+FACT_SOURCES = ("CARD", "LESSON", "AI_DRAFT", "CHECKED", "OBSERVATION")
 ATTEMPTS = 3
 DRAFT_ATTEMPTS = 2
 MIN_NARRATION_WORDS = 5
@@ -30,6 +31,15 @@ MIN_FACTS = 3
 MAX_FACTS = 7
 MAX_FACT_WORDS = 14
 _KINDS = ("WHAT_IT_IS", "PART", "USE")
+# FEAT-099: what the picture behind a scene can show; the backend keeps the same lists (a test compares them).
+STAGE_LISTS = {
+    "place": ("meadow", "road", "garden", "water", "sky", "night", "room", "forest", "farm", "pond"),
+    "light": ("day", "evening", "night"),
+    "view": ("wide", "medium", "close"),
+    "things": ("flower", "hive", "branch", "tree", "nest", "house", "rock", "bush"),
+    "move": ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend"),
+}
+_MOST_THINGS = 2
 _CLASSIFIERS = frozenset({"con", "chiếc", "cái"})
 _PERSON_WORDS = frozenset({"bé", "người", "mẹ", "bố", "bà", "ông", "gái", "trai"})
 _CHILD_OPENINGS = ("bé ", "em bé ", "con yêu ")
@@ -45,6 +55,7 @@ _BANNED_WORDS = (
     "giết", "máu me", "súng", "chết", "ma quỷ", "ma quỉ", "kinh dị", "tự tử", "đánh nhau", "bạo lực", "rượu",
     "thuốc lá",
 )
+_WATER_LILY = ("hoa súng", "bông súng")  # a flower, not a gun (FEAT-100)
 _PEOPLE_EN = re.compile(
     r"\b(child|children|kid|kids|boy|boys|girl|girls|baby|toddler|person|people|man|woman|mother|father|mom|dad|"
     r"parent|parents|adult|adults|human|someone|hand|hands|finger|fingers)\b",
@@ -63,6 +74,68 @@ _WRITER = "Bạn là tác giả truyện tiếng Việt dạy trẻ nhỏ, chín
 _CHECKER = "Bạn là giáo viên kiểm tra kiến thức, nghiêm khắc và thận trọng. Chỉ trả JSON."
 
 GenerateJson = Callable[[str, str, dict[str, Any], int], str]
+
+# FEAT-099: what is taught and how, per SRS age band: (lowest month, rule for facts, rule for the script).
+_AGE_RULES = (
+    (
+        36,
+        "[tuổi 3-5] Câu thật đơn giản, từ quen thuộc, tối đa 10 từ; ưu tiên điều trẻ nhìn thấy được: tên, bộ phận, "
+        "màu, nơi sống.",
+        "[tuổi 3-5] Mỗi câu một ý, từ quen thuộc; mỗi cảnh nhiều nhất một từ mới và nhắc lại từ đó; chỉ so sánh to "
+        "với nhỏ, nhiều với ít.",
+    ),
+    (
+        72,
+        "[tuổi 6-8] Mỗi câu PART nói bộ phận đó giúp làm việc gì; được so sánh với một vật quen thuộc, không nêu số đo.",
+        "[tuổi 6-8] Từ mới đi kèm nghĩa ngắn gọn; so sánh với vật quen thuộc để trẻ hình dung.",
+    ),
+    (
+        108,
+        "[tuổi 9-10] Câu PART giải thích nguyên nhân và kết quả (vì ... nên ..., nhờ ... mà ...); ít nhất hai câu nói "
+        "rõ vì sao. Dùng đúng tên gọi, không nêu số đo.",
+        "[tuổi 9-10] Dùng đúng tên gọi rồi giải thích vì sao; một câu được nối nguyên nhân với kết quả; không nêu số "
+        "đo ngoài facts.",
+    ),
+)
+_CAUSE_WORDS = frozenset({"vì", "nên", "nhờ"})
+# "chín" is left out on its own ("quả chín" is ripe fruit); "một" is mostly an article.
+_NUMBER_WORDS = {"hai": 2, "ba": 3, "bốn": 4, "năm": 5, "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8, "mười": 10,
+                 "trăm": 100, "nghìn": 1_000, "ngàn": 1_000, "triệu": 1_000_000}
+_UNITS_AFTER_TEN = {"một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5, "sáu": 6, "bảy": 7,
+                    "bẩy": 7, "tám": 8, "chín": 9}
+
+
+def count_limit(age_months: int) -> int | None:
+    """How far a story counts for this age; the backend keeps the same table (``domain/learning_script.py``)."""
+
+    if age_months >= 108:
+        return None
+    if age_months >= 72:
+        return 20
+    return 10 if age_months >= 60 else 5
+
+
+def _age_rules(age_months: int, *, script: bool) -> str:
+    row = next((row for row in reversed(_AGE_RULES) if age_months >= row[0]), _AGE_RULES[0])
+    rule = row[2 if script else 1]
+    limit = count_limit(age_months)
+    return rule if limit is None else f"{rule} Khi đếm, không nói số lớn hơn {limit}."
+
+
+def largest_count(text: str) -> int:
+    """The largest number a sentence says, in digits or in Vietnamese words; 0 when it says none."""
+
+    words = _words(text)
+    found = [int(word) for word in words if word.isdigit()]
+    for index, word in enumerate(words):
+        if word == "mươi":
+            found.append(10 * _UNITS_AFTER_TEN.get(words[index - 1] if index else "", 2))
+        elif word == "mười":
+            following = words[index + 1] if index + 1 < len(words) else ""
+            found.append(10 + _UNITS_AFTER_TEN.get(following, 0))
+        elif word in _NUMBER_WORDS:
+            found.append(_NUMBER_WORDS[word])
+    return max(found, default=0)
 
 
 class LearningStoryError(RuntimeError):
@@ -107,7 +180,12 @@ def request_valid(block: Any) -> bool:
         "schema_version", "scene_count", "scene_seconds", "max_words", "fact_count", "facts", "fact_source",
         "motion_hints", "setting", "interest_tags",
     }
-    if not isinstance(block, dict) or set(block) != keys or block["schema_version"] != REQUEST_SCHEMA:
+    if (
+        not isinstance(block, dict)
+        or set(block) - {"direction"} != keys
+        or not isinstance(block.get("direction", False), bool)
+        or block["schema_version"] != REQUEST_SCHEMA
+    ):
         return False
     numbers = (block["scene_count"], block["scene_seconds"], block["max_words"], block["fact_count"])
     if any(type(number) is not int for number in numbers):
@@ -162,6 +240,12 @@ def _plain(value: str) -> str:
     return " ".join("".join(ch if ch.isalnum() else " " for ch in stripped).split())
 
 
+def foreign_letters(text: str) -> bool:
+    """A letter that Vietnamese does not write with, such as a Chinese character."""
+
+    return any(ch.isalpha() and "LATIN" not in unicodedata.name(ch, "") for ch in text)
+
+
 def has_banned_word(text: str) -> bool:
     """Is a listed word spoken? Accents tell "sừng" (horn) from "súng" (gun); a text typed without any accent is
     compared without them."""
@@ -169,9 +253,15 @@ def has_banned_word(text: str) -> bool:
     folded = f" {_plain(text)} "
     composed = unicodedata.normalize("NFC", text.casefold())
     spoken = f" {' '.join(''.join(ch if ch.isalnum() else ' ' for ch in composed).split())} "
-    if spoken == folded:
-        return any(f" {_plain(word)} " in folded for word in _BANNED_WORDS)
-    return any(f" {word} " in spoken for word in _BANNED_WORDS)
+    typed_plain = spoken == folded
+    if typed_plain:
+        spoken = folded
+    for flower in _WATER_LILY:
+        name = f" {_plain(flower) if typed_plain else flower} "
+        while name in spoken:
+            spoken = spoken.replace(name, " ")
+    words = (_plain(word) if typed_plain else word for word in _BANNED_WORDS)
+    return any(f" {word} " in spoken for word in words)
 
 
 def _load(text: str) -> dict[str, Any]:
@@ -218,7 +308,8 @@ def _facts_prompt(data: Mapping[str, Any], block: Mapping[str, Any]) -> str:
         "ưu tiên bộ phận nhìn thấy trong tranh), 1 câu kind=USE (nó dùng để làm gì hoặc có ích gì).\n"
         f"Mỗi text là một câu tiếng Việt trọn ý, tối đa {MAX_FACT_WORDS} từ, kết thúc bằng dấu chấm. key_terms là 1–2 từ "
         "lấy nguyên văn trong text. part là tên bộ phận (chỉ với PART), còn lại là null. Không nói về nguy hiểm, bệnh "
-        f"tật, thuốc, cách ăn uống, thịt hay việc giết mổ con vật.\n{ground}"
+        f"tật, thuốc, cách ăn uống, thịt hay việc giết mổ con vật.\n"
+        f"{_age_rules(data['child_age_months'], script=False)}\n{ground}"
         + _data_block(
             {
                 "subject": data["confirmed_subject"],
@@ -246,9 +337,17 @@ def _usable_fact(value: Any) -> bool:
 
 
 def _choose_facts(
-    candidates: Sequence[dict[str, Any]], count: int, features: Sequence[str], *, fewest: int
+    candidates: Sequence[dict[str, Any]],
+    count: int,
+    features: Sequence[str],
+    *,
+    fewest: int,
+    causes_first: bool = False,
 ) -> list[dict[str, Any]] | None:
-    """The name, up to ``count - 2`` different parts (seen ones first) and the use, at least ``fewest`` facts."""
+    """The name, up to ``count - 2`` different parts (seen ones first) and the use, at least ``fewest`` facts.
+
+    For the oldest band, parts whose sentence says why come before the others.
+    """
 
     names = [fact for fact in candidates if fact["kind"] == "WHAT_IT_IS"]
     uses = [fact for fact in candidates if fact["kind"] == "USE"]
@@ -257,7 +356,10 @@ def _choose_facts(
     for fact in candidates:
         if fact["kind"] == "PART":
             parts.setdefault(_normal(fact["part"]), fact)
-    ordered = sorted(parts.items(), key=lambda item: item[0] not in seen)
+    ordered = sorted(
+        parts.items(),
+        key=lambda item: (item[0] not in seen, causes_first and not _CAUSE_WORDS & set(_words(item[1]["text"]))),
+    )
     if not names or not uses or len(ordered) < fewest - 2:
         return None
     chosen = [names[0], *(fact for _part, fact in ordered[: count - 2]), uses[0]]
@@ -300,13 +402,42 @@ def _draft_facts(data: Mapping[str, Any], block: Mapping[str, Any], generate_jso
         ]
         # The full number is asked for until the last draft; fewer sure facts are better than no story.
         fewest = MIN_FACTS if attempt == DRAFT_ATTEMPTS else block["fact_count"]
-        chosen = _choose_facts(usable, block["fact_count"], data["visible_features"], fewest=fewest)
+        chosen = _choose_facts(
+            usable,
+            block["fact_count"],
+            data["visible_features"],
+            fewest=fewest,
+            causes_first=data["child_age_months"] >= 108,
+        )
         if chosen:
             return chosen
     raise LearningStoryError("LEARNING_FACTS_UNAVAILABLE")
 
 
 # ----------------------------------------------------------------- script
+def _stage_schema() -> dict[str, Any]:
+    chosen = {name: {"type": "string", "enum": list(values)} for name, values in STAGE_LISTS.items()}
+    things = {"type": "array", "maxItems": _MOST_THINGS, "items": chosen["things"]}
+    return _object({**chosen, "things": things})
+
+
+def _stage(value: Any) -> dict[str, Any]:
+    """The listed answers of a scene's stage; a wrong one is left out, never a reason to rewrite."""
+
+    if not isinstance(value, Mapping):
+        return {}
+    kept: dict[str, Any] = {
+        name: value[name]
+        for name, allowed in STAGE_LISTS.items()
+        if name != "things" and isinstance(value.get(name), str) and value[name] in allowed
+    }
+    listed = value.get("things") if isinstance(value.get("things"), list) else []
+    things = dict.fromkeys(item for item in listed if isinstance(item, str) and item in STAGE_LISTS["things"])
+    if things:
+        kept["things"] = list(things)[:_MOST_THINGS]
+    return kept
+
+
 def _script_schema(scene_count: int, max_words: int) -> dict[str, Any]:
     asked = (max_words - ASKED_SPARE_WORDS) // len(SENTENCES)
     sentence = _string(max_words * MAX_CHARS_PER_WORD, max(20, int(asked * MIN_CHARS_PER_ASKED_WORD)))
@@ -317,6 +448,7 @@ def _script_schema(scene_count: int, max_words: int) -> dict[str, Any]:
             "key_term": _string(40),
             "action_en": _string(220, 8),
             "setting_en": _string(200, 8),
+            "stage": _stage_schema(),
         }
     )
     return _object(
@@ -355,6 +487,10 @@ def _shortened(script: Mapping[str, Any], assigned: Sequence[Sequence[Mapping[st
                 scene = {**scene, "narration": narration}
         composed.append(scene)
     return {**script, "scenes": composed}
+
+
+def _listed(name: str) -> str:
+    return ", ".join(STAGE_LISTS[name])
 
 
 def _script_prompt(
@@ -396,6 +532,12 @@ def _script_prompt(
         "setting_en: tiếng Anh, tả nền hợp với cảnh, có mặt đất phẳng thoáng ở phía dưới; chỉ tả nơi chốn và đồ vật, "
         "không người, không con vật, không nhắc đến nhân vật chính.\n"
         "title mỗi cảnh ngắn. Sở thích (interest_tags) chỉ dùng để chọn bối cảnh hoặc ví von, không đổi sự thật.\n"
+        f"stage: phông nền của cảnh, khớp đúng lời kể, chỉ chọn trong danh sách. place: {_listed('place')}. "
+        f"light: {_listed('light')}. view (xa, vừa, gần): {_listed('view')}. things: 0 đến {_MOST_THINGS} vật mà lời "
+        f"kể nhắc tới: {_listed('things')}. move (nhân vật đi thế nào; go_to là tới một vật, land_on là đậu lên "
+        f"vật đó): {_listed('move')}. Lời kể nói về tổ thì có tổ, kể trời tối thì light là night; hai cảnh liền nhau "
+        "không giống hệt nhau về place, view và light.\n"
+        f"{_age_rules(data['child_age_months'], script=True)}\n"
         f"{repair}"
         + _data_block(
             {
@@ -448,6 +590,8 @@ def check_script(
             return "LEARNING_NARRATION_NOT_A_STATEMENT"
         if has_banned_word(narration):
             return "LEARNING_WORD_NOT_ALLOWED"
+        if any(foreign_letters(scene[key]) for key in ("title", "narration", "key_term")):
+            return "LEARNING_TEXT_NOT_VIETNAMESE"
         if any((tokens := _words(sentence)) and tokens[-1] in _DANGLING for sentence in re.split(r"[.!…]+", narration)):
             return "LEARNING_NARRATION_UNFINISHED"
         if not person and _normal(narration).startswith(_CHILD_OPENINGS):
@@ -530,6 +674,7 @@ def assemble(
                 "part": next((fact["part"] for fact in told if fact["part"]), None),
                 "action_en": scene["action_en"].strip(),
                 "setting_en": scene["setting_en"].strip(),
+                **({"stage": stage} if (stage := _stage(scene.get("stage"))) else {}),
             }
             for index, (scene, told) in enumerate(zip(script["scenes"], assigned, strict=True), start=1)
         ],
@@ -541,11 +686,23 @@ def _thin(script: Mapping[str, Any], max_words: int) -> bool:
     return any(len(scene["narration"].split()) < max_words - SPARE_WORDS for scene in script["scenes"])
 
 
-def _worth_a_rewrite(script: Mapping[str, Any], max_words: int) -> str | None:
+def _counts_too_far(script: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], age_months: int) -> bool:
+    limit = count_limit(age_months)
+    if limit is None:
+        return False
+    limit = max([limit, *(largest_count(fact["text"]) for fact in facts)])  # a checked fact keeps its number
+    return any(largest_count(scene["narration"]) > limit for scene in script["scenes"])
+
+
+def _worth_a_rewrite(
+    script: Mapping[str, Any], max_words: int, facts: Sequence[Mapping[str, Any]], age_months: int
+) -> str | None:
     """A rule that improves the video but is never worth losing the story over."""
 
     if _thin(script, max_words):  # short lines leave much of a 10 s scene silent
         return "LEARNING_NARRATION_TOO_THIN"
+    if _counts_too_far(script, facts, age_months):
+        return "LEARNING_COUNT_TOO_HIGH"
     if any(_FAST_MOTION.search(scene["action_en"]) for scene in script["scenes"]):
         return "LEARNING_ACTION_TOO_FAST"
     if any(_ANIMALS_EN.search(scene["setting_en"]) for scene in script["scenes"]):
@@ -558,17 +715,23 @@ def generate_learning_story(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     block = data["learning"]
     facts = [dict(fact) for fact in block["facts"]] or _draft_facts(data, block, generate_json)
+    if block.get("direction"):  # FEAT-101: the director writes the story and its pictures
+        import video_director
+
+        return video_director.generate(data, facts, generate_json)
     assigned = assign_facts(block["scene_count"], facts)
     schema = _script_schema(block["scene_count"], block["max_words"])
     error: str | None = None
     for attempt in range(1, ATTEMPTS + 1):
-        script = _compose(_load(generate_json(_WRITER, _script_prompt(data, block, assigned, error), schema, 3_200)))
+        script = _compose(_load(generate_json(_WRITER, _script_prompt(data, block, assigned, error), schema, 3_600)))
         error = check_script(script, assigned, subject=str(data["confirmed_subject"]), max_words=block["max_words"])
         if error == "LEARNING_NARRATION_TOO_LONG" and attempt == ATTEMPTS:
             script = _shortened(script, assigned, block["max_words"])
             error = check_script(script, assigned, subject=str(data["confirmed_subject"]), max_words=block["max_words"])
-        if error is None and attempt < ATTEMPTS and (error := _worth_a_rewrite(script, block["max_words"])):
-            continue
+        if error is None and attempt < ATTEMPTS:
+            error = _worth_a_rewrite(script, block["max_words"], facts, data["child_age_months"])
+            if error:
+                continue
         if error is None:
             # A model check is not certain, so on the last attempt the adult's review is the final layer.
             if attempt < ATTEMPTS and _unlisted_claims(script, facts, generate_json):

@@ -8,6 +8,7 @@ import base64
 import binascii
 import hashlib
 import json
+from dataclasses import replace
 from io import BytesIO
 from math import isfinite
 from typing import Annotated, Any, Literal
@@ -58,6 +59,10 @@ from sketch2life.contracts.schemas.svg_engine import SvgTopicStrokeGuideRequestV
 from sketch2life.contracts.schemas.parent_activity_selection import (
     ParentActivitySuggestionSetV1,
     ParentActivitySuggestionsRequestV1,
+)
+from sketch2life.contracts.schemas.parent_scene_stills import (
+    ParentSceneStillsV1,
+    ParentSceneStillV1,
 )
 from sketch2life.contracts.schemas.parent_story_runs import (
     ParentStoryRunLifecycleEnvelopeV1,
@@ -217,7 +222,6 @@ def generate_sketch_guide(
         guide = build_parent_svg_guide(
             topic=payload.topic,
             intended_subject=payload.intended_subject,
-            difficulty=payload.difficulty,
             request_id=request_id,
         )
     except ParentSvgGuideUnavailable as exc:
@@ -539,6 +543,16 @@ def generate_story_revision(
                 "revision": replay_body.get("model_revision"),
             },
         }
+    # FEAT-101: a pipeline story gets its facts here; the check below sees the same input.
+    fact_sources = None
+    warm_up = getattr(request.app.state, "story_media_warm_up", None)
+    if warm_up is not None:
+        warm_up.request()  # FEAT-101: only asks the containers to start
+    knowledge = getattr(request.app.state, "story_knowledge", None)
+    if knowledge is not None:
+        enriched = knowledge.enrich(reservation.worker_input)
+        reservation = replace(reservation, worker_input=dict(enriched.worker_input))
+        fact_sources = enriched.sources
     try:
         raw_story, modal_call_id = ModalStoryFunctionClient().generate(
             {"worker_input": reservation.worker_input}
@@ -603,6 +617,7 @@ def generate_story_revision(
             model_revision=STORY_MODEL_REVISION,
             staging=staging,
             staging_issue=staging_issue,
+            fact_sources=fact_sources,
         )
     except StoryOutputInvalid as invalid:
         raise HTTPException(
@@ -631,6 +646,48 @@ def generate_story_revision(
         "review_required": True,
         "model": {"id": STORY_MODEL_ID, "revision": STORY_MODEL_REVISION},
     }
+
+
+@router.get(
+    "/story-runs/{run_id}/scene-stills",
+    response_model=ParentSceneStillsV1,
+    summary="Draw one picture per scene of a learning script for the adult to see",
+)
+def read_scene_stills(
+    run_id: UUID,
+    request: Request,
+    response: Response,
+    story_revision_id: UUID,
+    principal: VerifiedPrincipal = Depends(get_verified_adult),
+    db: Session = Depends(get_db),
+) -> ParentSceneStillsV1:
+    """FEAT-099: CPU only. Nothing is stored; with the video-model engine the list is empty."""
+
+    _require_parent(db, principal)
+    try:
+        record = SqlParentStoryRunRepository(db).get_run(principal=principal, run_id=str(run_id))
+    except ParentStoryRunError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
+    stills = getattr(request.app.state, "video_scene_stills", None)
+    found = (
+        stills.read(str(run_id), str(story_revision_id))
+        if stills is not None and isinstance(record, ParentStoryRunRecord)
+        else ()
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return ParentSceneStillsV1(
+        contract="ParentSceneStillsV1",
+        request_id=uuid4(),
+        story_revision_id=story_revision_id,
+        stills=[
+            ParentSceneStillV1(
+                scene_index=index,
+                media_type="image/jpeg",
+                image_base64=base64.b64encode(picture).decode("ascii"),
+            )
+            for index, picture in found
+        ],
+    )
 
 
 @router.post(

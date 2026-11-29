@@ -658,6 +658,28 @@ def confirm_parent_story_context(
     return _envelope(record)
 
 
+def look_up_subject_early(
+    state: Any,
+    background_tasks: BackgroundTasks,
+    actor: RunActor | None,
+    outcome: Any,
+    started: list[ParentStoryRevisionReservation],
+    subject: str,
+) -> None:
+    """FEAT-101: look a confirmed subject up while the adult chooses the rest. Not when a story is
+    starting now (it looks the subject up itself) or the subject is still being read."""
+
+    knowledge = getattr(state, "story_knowledge", None)
+    if (
+        knowledge is not None
+        and not started
+        and not outcome.replayed
+        and outcome.decision != "RERUN_REQUESTED"
+        and (actor is None or not actor.is_teacher)
+    ):
+        background_tasks.add_task(knowledge.warm, subject)
+
+
 @router.post(
     "/{run_id}/subject-confirmation",
     response_model=ParentSubjectConfirmationResponseV1 | ParentStoryRunLifecycleEnvelopeV1,
@@ -711,6 +733,9 @@ def confirm_parent_story_subject(
     response.headers["Content-Location"] = f"/v1/story-runs/{run_id}"
     if isinstance(outcome, ParentStoryLifecycleRecord):
         return _lifecycle_envelope(outcome)
+    look_up_subject_early(
+        state, background_tasks, actor, outcome, started, payload.confirmed_subject
+    )
     schedule_first_story(request, background_tasks, principal, actor, started)
     if (
         outcome.decision == "RERUN_REQUESTED"

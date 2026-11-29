@@ -3355,6 +3355,7 @@ class SqlParentStoryRunRepository:
             visible_features=visible_features,
             lesson_notes=lesson_subject_learning_notes,
             enabled=get_settings().story_learning,
+            pipeline=get_settings().story_pipeline,
         )
         if learning_request is not None:
             worker_input["learning"] = learning_request

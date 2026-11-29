@@ -123,6 +123,18 @@ def test_a_learning_script_brings_the_confirmed_narration_of_every_scene() -> No
     assert _read(_rows()).learning is None
 
 
+def test_the_facts_a_script_kept_come_with_it() -> None:
+    fact = {"id": "f1", "kind": "PART", "part": "mai", "key_terms": ["mai"]}
+    rows = _rows()
+    rows[0]["story_content"] = {
+        **rows[0]["story_content"],
+        "learning": {"scenes": [{"scene_index": 1}], "facts": [fact]},
+    }
+    rows.append([{"scene_index": 1, "title": "Cảnh đầu", "narration": "Rùa có mai."}])
+
+    assert _read(rows).learning["facts"] == [fact]
+
+
 def test_missing_or_inconsistent_data_answers_none() -> None:
     assert _read(_rows(**{"0": None})) is None
     assert _read(_rows(), _Storage(None)) is None

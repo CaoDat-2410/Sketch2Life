@@ -322,6 +322,7 @@ def _parent_worker_input_v3(
         visible_features=visible_features,
         lesson_notes=lesson_notes,
         enabled=get_settings().story_learning,
+        pipeline=get_settings().story_pipeline,
     )
     if learning_request is not None:
         worker_input["learning"] = learning_request

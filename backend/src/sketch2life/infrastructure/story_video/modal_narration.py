@@ -2,6 +2,9 @@
 
 Implements ``NarrationPort``. The clause is staged as ``input/request.json`` on the scratch volume, the call is awaited
 and the WAV comes back in the worker response; its hash is verified. Failures are ``VideoPipelineError`` codes only.
+
+FEAT-101: ``synthesize_many`` asks ``synthesize-narration-set`` for every clause in one call (a ZIP of WAVs);
+``prepare_ahead`` sends the same call during script review and waits for nothing.
 """
 
 from __future__ import annotations
@@ -11,7 +14,8 @@ import io
 import json
 import time
 import uuid
-from collections.abc import Callable
+import zipfile
+from collections.abc import Callable, Sequence
 from typing import Any, Final
 
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
@@ -23,6 +27,7 @@ from sketch2life.infrastructure.ai.modal_silent_story_video import (
 )
 
 FUNCTION_NAME: Final = "synthesize-narration-clause"
+SET_FUNCTION_NAME: Final = "synthesize-narration-set"
 MANIFEST_SCHEMA: Final = "sketch2life.modal.ai-request.v1"
 WORKER_INPUT_SCHEMA: Final = "sketch2life.modal.worker-input.v1"
 WORKER_OUTPUT_SCHEMA: Final = "sketch2life.modal.worker-output.v1"
@@ -30,11 +35,39 @@ WORKLOAD: Final = "tts.narration.generate"
 VOICE: Final = "Hải Đăng"
 CLAUSE_MAX_CHARS: Final = 100
 WAIT_TIMEOUT_SECONDS: Final = 280
+SET_WAIT_TIMEOUT_SECONDS: Final = 580
+MOST_SET_BYTES: Final = 16 * 1024 * 1024
 APP_NAME: Final = LANGUAGE_AUDIO_APP_NAME
 
 
 def _canonical(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _clause(spoken_text: str) -> str:
+    text = spoken_text.strip()
+    if not text or len(text) > CLAUSE_MAX_CHARS:
+        raise VideoPipelineError("VIDEO_NARRATION_CLAUSE_INVALID")
+    return text
+
+
+def _unzipped(archive: bytes, count: int) -> list[bytes]:
+    """The WAVs of a worker's ZIP: exactly the asked number, named in order."""
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as packed:
+            entries = packed.infolist()
+            if (
+                [entry.filename for entry in entries] != [f"{number:03}.wav" for number in range(count)]
+                or sum(entry.file_size for entry in entries) > MOST_SET_BYTES
+            ):
+                raise ValueError
+            sounds = [packed.read(entry) for entry in entries]
+    except (ValueError, OSError, zipfile.BadZipFile):
+        raise VideoPipelineError("VIDEO_NARRATION_OUTPUT_INVALID") from None
+    if not all(sound.startswith(b"RIFF") for sound in sounds):
+        raise VideoPipelineError("VIDEO_NARRATION_OUTPUT_INVALID")
+    return sounds
 
 
 class ModalNarrationSynthesizer:
@@ -45,19 +78,44 @@ class ModalNarrationSynthesizer:
         *,
         volume: Any | None = None,
         function: Any | None = None,
+        set_function: Any | None = None,
         timeout_seconds: float = WAIT_TIMEOUT_SECONDS,
+        set_timeout_seconds: float = SET_WAIT_TIMEOUT_SECONDS,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._volume = volume
         self._function = function
+        self._set_function = set_function
         self._timeout = timeout_seconds
+        self._set_timeout = set_timeout_seconds
         self._sleep = sleep
 
     def synthesize(self, spoken_text: str) -> bytes:
-        text = spoken_text.strip()
-        if not text or len(text) > CLAUSE_MAX_CHARS:
-            raise VideoPipelineError("VIDEO_NARRATION_CLAUSE_INVALID")
-        request_bytes = _canonical({"text": text, "voice": VOICE})
+        text = _clause(spoken_text)
+        sent = self._dispatch({"text": text, "voice": VOICE}, self._resolve_function)
+        return self._collect(*sent, content_type="audio/wav", timeout=self._timeout)
+
+    def synthesize_many(self, spoken_texts: Sequence[str]) -> list[bytes]:
+        """One 16-bit PCM WAV per clause, in order, from one call."""
+
+        texts = [_clause(text) for text in spoken_texts]
+        if not texts:
+            return []
+        sent = self._dispatch({"texts": texts, "voice": VOICE}, self._resolve_set_function)
+        archive = self._collect(*sent, content_type="application/zip", timeout=self._set_timeout)
+        return _unzipped(archive, len(texts))
+
+    def prepare_ahead(self, spoken_texts: Sequence[str]) -> None:
+        """Send the clauses and wait for nothing: the worker keeps them for the video run."""
+
+        texts = [_clause(text) for text in spoken_texts]
+        if texts:
+            self._dispatch({"texts": texts, "voice": VOICE}, self._resolve_set_function)
+
+    def _dispatch(
+        self, request: dict[str, Any], resolve: Callable[[], Any]
+    ) -> tuple[Any, str, str]:
+        request_bytes = _canonical(request)
         manifest = {
             "schema_version": MANIFEST_SCHEMA,
             "asset": {
@@ -89,10 +147,15 @@ class ModalNarrationSynthesizer:
         except Exception:  # noqa: BLE001 - provider detail never leaves this layer
             raise VideoPipelineError("VIDEO_NARRATION_STAGING_FAILED") from None
         try:
-            call = self._resolve_function().spawn(worker_input)
+            call = resolve().spawn(worker_input)
         except Exception:  # noqa: BLE001
             raise VideoPipelineError("VIDEO_NARRATION_DISPATCH_UNKNOWN") from None
-        deadline = time.monotonic() + self._timeout
+        return call, job_id, attempt_id
+
+    def _collect(
+        self, call: Any, job_id: str, attempt_id: str, *, content_type: str, timeout: float
+    ) -> bytes:
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 result = call.get(timeout=0)
@@ -110,14 +173,14 @@ class ModalNarrationSynthesizer:
             or result.get("job_id") != job_id
             or result.get("attempt_id") != attempt_id
             or not isinstance(asset, dict)
-            or asset.get("content_type") != "audio/wav"
+            or asset.get("content_type") != content_type
             or not isinstance(asset.get("bytes"), bytes)
         ):
             raise VideoPipelineError("VIDEO_NARRATION_OUTPUT_INVALID")
-        audio: bytes = asset["bytes"]
-        if hashlib.sha256(audio).hexdigest() != asset.get("sha256") or len(audio) != asset.get("size_bytes"):
+        data: bytes = asset["bytes"]
+        if hashlib.sha256(data).hexdigest() != asset.get("sha256") or len(data) != asset.get("size_bytes"):
             raise VideoPipelineError("VIDEO_NARRATION_HASH_MISMATCH")
-        return audio
+        return data
 
     def _resolve_volume(self) -> Any:
         if self._volume is None:
@@ -125,6 +188,13 @@ class ModalNarrationSynthesizer:
 
             self._volume = modal.Volume.from_name(_SCRATCH_VOLUME, environment_name=_ENVIRONMENT, version=_VOLUME_VERSION)
         return self._volume
+
+    def _resolve_set_function(self) -> Any:
+        if self._set_function is None:
+            import modal
+
+            self._set_function = modal.Function.from_name(APP_NAME, SET_FUNCTION_NAME, environment_name=_ENVIRONMENT)
+        return self._set_function
 
     def _resolve_function(self) -> Any:
         if self._function is None:

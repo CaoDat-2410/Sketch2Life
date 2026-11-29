@@ -14,6 +14,8 @@ from typing import Any, Protocol
 from sketch2life.application.video_pipeline.caption_plan import Cue
 from sketch2life.application.video_pipeline.timeline_planner import PlannerSubject
 from sketch2life.application.video_pipeline.video_plan import ScenePlan, VideoPlan
+from sketch2life.domain.layer_scene import Beat
+from sketch2life.domain.layer_stage import SceneWords
 
 
 class VideoPipelineError(RuntimeError):
@@ -57,12 +59,26 @@ class ScenePrepJob:
     staging: Mapping[str, Any] | None = None  # ``sketch2life.story-staging.v1`` for the whole plan
     secondary_ids: tuple[str, ...] = ()
     plate_attempt: int = 0  # above 0: paint the background again with another seed
+    # FEAT-101: what the script asks to be painted for this scene, and in which light.
+    direction: Mapping[str, Any] | None = None
+    light: str = "day"
+
+
+@dataclass(frozen=True, slots=True)
+class PictureRequest:
+    """One picture to paint: ``background`` or ``prop``, from checked English words."""
+
+    kind: str
+    text: str
+    light: str
+    seed: int
 
 
 @dataclass(frozen=True, slots=True)
 class PreparedScene:
     keyframe_png: bytes
-    background: str  # "AI" | "PAPER"
+    background: str  # "AI" | "PAPER" | "SET"
+    layers: object | None = None  # what the ``layers`` engine prepared for its own renderer
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +87,13 @@ class SceneRenderJob:
     keyframe_png: bytes
     storyboard_sha256: str = ""  # the confirmed story's hash; the renderer falls back to its own default
     scene_count: int = 0
+    # FEAT-099: for a learning script, when each sentence is spoken inside the scene and the fact
+    # it tells; the age it is told to; and what preparation made for the renderer.
+    beats: tuple[Beat, ...] = ()
+    age_months: int = 0
+    layers: object | None = None
+    # FEAT-099 Rev 9: what every scene of the script says; each scene is set from it.
+    words: tuple[SceneWords, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +101,8 @@ class SceneClip:
     scene_index: int
     video: bytes
     frames: int
+    # FEAT-101: already at the video's size, rate and format, so the assembler may join it as it is.
+    final: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +140,26 @@ class ScenePreparationPort(Protocol):
 
 class SceneRenderPort(Protocol):
     def render(self, job: SceneRenderJob) -> SceneClip: ...
+
+
+class PicturePainterPort(Protocol):
+    def paint(self, requests: Sequence[PictureRequest]) -> list[bytes]:
+        """A PNG per request, in order; raises ``VideoPipelineError`` when it cannot paint."""
+
+    def paint_ahead(self, requests: Sequence[PictureRequest]) -> None:
+        """Ask for pictures that will be wanted soon; nothing is waited for or reported."""
+
+
+class PictureCheckPort(Protocol):
+    def check_picture(self, picture_png: bytes, kind: str, asked: str) -> tuple[str, ...]:
+        """Problem codes seen in one painted picture; raises ``VideoPipelineError`` when it cannot
+        look."""
+
+
+class PropCutterPort(Protocol):
+    def cut_things(self, items: Sequence[tuple[bytes, str]]) -> list[Any]:
+        """For each ``(picture, name)`` the thing's mask (mode ``L``, the picture's size) or
+        ``None``; raises ``VideoPipelineError`` when it cannot cut."""
 
 
 class SceneCheckPort(Protocol):
@@ -155,9 +200,13 @@ __all__ = [
     "AssembleJob",
     "AssemblerPort",
     "NarrationPort",
+    "PictureCheckPort",
+    "PicturePainterPort",
+    "PictureRequest",
     "PipelineResult",
     "PlacedChunk",
     "PreparedScene",
+    "PropCutterPort",
     "SceneCheckPort",
     "SceneClip",
     "ScenePrepJob",

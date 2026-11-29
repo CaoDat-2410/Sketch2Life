@@ -159,6 +159,8 @@ class SqlVideoSourceReader:
             "scenes": [
                 {**planned[row["scene_index"]], "title": row["title"], "narration": row["narration"]} for row in rows
             ],
+            # FEAT-099: what each sentence teaches, when the script kept its facts.
+            **({"facts": list(stored["facts"])} if stored.get("facts") else {}),
         }
 
     def _drawing(self, key: str, expected_sha256: str) -> bytes | None:

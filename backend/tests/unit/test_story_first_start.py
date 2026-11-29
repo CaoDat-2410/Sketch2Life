@@ -327,7 +327,7 @@ def test_the_parent_worker_input_is_the_v3_shape_with_the_primary_activity() -> 
 
 def _learning_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        story_first_start, "get_settings", lambda: SimpleNamespace(story_learning=True)
+        story_first_start, "get_settings", lambda: SimpleNamespace(story_learning=True, story_pipeline=False)
     )
 
 

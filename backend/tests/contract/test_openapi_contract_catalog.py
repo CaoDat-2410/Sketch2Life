@@ -184,6 +184,8 @@ PR22_UNCATALOGUED_OPERATIONS = {
     ("post", "/api/teacher/v1/organizations/{organization_id}/ai/sketch-decks"),
     # FEAT-086 Teacher visual generation is mounted but has no approved catalog entry yet.
     ("post", "/api/teacher/v1/organizations/{organization_id}/ai/lesson-visuals"),
+    # FEAT-099 scene pictures of a script; runtime-only until the SRS amendment is signed.
+    ("get", "/api/parent/v1/ai/story-runs/{run_id}/scene-stills"),
 }
 CONTRACT_PARAMETER = re.compile(r"\b(path|query|header|cookie)\s+`([^`]+)`:\s*([^;]+)")
 CONTRACT_REQUEST_BODY = re.compile(
@@ -327,7 +329,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
     assert spec["openapi"] == "3.1.0"
     assert spec["tags"] == public_tags(TAG_DESCRIPTIONS)
     expected_operation_count = (
-        201 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(QUOTA_OPERATIONS)
+        202 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(QUOTA_OPERATIONS)
     )
     assert len(operations) == expected_operation_count
     catalog_operations = set(MOUNTED_OPERATIONS)
@@ -371,7 +373,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
     ]
     assert "x-contract-surface" not in profile_lookup
     assert len(PILOT_ONLY_OPERATIONS) == 5
-    assert len(PR22_UNCATALOGUED_OPERATIONS) == 17
+    assert len(PR22_UNCATALOGUED_OPERATIONS) == 18
 
     assert (
         "post",
@@ -733,7 +735,7 @@ def test_runtime_openapi_operation_ids_are_non_empty_and_unique(
         if method.lower() in HTTP_METHODS
     ]
     expected_operation_count = (
-        201 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(QUOTA_OPERATIONS)
+        202 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(QUOTA_OPERATIONS)
     )
     assert len(operation_ids) == expected_operation_count
     assert all(isinstance(value, str) and value for value in operation_ids)
