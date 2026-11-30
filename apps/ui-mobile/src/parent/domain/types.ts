@@ -245,14 +245,96 @@ export type ParentNotificationReadAllV1 = {
   marked_count: number;
 };
 
+/** Parent-scoped BE1 quota summary. Field names mirror the billing service response. */
+export type ParentQuotaGrant = {
+  grant_id: string;
+  kind: string;
+  units: number;
+  used: number;
+  available: number;
+  period: string | null;
+  expires_at: string | null;
+};
+
+export type ParentQuotaAllocation = {
+  allocated_unused_units: number;
+  available_school_units: number;
+  teachers: {
+    teacher_ref: string;
+    allocation_id: string;
+    available_units: number;
+    revision: number;
+    active: boolean;
+  }[];
+};
+
 export type ParentVideoQuota = {
-  contract: 'ParentVideoQuotaSummaryV1';
-  configuration_state: 'CONFIGURED' | 'NOT_CONFIGURED';
-  period_start: string;
-  period_end: string;
-  granted: number | null;
-  used: number | null;
-  available: number | null;
+  owner_kind: string;
+  available_units: number;
+  granted_units: number;
+  used_units: number;
+  grants: ParentQuotaGrant[];
+  allocation: ParentQuotaAllocation | null;
+};
+
+export type ParentQuotaProduct = {
+  product_id: string;
+  offer_id: string;
+  version: number;
+  display_name: string;
+  offer_kind: 'MONTHLY' | 'TOP_UP';
+  cycle_months: number | null;
+  units: number;
+  amount_vnd: number;
+  active: boolean;
+};
+
+export type ParentQuotaPaymentAttempt = {
+  provider: string;
+  state: string;
+  checkout_url: string | null;
+  expires_at: string | null;
+};
+
+export type ParentQuotaInvoice = {
+  invoice_id: string;
+  units: number;
+  amount_vnd: number;
+  state: string;
+  provider: string;
+  payment_mode: string;
+  created_at: string | null;
+  attempts: ParentQuotaPaymentAttempt[];
+};
+
+export type ParentQuotaInvoicePage = { items: ParentQuotaInvoice[]; total: number };
+
+export type ParentQuotaPaymentSettings = {
+  real_payments_enabled: boolean;
+  momo_checkout_enabled: boolean;
+  vnpay_checkout_enabled: boolean;
+  momo_sandbox_enabled: boolean;
+  vnpay_sandbox_enabled: boolean;
+  monthly_auto_renew_enabled: boolean;
+};
+
+export type ParentQuotaCheckoutResult = {
+  invoice_id: string;
+  state: string;
+  checkout_url: string | null;
+};
+
+export type ParentQuotaReconcileResult = {
+  invoice_id: string;
+  state: string;
+  reconciled: boolean;
+};
+
+export type ParentQuotaCancelResult = {
+  invoice_id: string;
+  state: string;
+  canceled: boolean;
+  reconciled: boolean;
 };
 
 export type ParentLessonDelivery = {
@@ -278,11 +360,19 @@ export type ParentLessonDeliveryPage = {
   next_cursor: string | null;
 };
 
+/** FEAT-101: the page a looked-up point was taken from. */
+export type StoryFactSource = { point: string; title: string; url: string };
+
+/** FEAT-101: what the AI review still doubts about one scene. */
+export type StoryReviewDoubt = { scene_index: number; flags: Array<'AGE' | 'NEW_CLAIM' | 'PICTURE' | 'SAFETY'> };
+
 /** FEAT-094: what the child learns from a story, and how far a person had checked those facts. */
 export type StoryLearning = {
-  fact_source: 'CARD' | 'LESSON' | 'AI_DRAFT';
+  fact_source: 'CARD' | 'LESSON' | 'AI_DRAFT' | 'CHECKED' | 'OBSERVATION';
   verified: boolean;
   points: string[];
+  sources?: StoryFactSource[];
+  review?: StoryReviewDoubt[];
 };
 
 export type StoryDraft = {

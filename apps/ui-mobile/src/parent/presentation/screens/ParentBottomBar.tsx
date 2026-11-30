@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { palette } from '../components/ui';
+import { palette, radius } from '../components/ui';
 
 export type ParentMainTab = 'home' | 'lessons' | 'activity' | 'profiles';
 
@@ -16,15 +15,17 @@ type Props = {
 
 const tabs: { id: ParentMainTab; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { id: 'home', label: 'Trang chủ', icon: 'home-outline' },
-  { id: 'lessons', label: 'Khám phá', icon: 'compass-outline' },
-  { id: 'activity', label: 'Câu chuyện', icon: 'book-outline' },
-  { id: 'profiles', label: 'Cá nhân', icon: 'person-circle-outline' },
+  { id: 'lessons', label: 'Giáo án', icon: 'library-outline' },
+  { id: 'activity', label: 'Truyện', icon: 'book-outline' },
+  { id: 'profiles', label: 'Cài đặt', icon: 'settings-outline' },
 ];
+
+const barHeight = 64;
 
 export function ParentBottomBar({ activeTab, onNavigate, onStart, startLabel }: Props): React.JSX.Element {
   const [startFocused, setStartFocused] = useState(false);
   const { bottom, left, right } = useSafeAreaInsets();
-  const totalBarHeight = 56 + bottom;
+  const totalBarHeight = barHeight + bottom;
 
   return (
     <View style={[styles.bar, { height: totalBarHeight, flexBasis: totalBarHeight, paddingLeft: left, paddingRight: right }]}>
@@ -39,14 +40,9 @@ export function ParentBottomBar({ activeTab, onNavigate, onStart, startLabel }: 
             onPress={onStart}
             onFocus={() => setStartFocused(true)}
             onBlur={() => setStartFocused(false)}
-            style={({ pressed }) => [styles.startAction, startFocused && styles.startActionFocused, pressed && styles.startActionPressed]}
+            style={({ pressed }) => [styles.startButton, startFocused && styles.focusRing, pressed && styles.startPressed]}
           >
-            <View style={styles.startButtonRing}>
-              <LinearGradient colors={['#9838F3', '#6818D2']} start={{ x: 0.3, y: 0 }} end={{ x: 0.8, y: 1 }} style={styles.startButton}>
-                <Ionicons name={startLabel === 'Tiếp tục' ? 'play' : 'camera-outline'} size={25} color="#FFFFFF" accessible={false} />
-              </LinearGradient>
-            </View>
-            <Text style={styles.startLabel}>Sáng tạo</Text>
+            <Ionicons name={startLabel === 'Tiếp tục' ? 'play' : 'camera-outline'} size={26} color={palette.actionText} accessible={false} />
           </Pressable>
         </View>
         {tabs.slice(2).map((tab) => (
@@ -78,51 +74,22 @@ function ParentBottomBarItem({
       onBlur={() => setFocused(false)}
       style={({ pressed }) => [styles.item, active && styles.activeItem, focused && styles.focusRing, pressed && styles.pressed]}
     >
-      <View style={styles.iconBadge}>
-        <Ionicons name={active && tab.id === 'home' ? 'home' : tab.icon} size={27} color={active ? '#7435D5' : '#756A80'} accessible={false} />
-      </View>
-      <Text style={[styles.label, active && styles.activeLabel]}>{tab.label}</Text>
+      <Ionicons name={active && tab.id === 'home' ? 'home' : tab.icon} size={24} color={active ? palette.violet : palette.muted} accessible={false} />
+      <Text numberOfLines={1} style={[styles.label, active && styles.activeLabel]}>{tab.label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
-    position: 'relative',
-    height: 56,
-    flexBasis: 56,
-    backgroundColor: '#FFFEFD',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    borderTopWidth: 1,
-    borderTopColor: '#F0E7F5',
-    shadowColor: '#512A78',
-    shadowOffset: { width: 0, height: -5 },
-    shadowOpacity: 0.12,
-    shadowRadius: 18,
-    elevation: 9,
-  },
-  tabList: {
-    height: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 6,
-    paddingTop: 3,
-    paddingBottom: 3,
-  },
-  item: { flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 1, borderRadius: 18, borderWidth: 2, borderColor: 'transparent' },
-  activeItem: { backgroundColor: '#F1E7FF' },
-  centerSlot: { position: 'relative', flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
-  iconBadge: { width: 34, height: 29, alignItems: 'center', justifyContent: 'center' },
+  bar: { height: barHeight, flexBasis: barHeight, backgroundColor: palette.white, borderTopWidth: 1, borderTopColor: palette.line },
+  tabList: { height: barHeight, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 6 },
+  item: { flex: 1, minWidth: 0, minHeight: 50, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: radius.s, borderWidth: 2, borderColor: 'transparent' },
+  activeItem: { backgroundColor: palette.lavender },
+  centerSlot: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  startButton: { width: 52, height: 52, borderRadius: radius.full, backgroundColor: palette.violet, alignItems: 'center', justifyContent: 'center' },
+  startPressed: { opacity: 0.82 },
   focusRing: { borderColor: palette.focus, borderWidth: 3 },
-  pressed: { backgroundColor: '#E9D9FF' },
-  startAction: { position: 'absolute', zIndex: 4, top: -5, left: 0, right: 0, minHeight: 68, alignItems: 'center', justifyContent: 'flex-start', borderRadius: 20, borderWidth: 2, borderColor: 'transparent' },
-  startActionFocused: { borderColor: palette.focus, borderWidth: 3 },
-  startActionPressed: { opacity: 0.82 },
-  startButtonRing: { width: 52, height: 52, borderRadius: 26, borderWidth: 4, borderColor: '#FFFFFF', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', elevation: 5, shadowColor: '#5A258C', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 7 },
-  startButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  startLabel: { marginTop: 1, color: '#5A1D9E', fontSize: 11, lineHeight: 14, fontWeight: '800', textAlign: 'center' },
-  label: { color: '#6E6379', fontSize: 10.5, lineHeight: 13, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
-  activeLabel: { color: '#7435D5', fontWeight: '900' },
+  pressed: { opacity: 0.82 },
+  label: { color: palette.muted, fontSize: 12, lineHeight: 15, fontWeight: '700', textAlign: 'center' },
+  activeLabel: { color: palette.violet, fontWeight: '800' },
 });

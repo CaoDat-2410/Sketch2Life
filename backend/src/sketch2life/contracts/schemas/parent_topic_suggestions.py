@@ -94,11 +94,67 @@ class ParentCustomSubjectValidationV1(BaseModel):
     message_vi: str = Field(min_length=2, max_length=240)
 
 
+class ParentCustomTopicCardsRequestV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    draft_id: UUID
+    request_id: UUID
+    topic: str = Field(min_length=2, max_length=120)
+    exclude_subjects: list[str] = Field(default_factory=list, max_length=24)
+
+
+class ParentCustomTopicCardsV1(BaseModel):
+    """Subject cards for a typed topic. There is always at least one."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    contract: Literal["ParentCustomTopicCardsV1"]
+    request_id: UUID
+    draft_id: UUID
+    topic_id: str = Field(pattern=r"^custom-[0-9a-f]{12}$")
+    topic: str = Field(min_length=2, max_length=120)
+    source: Literal["QWEN_DRAFT", "TOPIC_FALLBACK"]
+    review_required: Literal[True]
+    cards: list[ParentDrawingSubjectCardV1] = Field(min_length=1, max_length=3)
+    message_vi: str = Field(min_length=2, max_length=240)
+
+
+class ParentSubjectResolutionRequestV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    topic_id: str | None = Field(
+        default=None, min_length=2, max_length=48, pattern=r"^[a-z0-9-]+$"
+    )
+    topic: str | None = Field(default=None, min_length=2, max_length=120)
+    subject: str = Field(min_length=2, max_length=80)
+
+
+class ParentSubjectResolutionV1(BaseModel):
+    """What is known about a typed subject. ``subject`` is always the adult's own words."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    contract: Literal["ParentSubjectResolutionV1"]
+    subject: str = Field(min_length=2, max_length=80)
+    kind: Literal["REAL", "IMAGINARY", "PERSON", "UNSUITABLE", "UNCLEAR", "UNKNOWN"]
+    source: Literal["RULES", "CATALOG", "AI", "NONE"]
+    topic_fit: Literal["FITS", "OTHER_TOPIC", "NOT_CHECKED"]
+    other_topic_vi: str | None = Field(default=None, max_length=80)
+    lookup_name: str | None = Field(default=None, max_length=80)
+    suggestions: list[str] = Field(default_factory=list, max_length=3)
+    can_continue: bool
+    message_vi: str = Field(min_length=2, max_length=240)
+
+
 __all__ = [
     "ParentCustomSubjectValidationRequestV1",
     "ParentCustomSubjectValidationV1",
+    "ParentCustomTopicCardsRequestV1",
+    "ParentCustomTopicCardsV1",
     "ParentDrawingSubjectCardV1",
     "ParentDrawingSubjectSuggestionSetV1",
+    "ParentSubjectResolutionRequestV1",
+    "ParentSubjectResolutionV1",
     "ParentTopicCardV1",
     "ParentTopicSuggestionSetV1",
     "ParentTopicSubjectDraftItemV1",

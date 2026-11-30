@@ -33,6 +33,17 @@
       ]
     },
     {
+      "id": "part-5",
+      "kind": "PART",
+      "part": "râu",
+      "min_age_months": 36,
+      "text": "Hai cái râu giúp ong ngửi mùi hoa và sờ để nhận biết.",
+      "key_terms": [
+        "râu",
+        "ngửi"
+      ]
+    },
+    {
       "id": "part-2",
       "kind": "PART",
       "part": "vòi",

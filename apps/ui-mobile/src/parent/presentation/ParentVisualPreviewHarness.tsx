@@ -10,7 +10,12 @@ import type {
   ParentDrawingCandidateV1,
   ParentGroupInvitation,
   ParentNotification,
+  ParentQuotaInvoice,
+  ParentQuotaPaymentSettings,
+  ParentQuotaProduct,
+  ParentVideoQuota,
   ParentProfileViewV1,
+  ParentStoryRunSummary,
   ParentStoryRunV1,
   ParentActivitySuggestionSetV1,
   ParentTopicCardV1,
@@ -18,8 +23,10 @@ import type {
   StoryDraft,
 } from '../domain/types';
 import type { ParentCapabilityState } from '../application/ports/ParentCapabilityPorts';
+import type { RunContent } from '../application/parentRunContent';
 import { createUnavailableParentConsentState } from './navigation/workflowTypes';
 import { Card, Notice, PrimaryButton, ScreenFrame, ScreenScrollView, SecondaryButton, palette } from './components/ui';
+import { useAppBack } from './components/useHardwareBack';
 import { AccountScreen } from './screens/AccountScreen';
 import { ActivityScreen } from './screens/ActivityScreen';
 import { AuthScreen } from './screens/AuthScreen';
@@ -37,6 +44,8 @@ import { ProfileScreen } from './screens/ProfileScreen';
 import { ProfileSharingScreen } from './screens/ProfileSharingScreen';
 import { ParentBottomBar } from './screens/ParentBottomBar';
 import { QuotaScreen } from './screens/QuotaScreen';
+import { VideoScreen } from './screens/VideoScreen';
+import type { VideoPanel } from '../application/parentPhaseB';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { StoryHistoryScreen } from './screens/StoryHistoryScreen';
 import { StoryScreen } from './screens/StoryScreen';
@@ -54,11 +63,11 @@ import {
 const previewTabs = [
   { id: 'auth', label: 'Đăng nhập' },
   { id: 'account', label: 'Tài khoản' },
-  { id: 'settings', label: 'Cài đặt' },
+  { id: 'settings', label: 'Trong buổi vẽ' },
   { id: 'home', label: 'Trang chủ' },
   { id: 'home-new', label: 'Trang chủ · buổi mới' },
-  { id: 'profiles', label: 'Gia đình' },
-  { id: 'family-unselected', label: 'Gia đình · chưa chọn' },
+  { id: 'profiles', label: 'Cài đặt' },
+  { id: 'family-unselected', label: 'Cài đặt · chưa chọn' },
   { id: 'profile-create', label: 'Tạo hồ sơ' },
   { id: 'profile-edit', label: 'Sửa hồ sơ' },
   { id: 'sharing', label: 'Chia sẻ' },
@@ -79,7 +88,10 @@ const previewTabs = [
   { id: 'handoff', label: 'Trạng thái' },
   { id: 'history', label: 'Lịch sử buổi' },
   { id: 'lesson-history', label: 'Bài đã học' },
+  { id: 'history-data', label: 'Lịch sử · dữ liệu' },
   { id: 'quota', label: 'Lượt dùng' },
+  { id: 'quota-data', label: 'Lượt dùng · dữ liệu' },
+  { id: 'video-quota', label: 'Video · hết lượt' },
   { id: 'notifications', label: 'Thông báo · khóa' },
   { id: 'notifications-empty', label: 'Thông báo · trống' },
   { id: 'notifications-list', label: 'Thông báo · danh sách' },
@@ -155,6 +167,14 @@ const previewLessons: LessonSummary[] = [
     lesson_id: 'preview-lesson-02',
     version_id: 'Mô phỏng · phiên bản 02',
     title: 'Mô phỏng · chăm sóc hạt giống',
+  },
+  {
+    ...previewLessonSummary,
+    lesson_id: 'preview-lesson-03',
+    version_id: 'Mô phỏng · phiên bản 03',
+    title: 'Mô phỏng · vòng đời con bướm',
+    topic: 'Côn trùng',
+    access_source: 'PUBLIC',
   },
 ];
 
@@ -305,6 +325,18 @@ const previewStory: StoryDraft = {
 
 const previewTranscript: ParentRunTranscriptV1 | null = null;
 
+// Made-up history: one session with an activity, one without, one whose content could not be read.
+const previewRuns: ParentStoryRunSummary[] = [
+  { run_id: 'preview-run-open', parent_profile_id: 'preview', run_state: 'VIDEO_READY', revision: 1, deleting: false, can_cancel: true, can_delete: false, created_at: '2026-11-27T08:00:00Z', updated_at: '2026-11-27T08:00:00Z' },
+  { run_id: 'preview-run-done', parent_profile_id: 'preview', run_state: 'COMPLETED', revision: 1, deleting: false, can_cancel: false, can_delete: true, created_at: '2026-11-26T08:00:00Z', updated_at: '2026-11-26T08:00:00Z' },
+  { run_id: 'preview-run-unread', parent_profile_id: 'preview', run_state: 'FAILED', revision: 1, deleting: false, can_cancel: false, can_delete: true, created_at: '2026-11-20T08:00:00Z', updated_at: '2026-11-20T08:00:00Z' },
+];
+const previewRunContents: Record<string, RunContent | null> = {
+  'preview-run-open': { activity: null, story: { ...previewStory, title: 'Mô phỏng · hươu nâu và cánh đồng' }, subject: null },
+  'preview-run-done': { activity: { ...previewActivity, activity_ref: null, source: 'AI_GENERATED_DRAFT', lesson_title: null, lesson_topic: null }, story: previewStory, subject: null },
+  'preview-run-unread': null,
+};
+
 function previewNotificationDate(daysAgo: number, hour: number): string {
   const date = new Date();
   date.setDate(date.getDate() - daysAgo);
@@ -312,6 +344,31 @@ function previewNotificationDate(daysAgo: number, hour: number): string {
   return date.toISOString();
 }
 
+// Made-up quota data: one pending sandbox invoice and one paid one.
+const previewQuota: ParentVideoQuota = {
+  owner_kind: 'PARENT_ACCOUNT', available_units: 4, granted_units: 7, used_units: 3, allocation: null,
+  grants: [
+    { grant_id: 'preview-included', kind: 'INCLUDED', units: 2, used: 2, available: 0, period: '2026-11', expires_at: '2026-11-30T17:00:00Z' },
+    { grant_id: 'preview-top-up', kind: 'TOP_UP', units: 5, used: 1, available: 4, period: null, expires_at: null },
+  ],
+};
+const previewQuotaProducts: ParentQuotaProduct[] = [
+  { product_id: 'preview-product', offer_id: 'preview-offer', version: 1, display_name: 'Gói 5 lượt', offer_kind: 'TOP_UP', cycle_months: null, units: 5, amount_vnd: 249000, active: true },
+];
+const previewQuotaInvoices: ParentQuotaInvoice[] = [
+  { invoice_id: 'preview-invoice-pending', units: 5, amount_vnd: 249000, state: 'PENDING', provider: 'MOMO', payment_mode: 'MANUAL', created_at: '2026-11-29T02:00:00Z', attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: 'https://sandbox.invalid/pay', expires_at: '2099-01-01T00:00:00Z' }] },
+  { invoice_id: 'preview-invoice-paid', units: 5, amount_vnd: 249000, state: 'PAID', provider: 'VNPAY', payment_mode: 'MANUAL', created_at: '2026-11-12T02:00:00Z', attempts: [] },
+];
+const previewPaymentSettings: ParentQuotaPaymentSettings = {
+  real_payments_enabled: true, momo_checkout_enabled: true, vnpay_checkout_enabled: true,
+  momo_sandbox_enabled: true, vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false,
+};
+const previewVideoWithoutUnits: VideoPanel = {
+  headline: 'Sẵn sàng tạo video', detail: null, tone: 'info', inFlight: false, canRequest: true, requiresReason: false,
+  needsScriptReview: false, canPlay: false, canMarkUnsuitable: false, canComplete: false, closed: false,
+  requestsRemaining: 3, scenes: [], postVideoActivities: null, storyConfirmationRequired: false, onlyCancel: false,
+  progress: null, captions: null,
+};
 const previewNotifications: ParentNotification[] = [
   {
     contract: 'NotificationV1',
@@ -364,7 +421,7 @@ function CapturePreviewScreen({ state }: { state: CapturePreviewState }): React.
   const cameraDenied = state === 'camera-denied';
 
   return (
-    <ScreenFrame title="Chụp hoặc chọn tranh" subtitle="Ảnh tranh giấy là bắt buộc." step="4 / 8" onBack={ignoreAction}>
+    <ScreenFrame title="Chụp hoặc chọn tranh" onBack={ignoreAction}>
       <Card style={styles.capturePreviewCard}>
         <Text style={styles.capturePreviewRequired}>BẮT BUỘC</Text>
         {cameraDenied ? <Notice text="Camera chưa được cấp quyền. Vẫn có thể chọn tranh từ thư viện." tone="error" /> : null}
@@ -431,7 +488,6 @@ function UnderstandingPreview(): React.JSX.Element {
   const [roles, setRoles] = useState(() => initialSubjectRoles(previewCandidate));
   return <UnderstandingScreen
     candidate={previewCandidate}
-    stepLabel="5 / 8"
     subject={subject}
     busy={false}
     error=""
@@ -451,6 +507,8 @@ function UnderstandingPreview(): React.JSX.Element {
 
 export function ParentVisualPreviewHarness(): React.JSX.Element {
   const [activePreview, setActivePreview] = useState<PreviewId>('auth');
+  // Android Back answers the screen's own arrow here too, as in the app.
+  useAppBack('home', ignoreAction);
   const previewScreens: Record<PreviewId, React.JSX.Element> = {
     auth: <AuthScreen
       busy={false}
@@ -489,6 +547,8 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onResumeRun={ignoreAction}
     />,
     profiles: <ProfileScreen
+      quota={previewQuota}
+      quotaState="ready"
       profiles={[previewProfile]}
       pendingDeletions={[]}
       selectedProfileId={previewProfile.profile_id}
@@ -571,7 +631,6 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       loading={false}
       error=""
       canContinue
-      stepLabel="1 / 8"
       onSelect={ignoreAction}
       onTopic={ignoreAction}
       onRefresh={ignoreAction}
@@ -588,7 +647,6 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       guideBusy={false}
       guideError=""
       lesson={null}
-      stepLabel="2 / 8"
       canContinue={false}
       error=""
       onIdea={ignoreAction}
@@ -599,17 +657,16 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onContinue={ignoreAction}
       onBack={ignoreAction}
     />,
-    guide: <DrawingGuideScreen lesson={previewLesson} stepLabel="3 / 8" currentIndex={1} onIndexChange={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    guide: <DrawingGuideScreen lesson={previewLesson} currentIndex={1} onIndexChange={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
     capture: <CapturePreviewScreen state="empty" />,
     'capture-denied': <CapturePreviewScreen state="camera-denied" />,
     'capture-selected': <CapturePreviewScreen state="photo-selected" />,
-    transcript: <TranscriptReviewScreen stepLabel="5 / 8" transcript={previewTranscript} waiting={false} text="" edited={false} busy={false} error="" onText={ignoreAction} onConfirm={ignoreAction} onRefresh={ignoreAction} onBack={ignoreAction} />,
+    transcript: <TranscriptReviewScreen transcript={previewTranscript} waiting={false} text="" edited={false} busy={false} error="" onText={ignoreAction} onConfirm={ignoreAction} onRefresh={ignoreAction} onBack={ignoreAction} />,
     understanding: <UnderstandingPreview />,
-    'context-before': <ContextScreen profile={previewProfile} contextRun={null} stepLabel="6 / 8" busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
-    'context-after': <ContextScreen profile={previewProfile} contextRun={previewContextRun} stepLabel="6 / 8" busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
-    activity: <ActivityScreen stepLabel="7 / 8" topic="Khu vườn" subject="Một chú bướm" activities={previewActivityList} selectedIndex={0} loading={false} saving={false} attempted={false} error="" onRetry={ignoreAction} onSelect={ignoreAction} onContinue={ignoreAction} onCancel={ignoreAction} onBack={ignoreAction} />,
+    'context-before': <ContextScreen profile={previewProfile} contextRun={null} busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    'context-after': <ContextScreen profile={previewProfile} contextRun={previewContextRun} busy={false} confirmed={false} error="" onRetryCreate={ignoreAction} onConfirm={ignoreAction} onContinue={ignoreAction} onBack={ignoreAction} />,
+    activity: <ActivityScreen topic="Khu vườn" subject="Một chú bướm" activities={previewActivityList} selectedIndex={0} loading={false} saving={false} attempted={false} error="" onRetry={ignoreAction} onSelect={ignoreAction} onContinue={ignoreAction} onCancel={ignoreAction} onBack={ignoreAction} />,
     story: <StoryScreen
-      stepLabel="8 / 8"
       story={previewStory}
       storyReady
       blockedReason="Mô phỏng · lựa chọn hoạt động chưa được lưu."
@@ -635,9 +692,74 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onBack={ignoreAction}
     />,
     handoff: <HandoffScreen storyTitle="Mô phỏng · kịch bản đã xác nhận" events={[]} videoCapability={unavailable('video')} jobStage={{ state: 'unavailable', stage: 'unavailable' }} onResumeActiveRun={ignoreAction} />,
-    history: <StoryHistoryScreen capability={unavailable('run-history')} runs={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
+    history: <StoryHistoryScreen capability={unavailable('run-history')} runs={[]} loading={false} error="" hasMore={false} contents={{}} onRetryContents={ignoreAction} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
     'lesson-history': <LessonHistoryScreen capability={unavailable('lesson-history')} deliveries={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onSubmitFeedback={pendingPreviewAsync} onBack={ignoreAction} />,
-    quota: <QuotaScreen capability={unavailable('quota')} quota={null} loading={false} error="" onLoad={ignoreAction} onBack={ignoreAction} />,
+    'history-data': <StoryHistoryScreen capability={available('run-history')} runs={previewRuns} loading={false} error="" hasMore={false} contents={previewRunContents} onRetryContents={ignoreAction} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
+    quota: <QuotaScreen
+      capability={unavailable('quota')}
+      quota={null}
+      products={[]}
+      invoices={[]}
+      paymentSettings={null}
+      loading={false}
+      checkoutBusy={false}
+      actionInvoiceId=""
+      error=""
+      paymentStatus={null}
+      now={Date.now()}
+      reconcileSecondsRemaining={() => 0}
+      onLoad={ignoreAction}
+      onCheckout={ignoreAction}
+      onResumePayment={ignoreAction}
+      onReconcile={ignoreAction}
+      onCancel={ignoreAction}
+      onBack={ignoreAction}
+    />,
+    'quota-data': <QuotaScreen
+      capability={available('quota')}
+      quota={previewQuota}
+      products={previewQuotaProducts}
+      invoices={previewQuotaInvoices}
+      paymentSettings={previewPaymentSettings}
+      loading={false}
+      checkoutBusy={false}
+      actionInvoiceId=""
+      error=""
+      paymentStatus={null}
+      now={Date.parse('2026-11-29T03:00:00Z')}
+      reconcileSecondsRemaining={() => 0}
+      onLoad={ignoreAction}
+      onCheckout={ignoreAction}
+      onResumePayment={ignoreAction}
+      onReconcile={ignoreAction}
+      onCancel={ignoreAction}
+      onBack={ignoreAction}
+    />,
+    'video-quota': <VideoScreen
+      panel={previewVideoWithoutUnits}
+      busy=""
+      error="Hiện chưa còn lượt tạo video khả dụng. Hãy xem tóm tắt hạn mức hoặc mua thêm lượt."
+      quotaExceeded
+      quotaSummary={{ ...previewQuota, available_units: 0, used_units: 7, grants: previewQuota.grants.map((grant) => ({ ...grant, available: 0, used: grant.units })) }}
+      onOpenQuota={ignoreAction}
+      playback={null}
+      runId={null}
+      activity={null}
+      reason={null}
+      markingUnsuitable={false}
+      onReason={ignoreAction}
+      onRequest={ignoreAction}
+      onPlay={ignoreAction}
+      onPlaybackError={ignoreAction}
+      onStartUnsuitable={ignoreAction}
+      onCancelUnsuitable={ignoreAction}
+      onConfirmUnsuitable={ignoreAction}
+      onComplete={ignoreAction}
+      onBackToStory={ignoreAction}
+      onOpenHistory={ignoreAction}
+      onRefresh={ignoreAction}
+      onBack={ignoreAction}
+    />,
     notifications: <NotificationsScreen capability={unavailable('notifications')} items={[]} unreadCount={null} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,
     'notifications-empty': <NotificationsScreen capability={available('notifications')} items={[]} unreadCount={0} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,
     'notifications-list': <NotificationsScreen capability={available('notifications')} items={previewNotifications} unreadCount={2} loading={false} error="" hasMore onLoad={ignoreAction} onLoadMore={ignoreAction} onMarkRead={ignoreAction} onMarkAllRead={ignoreAction} onBack={ignoreAction} />,
@@ -683,16 +805,16 @@ const styles = StyleSheet.create({
   marker: { color: palette.ink, fontSize: 9, lineHeight: 12, fontWeight: '900', letterSpacing: 0.3, flexShrink: 1 },
   tabStrip: { height: 56, maxHeight: 56, flexGrow: 0, flexShrink: 0 },
   tabList: { minHeight: 56, maxHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  tab: { minHeight: 44, justifyContent: 'center', borderWidth: 1.5, borderColor: palette.outline, borderRadius: 999, paddingHorizontal: 12, backgroundColor: palette.white },
-  selectedTab: { borderWidth: 2, backgroundColor: palette.butter },
+  tab: { minHeight: 44, justifyContent: 'center', borderWidth: 1.5, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 12, backgroundColor: palette.white },
+  selectedTab: { borderWidth: 2, backgroundColor: palette.lavender },
   pressedTab: { opacity: 0.78 },
   tabText: { color: palette.muted, fontSize: 10, lineHeight: 14, fontWeight: '700' },
   selectedTabText: { color: palette.ink },
   screenContent: { flex: 1, minHeight: 0, backgroundColor: palette.background },
   bottomBarPreview: { flex: 1, justifyContent: 'flex-end', backgroundColor: palette.background },
   capturePreviewCard: { backgroundColor: palette.white, gap: 12, minWidth: 0 },
-  capturePreviewRequired: { alignSelf: 'flex-start', minHeight: 24, textAlignVertical: 'center', color: palette.ink, fontSize: 9, lineHeight: 13, fontWeight: '800', borderWidth: 1, borderColor: palette.outline, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
-  capturePreviewImageFrame: { width: '100%', aspectRatio: 280 / 190, minHeight: 190, borderRadius: 15, backgroundColor: palette.background, borderWidth: 1.5, borderColor: palette.outline, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  capturePreviewRequired: { alignSelf: 'flex-start', minHeight: 24, textAlignVertical: 'center', color: palette.ink, fontSize: 9, lineHeight: 13, fontWeight: '800', borderWidth: 1, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  capturePreviewImageFrame: { width: '100%', aspectRatio: 280 / 190, minHeight: 190, borderRadius: 15, backgroundColor: palette.background, borderWidth: 1.5, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   capturePreviewEmptyText: { color: palette.muted, fontSize: 12, lineHeight: 17, textAlign: 'center', minWidth: 0, flexShrink: 1 },
   capturePreviewSimulationLabel: { color: palette.muted, fontSize: 10, lineHeight: 14, textAlign: 'center', minWidth: 0, flexShrink: 1 },
 });

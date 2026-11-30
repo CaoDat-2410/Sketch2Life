@@ -1,11 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { ParentCapabilityState } from '../../application/ports/ParentCapabilityPorts';
 import type { ParentStoryRunSummary } from '../../domain/types';
-import { runHistoryDateLabel } from '../../application/parentRunHistory';
-import { Card, ConfirmButton, Notice, PrimaryButton, ScreenFrame, palette } from '../components/ui';
+import { runCardCopy, type RunContent } from '../../application/parentRunContent';
+import { ButtonRow, Card, ConfirmButton, Notice, PrimaryButton, ScreenFrame, SecondaryButton, SectionTitle, palette } from '../components/ui';
 
 type Props = {
   capability: ParentCapabilityState;
@@ -13,6 +13,9 @@ type Props = {
   loading: boolean;
   error: string;
   hasMore: boolean;
+  /** What each session was about, by run id: missing while it is read, null when it could not be read. */
+  contents: Record<string, RunContent | null>;
+  onRetryContents: () => void;
   onLoad: () => void;
   onLoadMore: () => void;
   onCancel: (runId: string) => void;
@@ -22,13 +25,12 @@ type Props = {
 };
 
 export function StoryHistoryScreen(props: Props): React.JSX.Element {
+  const [openId, setOpenId] = useState<string | null>(null);
   if (props.capability.state === 'unavailable') {
     return (
       <ScreenFrame
         title="Lịch sử buổi học"
-        subtitle="Các buổi sáng tạo của hồ sơ đang chọn."
         onBack={props.onBack}
-        visualTone="creative"
         safeAreaEdges={['top', 'right', 'left']}
         contentCentered
       >
@@ -37,72 +39,163 @@ export function StoryHistoryScreen(props: Props): React.JSX.Element {
     );
   }
 
+  // A session that has left the list (deleted) closes its own details.
+  const openRun = props.runs.find((run) => run.run_id === openId);
+  if (openRun) {
+    return (
+      <ScreenFrame key="details" title="Chi tiết buổi học" onBack={() => setOpenId(null)} safeAreaEdges={['top', 'right', 'left']}>
+        {props.error ? <Notice text={props.error} tone="error" /> : null}
+        <RunDetail
+          run={openRun}
+          content={props.contents[openRun.run_id]}
+          onRetry={props.onRetryContents}
+          onCancel={props.onCancel}
+          onDelete={props.onDelete}
+          onWatch={props.onWatch}
+        />
+      </ScreenFrame>
+    );
+  }
+
   return (
-    <ScreenFrame title="Lịch sử buổi học" subtitle="Các buổi sáng tạo gần đây." onBack={props.onBack} visualTone="creative" safeAreaEdges={['top', 'right', 'left']}>
+    <ScreenFrame key="list" title="Lịch sử buổi học" onBack={props.onBack} safeAreaEdges={['top', 'right', 'left']}>
       {props.error ? <Notice text={props.error} tone="error" /> : null}
-      {props.error ? <PrimaryButton variant="creative" label="Thử tải lại" busy={props.loading} onPress={props.onLoad} /> : null}
-      {props.runs.length > 0 ? (
-        <View style={styles.listHeading}>
-          <View style={styles.listHeadingIcon}><Ionicons name="time-outline" size={18} color={historyColors.purple} accessible={false} /></View>
-          <View style={styles.listHeadingCopy}>
-            <Text style={styles.listHeadingTitle}>Các buổi gần đây</Text>
-            <Text style={styles.listHeadingHint}>{props.runs.length} buổi đang hiển thị</Text>
-          </View>
-        </View>
-      ) : null}
+      {props.error ? <PrimaryButton label="Thử tải lại" busy={props.loading} onPress={props.onLoad} /> : null}
       {!props.runs.length && !props.loading && !props.error ? (
         <Card style={styles.emptyCard}>
           <HistoryIllustration compact />
           <Text style={styles.emptyTitle}>Chưa có buổi nào</Text>
-          <Text style={styles.runDescription}>Các buổi đã bắt đầu sẽ xuất hiện ở đây.</Text>
-          <PrimaryButton variant="creative" label="Tải lại" onPress={props.onLoad} />
+          <PrimaryButton label="Tải lại" onPress={props.onLoad} />
         </Card>
       ) : null}
       {props.runs.map((run) => {
-        // FEAT-081 C3b: the server decides what is allowed (summary flags, SRS line 1518, D-214).
-        const canCancel = run.can_cancel && !run.deleting;
-        const canDelete = run.can_delete && !run.deleting;
-        const storyTitle = runHistoryDateLabel(run);
+        const copy = runCardCopy(run, props.contents[run.run_id]);
+        const watchable = run.run_state === 'COMPLETED' && !run.deleting;
         return (
           <Card key={run.run_id} style={styles.runCard}>
-            <View style={styles.runHeading}>
-              <View style={styles.runIcon}><Ionicons name={runIcon(run.run_state)} size={19} color={historyColors.purple} accessible={false} /></View>
-              <View style={styles.runTitleCopy}>
-                <Text style={styles.runEyebrow}>BUỔI SÁNG TẠO</Text>
-                <Text style={styles.runTitle}>{storyTitle}</Text>
-              </View>
-            </View>
-            <View style={styles.runMetaRow}>
-              <View style={styles.runStatePill}>
-                <View style={[styles.runStateDot, run.run_state === 'COMPLETED' && styles.runStateDotComplete, run.run_state === 'FAILED' && styles.runStateDotFailed]} />
-                <Text style={styles.runStateText}>{run.deleting ? 'Đang xóa' : runStateLabel(run.run_state)}</Text>
-              </View>
-            </View>
-            {run.run_state === 'COMPLETED' && !run.deleting ? (
-              <PrimaryButton variant="creative" label="Xem lại video" onPress={() => props.onWatch(run.run_id)} />
-            ) : null}
-            {canCancel ? <ConfirmButton
-              label="Hủy buổi đang mở"
-              title="Hủy buổi học?"
-              message="Buổi học sẽ dừng và nội dung của buổi sẽ bị xóa, không khôi phục được."
-              confirmLabel="Hủy buổi"
-              destructive
-              onConfirm={() => props.onCancel(run.run_id)}
-            /> : null}
-            {canDelete ? <ConfirmButton
-              label="Yêu cầu xóa buổi"
-              title="Yêu cầu xóa dữ liệu buổi này?"
-              message="Nội dung của buổi sẽ bị xóa và không khôi phục được. Trạng thái sẽ cập nhật tại đây."
-              confirmLabel="Yêu cầu xóa"
-              destructive
-              onConfirm={() => props.onDelete(run.run_id)}
-            /> : null}
+            <RunHeading run={run} title={copy.title} about={copy.about} date={copy.date} />
+            <ButtonRow>
+              <SecondaryButton label="Chi tiết" spoken={`Chi tiết ${copy.title}`} onPress={() => setOpenId(run.run_id)} />
+              {watchable ? <PrimaryButton label="Xem lại video" onPress={() => props.onWatch(run.run_id)} /> : null}
+            </ButtonRow>
           </Card>
         );
       })}
       {props.loading ? <Notice text="Đang tải…" /> : null}
-      {props.hasMore ? <PrimaryButton variant="creative" label="Xem thêm" busy={props.loading} onPress={props.onLoadMore} /> : null}
+      {props.hasMore ? <SecondaryButton label="Xem thêm" disabled={props.loading} onPress={props.onLoadMore} /> : null}
     </ScreenFrame>
+  );
+}
+
+function RunHeading({ run, title, about, date }: {
+  run: ParentStoryRunSummary;
+  title: string;
+  about: string | null;
+  date: string | null;
+}): React.JSX.Element {
+  return (
+    <>
+      <View style={styles.runHeading}>
+        <View style={styles.runIcon}><Ionicons name={runIcon(run.run_state)} size={19} color={historyColors.purple} accessible={false} /></View>
+        <View style={styles.runTitleCopy}>
+          <Text style={styles.runTitle}>{title}</Text>
+          {about ? <Text style={styles.runDescription}>{about}</Text> : null}
+          {date ? <Text style={styles.runMeta}>{date}</Text> : null}
+        </View>
+      </View>
+      <View style={styles.runMetaRow}>
+        <View style={styles.runStatePill}>
+          <View style={[styles.runStateDot, run.run_state === 'COMPLETED' && styles.runStateDotComplete, run.run_state === 'FAILED' && styles.runStateDotFailed]} />
+          <Text style={styles.runStateText}>{run.deleting ? 'Đang xóa' : runStateLabel(run.run_state)}</Text>
+        </View>
+      </View>
+    </>
+  );
+}
+
+function DetailLine({ label, text }: { label: string; text: string }): React.JSX.Element | null {
+  if (!text.trim()) return null;
+  return (
+    <View style={styles.detailLine}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailText}>{text}</Text>
+    </View>
+  );
+}
+
+function RunDetail({ run, content, onRetry, onCancel, onDelete, onWatch }: {
+  run: ParentStoryRunSummary;
+  content: RunContent | null | undefined;
+  onRetry: () => void;
+  onCancel: (runId: string) => void;
+  onDelete: (runId: string) => void;
+  onWatch: (runId: string) => void;
+}): React.JSX.Element {
+  // FEAT-081 C3b: the server decides what is allowed (summary flags, SRS line 1518, D-214).
+  const canCancel = run.can_cancel && !run.deleting;
+  const canDelete = run.can_delete && !run.deleting;
+  const copy = runCardCopy(run, content);
+  const activity = content?.activity;
+  const story = content?.story;
+
+  return (
+    <>
+      <Card style={styles.runCard}>
+        <RunHeading run={run} title={copy.title} about={copy.about} date={copy.date} />
+        {run.run_state === 'COMPLETED' && !run.deleting ? (
+          <PrimaryButton label="Xem lại video" onPress={() => onWatch(run.run_id)} />
+        ) : null}
+      </Card>
+
+      {content === undefined && !run.deleting ? <Notice text="Đang tải nội dung…" /> : null}
+      {content === null ? <Notice text="Chưa tải được nội dung buổi này." tone="warning" actionLabel="Thử lại" onAction={onRetry} /> : null}
+
+      {activity ? (
+        <>
+          <SectionTitle>Hoạt động</SectionTitle>
+          <Card style={styles.runCard}>
+            <Text style={styles.runTitle}>{activity.title}</Text>
+            <DetailLine label="Mục tiêu" text={activity.objective} />
+            <DetailLine label="Cần có" text={activity.materials_text} />
+            <DetailLine label="Chuẩn bị" text={activity.preparation_text} />
+            <DetailLine label="Cách làm" text={activity.instructions_text} />
+            <DetailLine label="Quan sát bé" text={activity.observation_notes} />
+            {activity.safety_notes.trim() ? <Text style={styles.safetyNote}>Lưu ý an toàn: {activity.safety_notes}</Text> : null}
+          </Card>
+        </>
+      ) : null}
+
+      {story ? (
+        <>
+          <SectionTitle>Câu chuyện</SectionTitle>
+          <Card style={styles.runCard}>
+            <Text style={styles.runTitle}>{story.title}</Text>
+            <Text style={styles.detailText}>{story.story.opening}</Text>
+            <Text style={styles.detailText}>{story.story.middle}</Text>
+            <Text style={styles.detailText}>{story.story.ending}</Text>
+          </Card>
+        </>
+      ) : null}
+
+      {canCancel || canDelete ? <ButtonRow>
+        {canCancel ? <ConfirmButton
+          label="Hủy buổi đang mở"
+          title="Hủy buổi học?"
+          message="Buổi học sẽ dừng và nội dung của buổi sẽ bị xóa, không khôi phục được."
+          confirmLabel="Hủy buổi"
+          destructive
+          onConfirm={() => onCancel(run.run_id)}
+        /> : null}
+        {canDelete ? <ConfirmButton
+          label="Yêu cầu xóa buổi"
+          title="Yêu cầu xóa dữ liệu buổi này?"
+          message="Nội dung của buổi sẽ bị xóa và không khôi phục được. Trạng thái sẽ cập nhật tại đây."
+          confirmLabel="Yêu cầu xóa"
+          destructive
+          onConfirm={() => onDelete(run.run_id)}
+        /> : null}
+      </ButtonRow> : null}
+    </>
   );
 }
 
@@ -177,7 +270,7 @@ const historyColors = {
 const styles = StyleSheet.create({
   unavailableShell: {
     backgroundColor: '#E9DFF5',
-    borderRadius: 30,
+    borderRadius: 20,
     padding: 1.5,
     shadowColor: historyColors.deepPurple,
     shadowOffset: { width: 0, height: 12 },
@@ -190,7 +283,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFEFC',
     borderColor: '#F0E9F6',
-    borderRadius: 29,
+    borderRadius: 20,
     borderWidth: 1,
     gap: 13,
     paddingHorizontal: 21,
@@ -201,26 +294,23 @@ const styles = StyleSheet.create({
   unavailableDescription: { color: '#6C6175', fontSize: 14, lineHeight: 21, maxWidth: 340, textAlign: 'center' },
   emptyCard: { alignItems: 'center', backgroundColor: '#FFFEFC', gap: 11, minWidth: 0, paddingVertical: 22 },
   emptyTitle: { color: historyColors.deepPurple, fontSize: 18, fontWeight: '800', lineHeight: 24, textAlign: 'center' },
-  listHeading: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 2 },
-  listHeadingIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: historyColors.lavender },
-  listHeadingCopy: { flex: 1, minWidth: 0, gap: 1 },
-  listHeadingTitle: { color: historyColors.deepPurple, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  listHeadingHint: { color: '#776A84', fontSize: 10, lineHeight: 14 },
-  runCard: { backgroundColor: '#FFFEFC', gap: 11, minWidth: 0, borderColor: '#E5D8F0', borderWidth: 1.2, borderRadius: 22 },
+  runCard: { backgroundColor: palette.white, gap: 12, minWidth: 0, borderRadius: 20 },
   runHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  runIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
+  runIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   runTitleCopy: { flex: 1, minWidth: 0, gap: 3 },
-  runEyebrow: { color: historyColors.purple, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, lineHeight: 14 },
   runTitle: { color: historyColors.deepPurple, fontSize: 17, lineHeight: 23, fontWeight: '800', flexShrink: 1, minWidth: 0 },
   runMetaRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  topicPill: { minHeight: 27, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 14, backgroundColor: '#F6F1FB' },
   runStatePill: { alignItems: 'center', backgroundColor: historyColors.lavender, borderRadius: 999, flexDirection: 'row', gap: 6, minHeight: 28, paddingHorizontal: 10 },
-  runStateDot: { backgroundColor: historyColors.purple, borderRadius: 4, height: 7, width: 7 },
+  runStateDot: { backgroundColor: historyColors.purple, borderRadius: 999, height: 7, width: 7 },
   runStateDotComplete: { backgroundColor: '#397A55' },
   runStateDotFailed: { backgroundColor: '#B54E50' },
-  runStateText: { color: historyColors.deepPurple, fontSize: 11, fontWeight: '700', lineHeight: 15 },
-  runMeta: { color: palette.muted, fontSize: 12, lineHeight: 17, flexShrink: 1, minWidth: 0 },
-  runDescription: { color: palette.muted, fontSize: 13, lineHeight: 19, flexShrink: 1, minWidth: 0, textAlign: 'center' },
+  runStateText: { color: historyColors.deepPurple, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  runMeta: { color: palette.muted, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 },
+  runDescription: { color: historyColors.deepPurple, fontSize: 13, lineHeight: 19, flexShrink: 1, minWidth: 0 },
+  detailLine: { gap: 2, minWidth: 0 },
+  detailLabel: { color: palette.muted, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  detailText: { color: palette.ink, fontSize: 15, lineHeight: 22, flexShrink: 1, minWidth: 0 },
+  safetyNote: { backgroundColor: palette.warningSoft, borderRadius: 12, color: palette.warning, fontSize: 13, lineHeight: 19, padding: 10 },
 });
 
 function runIcon(value: string): React.ComponentProps<typeof Ionicons>['name'] {

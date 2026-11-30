@@ -18,7 +18,7 @@ from typing import Final
 
 from sketch2life.application.video_pipeline.story_timeline import TimelineLine
 
-CLAUSE_GAP_MS: Final = 120  # silence the assembler leaves between two chunks of one line
+CLAUSE_GAP_MS: Final = 40  # silence the assembler leaves between two chunks of one line
 HOLD_MS: Final = 200  # a cue may stay up this long after its audio, never past the next cue or the window
 MIN_CUE_MS: Final = 1_200
 MAX_LINES: Final = 2

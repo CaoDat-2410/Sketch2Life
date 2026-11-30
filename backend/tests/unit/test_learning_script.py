@@ -243,3 +243,20 @@ def test_more_facts_than_asked_for_are_refused_and_given_facts_must_all_be_told(
         _check(story, learning, fact_count=3)
     with pytest.raises(LearningScriptError, match="LEARNING_FACT_NOT_TOLD_ONCE"):
         _check(facts=[*_learning()["facts"], _two_facts()[1]["facts"][-1]], fact_count=5)
+
+
+def test_the_writers_stage_is_kept_when_it_comes_from_the_lists() -> None:
+    """FEAT-099 Rev 9: the picture behind a scene; a wrong answer never loses the story."""
+
+    learning = _learning()
+    learning["scenes"][0]["stage"] = {"place": "farm", "light": "evening", "view": "wide",
+                                      "things": ["tree", "spaceship"], "move": "enter"}
+    learning["scenes"][1]["stage"] = {"place": "mars"}
+    learning["scenes"][2]["stage"] = "farm"
+
+    checked = _check(learning=learning)
+
+    assert checked["scenes"][0]["stage"] == {
+        "place": "farm", "light": "evening", "view": "wide", "things": ["tree"], "move": "enter"
+    }
+    assert all("stage" not in scene for scene in checked["scenes"][1:])

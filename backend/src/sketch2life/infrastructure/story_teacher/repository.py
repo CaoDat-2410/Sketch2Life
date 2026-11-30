@@ -2,10 +2,10 @@
 
 One transaction per create, serialised by the locks of the plan (D8): the occurrence ``FOR SHARE``,
 its class ``FOR SHARE``, the selection ``FOR UPDATE``, then the new run (the lock order shared with
-T-4b1 and T-5a). The caller is the responsible Teacher of the occurrence with an exact-class
-``teacher`` row (``decide_child_data`` of T-4b1), decided on the current rows and decided again
-under
-the locks (FR-T-14). Only a confirmed selection of the CURRENT approved plan, for a child that is
+T-4b1 and T-5a). The caller has the current exact-class ``teacher`` assignment
+(``decide_child_data`` of T-4b1), decided on the current rows and decided again under the locks
+(FR-T-14). The stored responsible Teacher is provenance and does not override the current BE1
+assignment after T-6b. Only a confirmed selection of the CURRENT approved plan, for a child that is
 still a candidate, creates a run: the run holds the Teacher lock (``active_owner_teacher_id``), the
 occurrence pin and the plan and activity pins, and consumes the selection in the same transaction.
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -49,11 +49,15 @@ from sketch2life.domain.story_teacher import (
     sha256_json,
 )
 from sketch2life.domain.story_video.model import has_ready_output
+from sketch2life.infrastructure.lesson_library.tables import LIBRARY_VERSIONS
 from sketch2life.infrastructure.lesson_occurrences.child_selection import (
     SyntheticGate,
     child_is_candidate,
     consume_child_selection,
     stale_child_selection,
+)
+from sketch2life.infrastructure.lesson_occurrences.class_transfer_guard import (
+    SqlClassTransferState,
 )
 from sketch2life.infrastructure.lesson_occurrences.scope import (
     class_is_read_only,
@@ -233,6 +237,14 @@ class TeacherStoryRunCreator:
             },
             lesson=_lesson_lineage(plan),
         )
+        if plan["source_lesson_version_id"] is not None:
+            source = session.execute(
+                select(LIBRARY_VERSIONS.c.content_json, LIBRARY_VERSIONS.c.structured_content_hash)
+                .where(LIBRARY_VERSIONS.c.version_id == plan["source_lesson_version_id"])
+            ).mappings().one_or_none()
+            subject = _pinned_drawing_subject(source, plan["source_lesson_version_hash"])
+            if subject is not None:
+                pin["drawing_subject"] = subject
         session.execute(
             insert(story_tables.story_runs).values(
                 run_id=run_id,
@@ -247,6 +259,9 @@ class TeacherStoryRunCreator:
                 active_owner_teacher_id=account,
                 occurrence_ref=str(occurrence["occurrence_id"]),
                 created_by_actor_ref=account,
+                organization_ref=organization,
+                class_ref=str(occurrence["class_ref"]),
+                owner_epoch=0,
                 current_input_revision=1,
                 created_at=now,
                 updated_at=now,
@@ -304,11 +319,14 @@ class TeacherStoryRunCreator:
         facts = load_caller_facts(self._session, principal, str(occurrence["organization_ref"]))
         if facts is None:
             raise ParentStoryRunError(404, "RESOURCE_NOT_FOUND")
+        # The live BE1 class assignment is the authority after T-6b. Keep the occurrence's
+        # responsible_teacher_ref as provenance; using it here would deny the replacement Teacher
+        # after the owner-transfer saga has finalized.
         outcome = decide_child_data(
             facts.rows,
             str(occurrence["class_ref"]),
             caller_account_ref=facts.account_ref,
-            responsible_teacher_ref=str(occurrence["responsible_teacher_ref"]),
+            responsible_teacher_ref=facts.account_ref,
         )
         if outcome is AccessOutcome.PROCEED:
             return facts.account_ref
@@ -327,9 +345,13 @@ class TeacherStoryRunCreator:
         self._decide(principal, self._occurrence(occurrence_id, lock=False))
         occurrence = self._occurrence(occurrence_id, lock=True)
         read_only = class_is_read_only(self._session, occurrence, lock=True)
+        transfer_pending = SqlClassTransferState(self._session).is_pending(
+            organization_id=str(occurrence["organization_ref"]),
+            class_id=str(occurrence["class_ref"]),
+        )
         self._session.expire_all()
         account = self._decide(principal, occurrence)
-        if read_only:
+        if read_only or transfer_pending:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
         return occurrence, account
 
@@ -583,6 +605,16 @@ def _activity_title(activity: RowMapping) -> str | None:
     if isinstance(snapshot, dict) and isinstance(snapshot.get("title"), str):
         return str(snapshot["title"])
     return None
+
+
+def _pinned_drawing_subject(source: Mapping[str, Any] | None, expected_hash: object) -> str | None:
+    if source is None or source["structured_content_hash"] != expected_hash:
+        return None
+    content = source["content_json"]
+    subject = content.get("drawing_subject") if isinstance(content, dict) else None
+    if not isinstance(subject, str) or not 1 <= len(subject.strip()) <= 160:
+        return None
+    return subject.strip()
 
 
 def _lesson_lineage(plan: RowMapping) -> dict[str, Any] | None:

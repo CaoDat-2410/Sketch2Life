@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthButton, AuthField, AuthNotice, AuthTextButton, authTokens } from '../components/AuthVisuals';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
+import { useScreenBack } from '../components/useHardwareBack';
 import { safeParentIdentityErrorMessage } from '../navigation/workflowTypes';
 
 type Props = {
@@ -113,6 +114,8 @@ export function AuthScreen({ busy, error, googleAndroidClientId, googleWebClient
     setMode(nextMode);
   }
 
+  useScreenBack(isRecovery ? () => changeMode('signin') : undefined, busy);
+
   function emailError(value: string): string {
     const normalized = value.trim();
     if (!normalized) return 'Nhập email để tiếp tục.';
@@ -207,7 +210,7 @@ export function AuthScreen({ busy, error, googleAndroidClientId, googleWebClient
   }
 
   const title = isRecovery ? 'Khôi phục mật khẩu' : mode === 'signup' ? 'Tạo tài khoản phụ huynh' : 'Đăng nhập phụ huynh';
-  const subtitle = isRecovery ? 'Nhập email để nhận hướng dẫn.' : mode === 'signup' ? 'Lưu lại hành trình sáng tạo của bé.' : 'Tiếp tục quản lý hành trình của bé.';
+  const subtitle = isRecovery ? 'Nhập email để nhận hướng dẫn.' : '';
 
   return (
     <ImageBackground
@@ -225,7 +228,7 @@ export function AuthScreen({ busy, error, googleAndroidClientId, googleWebClient
                 <View style={styles.titleRow}>
                   <Text accessibilityRole="header" style={styles.title}>{title}</Text>
                 </View>
-                <Text style={styles.subtitle}>{subtitle}</Text>
+                {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
               </View>
 
               {isRecovery ? (
@@ -379,10 +382,10 @@ const styles = StyleSheet.create({
   fixedContent: { flex: 1, width: '100%', alignSelf: 'center', justifyContent: 'center', paddingHorizontal: 0 },
   fixedContentLoginLower: { transform: [{ translateY: 60 }] },
   fixedContentKeyboard: { justifyContent: 'flex-start', paddingTop: 12, paddingBottom: 8, gap: 8 },
-  backButton: { position: 'absolute', left: 20, top: 8, zIndex: 3, width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: authTokens.paper, borderWidth: 1, borderColor: authTokens.border },
+  backButton: { position: 'absolute', left: 20, top: 8, zIndex: 3, width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: authTokens.paper, borderWidth: 1, borderColor: authTokens.border },
   backButtonAndroid: { top: 8 },
   backButtonPressed: { opacity: 0.68, transform: [{ scale: 0.96 }] },
-  formCard: { width: '100%', padding: 18, gap: 16, backgroundColor: '#FAF3EB', borderWidth: 1.5, borderColor: '#D8C5B4', borderRadius: 24, shadowColor: authTokens.ink, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.1, shadowRadius: 18, elevation: 4 },
+  formCard: { width: '100%', padding: 20, gap: 16, backgroundColor: authTokens.white, borderRadius: 20 },
   formCardCompact: { padding: 16, gap: 12, borderRadius: 20 },
   formCardKeyboard: { padding: 12, gap: 9 },
   cardIntro: { gap: 6, alignItems: 'center' },
@@ -396,7 +399,7 @@ const styles = StyleSheet.create({
   forgotRow: { minHeight: 32, alignItems: 'flex-end', justifyContent: 'center', marginTop: -5, marginBottom: -2 },
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
   dividerLine: { flex: 1, height: 1, backgroundColor: authTokens.lavenderLine },
-  dividerText: { color: authTokens.muted, fontSize: 12, lineHeight: 17, fontWeight: '800' },
+  dividerText: { color: authTokens.muted, fontSize: 13, lineHeight: 18, fontWeight: '800' },
   switchMode: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexWrap: 'wrap' },
   switchPrompt: { color: authTokens.body, fontSize: 13, lineHeight: 18, fontWeight: '600' },
 });

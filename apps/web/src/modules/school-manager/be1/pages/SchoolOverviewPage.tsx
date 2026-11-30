@@ -1,44 +1,61 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, BookOpen, School, Users } from "lucide-react";
+import { ArrowRight, BookOpenCheck, ClipboardCheck, Gauge, GraduationCap, School, ShieldCheck, Users } from "lucide-react";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
+import { StatusBadge } from "../../../../shared/ui";
 import {
   managerBusinessService,
   type Be1Organization,
 } from "../services/managerBusinessService";
 
-const SUMMARY_CARDS = [
+const DESTINATIONS = [
   {
+    id: "classes",
     title: "Lớp học",
-    description: "Đọc các lớp trong organization đã được BE1 xác minh.",
+    description: "Tạo lớp và quản lý trạng thái lớp.",
     href: "/school/classes",
     action: "Mở lớp học",
     icon: School,
-    state: "BE1",
   },
   {
+    id: "review",
     title: "Duyệt học liệu",
-    description: "Rà soát yêu cầu công khai theo version hiện hành.",
+    description: "Rà soát yêu cầu công khai học liệu.",
     href: "/school/review-content",
     action: "Mở yêu cầu",
-    icon: BookOpen,
-    state: "API review",
+    icon: BookOpenCheck,
   },
   {
-    title: "Roster & consent",
-    description: "Đọc roster tối thiểu và trạng thái consent theo lớp.",
+    id: "roster",
+    title: "Danh sách lớp & đồng ý",
+    description: "Theo dõi sĩ số và xác nhận của phụ huynh.",
     href: "/school/teachers",
     action: "Xem theo lớp",
-    icon: Users,
-    state: "BE1",
+    icon: ClipboardCheck,
   },
   {
+    id: "parent-groups",
     title: "Nhóm phụ huynh",
-    description: "Xem và tạo nhóm trong phạm vi organization của trường.",
+    description: "Tạo nhóm và quản lý lời mời.",
     href: "/school/parent-groups",
     action: "Mở nhóm",
     icon: Users,
-    state: "Lesson Library",
+  },
+  {
+    id: "assignments",
+    title: "Phân công giáo viên",
+    description: "Mời và phân công giáo viên theo lớp.",
+    href: "/school/teacher-assignments",
+    action: "Mở phân công",
+    icon: GraduationCap,
+  },
+  {
+    id: "capacity",
+    title: "Sức chứa",
+    description: "Xem giới hạn lớp và gói sức chứa.",
+    href: "/school/capacity",
+    action: "Xem sức chứa",
+    icon: Gauge,
   },
 ];
 
@@ -60,7 +77,7 @@ export function SchoolOverviewPage() {
         if (!controller.signal.aborted) {
           setOrganization(null);
           setOrganizationError(
-            cause instanceof Error ? cause.message : "Không tải được organization từ BE1.",
+            cause instanceof Error ? cause.message : "Không tải được thông tin trường học.",
           );
         }
       })
@@ -71,69 +88,56 @@ export function SchoolOverviewPage() {
   }, []);
 
   return (
-    <div className="s2l-page manager-business-page">
+    <div className="s2l-page school-manager-overview">
       <PageHeading
-        eyebrow="School Manager"
+        eyebrow="Quản lý trường"
         title="Tổng quan nhà trường"
-        description="Dữ liệu và thao tác chỉ mở trong organization được BE1 xác minh."
+        description="Dữ liệu và thao tác chỉ mở trong phạm vi nhà trường đã được xác minh."
       />
 
-      <section className="manager-business-card" aria-labelledby="school-organization-title">
-        <div className="manager-business-card-heading">
+      <section className="school-manager-overview-identity" aria-labelledby="school-organization-title">
+        <div className="school-manager-overview-identity-main">
+          <span className="school-manager-overview-icon"><School size={20} aria-hidden="true" /></span>
           <div>
-            <p className="manager-business-eyebrow">Phạm vi hiện tại</p>
-            <h2 id="school-organization-title">Organization nhà trường</h2>
+            <p className="school-manager-overview-identity-label">Nhà trường</p>
+            <h2 id="school-organization-title">{organization?.display_name ?? "Thông tin trường học"}</h2>
+            {organizationLoading ? (
+              <p role="status">Đang tải thông tin nhà trường…</p>
+            ) : organizationError ? (
+              <p role="alert">{organizationError}</p>
+            ) : !organization && (
+              <p>Chưa có thông tin trường học.</p>
+            )}
           </div>
-          <span className="manager-business-chip">GET · BE1</span>
         </div>
-        {organizationLoading ? (
-          <p className="manager-business-state" role="status">Đang tải thông tin organization…</p>
-        ) : organizationError ? (
-          <p className="manager-business-alert" role="alert">{organizationError}</p>
-        ) : organization ? (
-          <dl className="manager-business-organization">
-            <div>
-              <dt>Tên trường</dt>
-              <dd>{organization.display_name}</dd>
-            </div>
-            <div>
-              <dt>Mã organization</dt>
-              <dd className="manager-business-code">{organization.organization_id}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="manager-business-state">BE1 chưa trả thông tin organization.</p>
-        )}
+        <StatusBadge tone="success" icon={<ShieldCheck size={14} aria-hidden="true" />}>Đã xác minh</StatusBadge>
       </section>
 
-      <section className="manager-business-grid" aria-label="Nghiệp vụ đang khả dụng">
-        {SUMMARY_CARDS.map((card) => {
+      <nav className="school-manager-overview-grid" aria-label="Nghiệp vụ nhà trường">
+        {DESTINATIONS.map((card) => {
           const Icon = card.icon;
+          const titleId = `school-overview-${card.id}-title`;
+          const descriptionId = `school-overview-${card.id}-description`;
           return (
-            <article className="manager-business-card manager-business-summary" key={card.href}>
-              <div className="manager-business-card-heading">
-                <span className="manager-business-icon"><Icon size={19} aria-hidden="true" /></span>
-                <span className="manager-business-chip">{card.state}</span>
+            <Link
+              className="school-manager-overview-card"
+              key={card.href}
+              to={card.href}
+              aria-labelledby={titleId}
+              aria-describedby={descriptionId}
+            >
+              <div className="school-manager-overview-card-heading">
+                <span className="school-manager-overview-icon"><Icon size={20} aria-hidden="true" /></span>
+                <h2 id={titleId}>{card.title}</h2>
               </div>
-              <h2>{card.title}</h2>
-              <p>{card.description}</p>
-              <Link to={card.href}>{card.action}<ArrowRight size={16} aria-hidden="true" /></Link>
-            </article>
+              <p id={descriptionId}>{card.description}</p>
+              <span className="school-manager-overview-action">
+                {card.action}<ArrowRight size={16} aria-hidden="true" />
+              </span>
+            </Link>
           );
         })}
-      </section>
-
-      <section className="manager-business-card manager-business-limitation">
-        <div>
-          <p className="manager-business-eyebrow">Backend còn thiếu contract</p>
-          <h2>Sức chứa và phân công giáo viên</h2>
-          <p>
-            Tạo lớp đang tạm khóa vì API hiện chưa kiểm tra capacity theo FR-T-03.
-            Phân công Teacher lần đầu đã có ở màn Roster &amp; consent; đổi Teacher của lớp chưa được hỗ trợ.
-          </p>
-        </div>
-        <span className="manager-business-chip is-pending">Chờ API</span>
-      </section>
+      </nav>
     </div>
   );
 }

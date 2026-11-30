@@ -1,8 +1,8 @@
 """FEAT-098: start the video work while the adult reviews the learning script.
 
-The scene pictures are asked for (the worker keeps them for a short while) and the renderer is then loaded. A rewritten
-script is a new revision; only the pictures that differ are painted again. Everything here is best effort: a failure
-costs time later and is never shown to the adult.
+The voice and the scene pictures are asked for (the workers keep them for a short while) and the renderer is then loaded.
+A rewritten script is a new revision; only the lines and pictures that differ are made again. Everything here is best
+effort: a failure costs time later and is never shown to the adult.
 """
 
 from __future__ import annotations
@@ -21,10 +21,11 @@ _REMEMBERED = 256
 
 
 class VideoPrepareAhead:
-    def __init__(self, reader: Any, preparation: Any, renderer: Any) -> None:
+    def __init__(self, reader: Any, preparation: Any, renderer: Any, narration: Any = None) -> None:
         self._reader = reader
         self._preparation = preparation
         self._renderer = renderer
+        self._narration = narration
         self._lock = threading.Lock()
         self._asked: OrderedDict[str, None] = OrderedDict()
 
@@ -62,7 +63,7 @@ class VideoPrepareAhead:
         )
         if source is None:
             return 0
-        return prepare_ahead(source, self._preparation, self._renderer)
+        return prepare_ahead(source, self._preparation, self._renderer, self._narration)
 
 
 __all__ = ["VideoPrepareAhead"]

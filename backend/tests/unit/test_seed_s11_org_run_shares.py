@@ -106,7 +106,7 @@ def test_all_three_lesson_contents_are_structurally_complete_and_specific() -> N
     for key, content in LESSON_CONTENTS.items():
         model = _valid_lesson_model(content)
         assert model.locale == "vi-VN"
-        assert model.target_age_band_ref == data.PLACEHOLDER_AGE_BAND_REF
+        assert model.target_age_band_ref == data.SUPPORTED_AGE_BAND_REF
         assert model.target_age_band_version == 1
         assert len(model.activities) == 2
         assert all(activity.instructions_text for activity in model.activities)
@@ -180,7 +180,7 @@ def test_teacher_fixture_rows_match_organization_context_and_have_no_media() -> 
     run, run_input = teacher_run_insert_rows()
     assert run["run_id"] == TEACHER_RUN_ID
     assert run["actor_scope_kind"] == "ORGANIZATION" and run["actor_scope_ref"] == ORG_A
-    assert run["profile_ref"] == TEACHER_RUN_PROFILE_REF == "seed-ch-a-1-1"
+    assert run["profile_ref"] == TEACHER_RUN_PROFILE_REF == "hs-a-1-1"
     assert run["run_state"] == TEACHER_RUN_STATE == "PREPARATION_REVIEW"
     assert run["active_owner_parent_account_id"] is None
     assert run_input["run_input_id"] == TEACHER_RUN_INPUT_ID

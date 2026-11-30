@@ -39,12 +39,17 @@ import { ProfileFormScreen } from './screens/ProfileFormScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { ProfileSharingScreen } from './screens/ProfileSharingScreen';
+import type { SceneStills } from '../domain/sceneStills';
 import { StoryScreen } from './screens/StoryScreen';
 import { StoryHistoryScreen } from './screens/StoryHistoryScreen';
 import { QuotaScreen } from './screens/QuotaScreen';
 import { TopicScreen } from './screens/TopicScreen';
 import { UnderstandingScreen } from './screens/UnderstandingScreen';
 import { Notice, palette, ScreenFrame } from './components/ui';
+import { useAppBack } from './components/useHardwareBack';
+import { useRunContents } from './navigation/useRunContents';
+import type { QuotaCardState } from '../application/parentQuotaCard';
+import type { ParentVideoQuota } from '../domain/types';
 
 type Props = { application: ParentApplicationModule };
 
@@ -64,9 +69,14 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   // The inbox and the run list belong to one account: they are cleared on sign-out and on another sign-in.
   const accountSubject = parent.currentUser?.subject ?? null;
   React.useEffect(() => { platform.resetAccountData(); }, [accountSubject]);
+  const runContents = useRunContents(application, platform.runs, parent.step === 'history', accountSubject);
   const [historyReturnStep, setHistoryReturnStep] = React.useState<'home' | 'profile'>('profile');
   const [pendingCaptureSource, setPendingCaptureSource] = React.useState<'camera' | 'gallery' | null>(null);
-  const [drawingGuideEntryRequested, setDrawingGuideEntryRequested] = React.useState(false);
+  // FEAT-104: where "Lượt tạo video" goes back to, and the balance shown when the video step runs out.
+  const [quotaReturnStep, setQuotaReturnStep] = React.useState<'profile' | 'video'>('profile');
+  const [videoQuotaSummaryLoaded, setVideoQuotaSummaryLoaded] = React.useState(false);
+  const quotaExceededSummaryRequest = React.useRef(0);
+  useAppBack(parent.step, () => parent.setStep('home'));
 
   // The history screen is reached from the tab bar, the profile, the story and the video screens: load it on arrival.
   React.useEffect(() => {
@@ -75,10 +85,39 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   }, [parent.step, parent.profile?.profile_id, accountSubject]);
 
   React.useEffect(() => {
-    if (!drawingGuideEntryRequested || parent.step !== 'topic') return;
-    parent.setGuideEnabled(true);
-    setDrawingGuideEntryRequested(false);
-  }, [drawingGuideEntryRequested, parent.step, parent.setGuideEnabled]);
+    const requestNumber = quotaExceededSummaryRequest.current + 1;
+    quotaExceededSummaryRequest.current = requestNumber;
+    setVideoQuotaSummaryLoaded(false);
+    if (!parent.videoQuotaExceeded) return undefined;
+
+    void platform.loadQuotaSummary().then((result) => {
+      if (requestNumber === quotaExceededSummaryRequest.current) {
+        setVideoQuotaSummaryLoaded(result.state === 'confirmed');
+      }
+    });
+    return () => {
+      if (requestNumber === quotaExceededSummaryRequest.current) quotaExceededSummaryRequest.current += 1;
+    };
+  }, [parent.videoQuotaExceeded]);
+
+  // Invoices and payment links live only while the quota screen is open.
+  React.useEffect(() => {
+    if (parent.step !== 'quota') platform.clearQuotaScreenState();
+  }, [parent.step]);
+
+  // FEAT-105: the settings screen opens with the units left, so they are read on every arrival.
+  const [settingsQuota, setSettingsQuota] = React.useState<QuotaCardState>('loading');
+  const [settingsQuotaAttempt, setSettingsQuotaAttempt] = React.useState(0);
+  React.useEffect(() => {
+    if (parent.step !== 'profile') return undefined;
+    let current = true;
+    setSettingsQuota('loading');
+    void platform.loadQuotaSummary().then((result) => {
+      if (!current) return;
+      setSettingsQuota(result.state === 'confirmed' ? 'ready' : result.state === 'unavailable' ? 'unavailable' : 'failed');
+    });
+    return () => { current = false; };
+  }, [parent.step, accountSubject, settingsQuotaAttempt]);
 
   function openHistory(returnStep: 'home' | 'profile' = 'profile'): void {
     setHistoryReturnStep(returnStep);
@@ -113,6 +152,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   }
 
   function openQuota(): void {
+    setQuotaReturnStep(parent.step === 'video' ? 'video' : 'profile');
     parent.setStep('quota');
     void platform.loadQuota();
   }
@@ -142,17 +182,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     startCaptureFlow('camera');
   }
 
-  function openDrawingGuide(): void {
-    parent.clearError();
-    if (parent.activeRun) {
-      void parent.resumeActiveRun();
-      return;
-    }
-    setDrawingGuideEntryRequested(true);
-    if (selectedProfile) parent.continueWithProfile(selectedProfile);
-    else parent.setStep('profile');
-  }
-
   function mainSection(activeTab: ParentMainTab, content: React.ReactNode): React.JSX.Element {
     return <View style={{ flex: 1 }}>{content}<ParentBottomBar
       activeTab={activeTab}
@@ -178,7 +207,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   if (parent.bootstrapBusy) {
     return <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={{ flex: 1, backgroundColor: palette.background, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-      <ActivityIndicator color={palette.blue} />
+      <ActivityIndicator color={palette.violet} />
       <Text style={{ color: palette.muted }}>Đang tải hồ sơ và quyền xử lý…</Text>
     </SafeAreaView>;
   }
@@ -208,6 +237,9 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onOpenSettings={() => parent.setStep('settings')}
       onOpenNotifications={openNotifications}
       onOpenQuota={openQuota}
+      quota={platform.quota}
+      quotaState={settingsQuota}
+      onRetryQuota={() => setSettingsQuotaAttempt((value) => value + 1)}
       onOpenHistory={openHistory}
       onOpenSharing={openSharing}
       onOpenDeliveredLessons={openDeliveredLessons}
@@ -227,7 +259,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onSelectProfile={parent.selectProfile}
       onOpenNotifications={openNotifications}
       onOpenLessons={() => void parent.openLessons('gallery')}
-      onOpenDrawingGuide={openDrawingGuide}
       onResumeRun={parent.resumeActiveRun}
     />);
   }
@@ -249,6 +280,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   if (parent.step === 'lesson-library') {
     return mainSection('lessons', <LessonGalleryScreen
+      onRetry={() => navigateMainTab('lessons')}
       mode="gallery"
       lessons={parent.lessons}
       selectedLesson={parent.galleryLesson}
@@ -302,10 +334,22 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   if (parent.step === 'quota') return mainSection('profiles', <QuotaScreen
     capability={platform.capabilities.quota}
     quota={platform.quota}
+    products={platform.quotaProducts}
+    invoices={platform.quotaInvoices}
+    paymentSettings={platform.quotaPaymentSettings}
     loading={platform.quotaBusy}
+    checkoutBusy={platform.quotaCheckoutBusy}
+    actionInvoiceId={platform.quotaActionInvoiceId}
     error={platform.quotaError}
+    paymentStatus={platform.quotaPaymentStatus}
+    now={platform.quotaClock}
+    reconcileSecondsRemaining={platform.quotaReconcileSecondsRemaining}
     onLoad={() => void platform.loadQuota()}
-    onBack={() => parent.setStep('profile')}
+    onCheckout={(productId, provider) => void platform.checkoutQuotaProduct(productId, provider)}
+    onResumePayment={(invoiceId, url) => void platform.resumeQuotaPayment(invoiceId, url)}
+    onReconcile={(invoiceId) => void platform.reconcileQuotaInvoice(invoiceId)}
+    onCancel={(invoiceId) => void platform.cancelExpiredQuotaInvoice(invoiceId)}
+    onBack={() => parent.setStep(quotaReturnStep)}
   />);
   if (parent.step === 'history') return mainSection('activity', <StoryHistoryScreen
     capability={platform.capabilities.runs}
@@ -313,6 +357,8 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     loading={platform.runsBusy}
     error={platform.runsError}
     hasMore={Boolean(platform.runsCursor)}
+    contents={runContents.contents}
+    onRetryContents={runContents.retry}
     onLoad={() => void platform.loadRuns(parent.profile?.profile_id)}
     onLoadMore={() => void platform.loadRuns(parent.profile?.profile_id, platform.runsCursor)}
     onCancel={(id) => void platform.cancelRun(id)}
@@ -345,7 +391,9 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   />);
 
   return <View style={{ flex: 1 }}>
-    {renderLearningStep(parent, platform, pendingCaptureSource, () => setPendingCaptureSource(null))}
+    {renderLearningStep(parent, platform, pendingCaptureSource, () => setPendingCaptureSource(null),
+      (revisionId) => application.learning.getSceneStillsV1(parent.contextRun?.run_id ?? '', revisionId),
+      videoQuotaSummaryLoaded ? platform.quota : null, openQuota)}
     <VideoWatcher run={parent.contextRun} onVideoStep={parent.step === 'video'} onOpenVideo={() => parent.setStep('video')} onPoll={() => void parent.pollVideoQuietly()} />
   </View>;
 }
@@ -355,9 +403,11 @@ function renderLearningStep(
   platform: ReturnType<typeof useParentPlatformController>,
   pendingCaptureSource: 'camera' | 'gallery' | null,
   clearPendingCaptureIntent: () => void,
+  loadStills: (revisionId: string) => Promise<SceneStills>,
+  quotaSummary: ParentVideoQuota | null,
+  onOpenQuota: () => void,
 ): React.JSX.Element {
   const step: AppStep = parent.step;
-  const stepLabel = (number: number): string => `${number} / 8`;
   const lessonPin = lessonVersionPinFromDetail(parent.lesson);
   const canOpenGuide = canBeginContextStep({
     profileId: parent.profile?.profile_id ?? '', topic: parent.topic, adultIdea: parent.idea, lessonPin,
@@ -397,7 +447,6 @@ function renderLearningStep(
     loading={parent.topicSuggestionBusy}
     error={parent.topicSuggestionError}
     canContinue={parent.topic.trim().length >= 2 && !parent.topicSuggestionBusy && !parent.subjectSuggestionBusy}
-    stepLabel={stepLabel(1)}
     onSelect={parent.selectTopicCard}
     onTopic={parent.setCustomTopic}
     onRefresh={() => void parent.refreshTopicSuggestions()}
@@ -435,7 +484,6 @@ function renderLearningStep(
     guideBusy={parent.guideBusy}
     guideError={parent.guideError}
     lesson={parent.lesson}
-    stepLabel={stepLabel(2)}
     canContinue={canOpenGuide}
     error={parent.error}
     onIdea={parent.setIdea}
@@ -450,8 +498,6 @@ function renderLearningStep(
     topic={parent.topic}
     layout={null}
     draft={parent.guideDraft}
-    level={parent.guideLevel}
-    onLevelChange={(level) => void parent.createGuide(level)}
     catalogChecked
     busy={parent.guideBusy}
     error={parent.guideError}
@@ -462,7 +508,6 @@ function renderLearningStep(
   />;
   if (step === 'drawing-guide' && parent.lesson) return <DrawingGuideScreen
     lesson={parent.lesson}
-    stepLabel={stepLabel(3)}
     currentIndex={parent.drawingGuideIndex}
     onIndexChange={parent.setDrawingGuideIndex}
     onContinue={parent.openContextReview}
@@ -481,7 +526,6 @@ function renderLearningStep(
   if (step === 'context') return <ContextScreen
     profile={parent.profile}
     contextRun={parent.contextRun}
-    stepLabel={stepLabel(6)}
     busy={parent.busy === 'context-create' || parent.busy === 'context-confirmation'}
     confirmed={parent.contextConfirmed}
     error={parent.error}
@@ -492,7 +536,6 @@ function renderLearningStep(
   />;
   if (step === 'capture') return <CaptureScreen
     photo={parent.photo}
-    stepLabel={stepLabel(4)}
     canAnalyze={canAnalyze}
     analysisBusy={parent.busy === 'context-create' || parent.busy === 'understanding'}
     closingRun={parent.busy === 'close-unresolved-run'}
@@ -510,7 +553,6 @@ function renderLearningStep(
   />;
   if (step === 'understanding' && parent.candidate) return <UnderstandingScreen
     candidate={parent.candidate}
-    stepLabel={stepLabel(5)}
     subject={parent.subject}
     busy={parent.busy === 'subject'}
     error={parent.error}
@@ -525,7 +567,6 @@ function renderLearningStep(
     onBack={() => parent.leaveWait('capture')}
   />;
   if (step === 'activity') return <ActivityScreen
-    stepLabel={stepLabel(7)}
     topic={parent.topic}
     subject={parent.subject}
     activities={parent.activitySuggestions}
@@ -541,7 +582,6 @@ function renderLearningStep(
     onBack={() => parent.setStep(parent.contextRun?.context_confirmed ? 'context' : 'understanding')}
   />;
   if (step === 'transcript') return <TranscriptReviewScreen
-    stepLabel={stepLabel(5)}
     transcript={parent.transcript}
     waiting={parent.transcriptWaiting}
     text={parent.transcriptText}
@@ -554,8 +594,10 @@ function renderLearningStep(
     onBack={() => parent.leaveWait('capture')}
   />;
   if (step === 'video') return <VideoScreen
-    stepLabel={stepLabel(8)}
     panel={parent.videoPanel}
+    quotaExceeded={parent.videoQuotaExceeded}
+    quotaSummary={quotaSummary}
+    onOpenQuota={onOpenQuota}
     runId={parent.contextRun?.run_id ?? null}
     activity={parent.contextRun?.main_activity?.selected ?? null}
     busy={['video-request', 'video-playback', 'video-unsuitable', 'video-complete', 'video-refresh'].includes(parent.busy) ? parent.busy : ''}
@@ -577,7 +619,7 @@ function renderLearningStep(
     onBack={() => parent.leaveWait(parent.videoBackStep)}
   />;
   if (step === 'story') return <StoryScreen
-    stepLabel={stepLabel(8)}
+    loadStills={loadStills}
     story={parent.story}
     storyReady={storyReady}
     blockedReason={storyBlockedReason}
@@ -611,7 +653,7 @@ function renderLearningStep(
     onResumeActiveRun={parent.resumeActiveRun}
   />;
 
-  return <ScreenFrame title="Không thể mở bước này" subtitle="Dữ liệu buổi học chưa đủ để tiếp tục." onBack={parent.backToProfile}>
-    <Notice text={parent.error || 'Tải lại hồ sơ rồi thử lại.'} tone="error" />
+  return <ScreenFrame title="Không thể mở bước này" onBack={parent.backToProfile}>
+    <Notice text={parent.error || 'Dữ liệu buổi học chưa đủ. Tải lại hồ sơ rồi thử lại.'} tone="error" />
   </ScreenFrame>;
 }

@@ -138,6 +138,21 @@ def generator_supports_role(request: Request, actor: RunActor) -> bool:
         return False
 
 
+def _warm_story_media(state: Any, background_tasks: BackgroundTasks, actor: RunActor | None) -> None:
+    """FEAT-101: start the painter and the voice, before the story that will need them is written."""
+
+    warm_up = getattr(state, "story_media_warm_up", None)
+    if warm_up is not None and (actor is None or not actor.is_teacher):
+        background_tasks.add_task(warm_up.request)
+
+
+def _knowledge_of(state: Any) -> dict[str, Any]:
+    """FEAT-101: the story runner is given the knowledge service only where there is one."""
+
+    knowledge = getattr(state, "story_knowledge", None)
+    return {} if knowledge is None else {"knowledge": knowledge}
+
+
 def schedule_first_story(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -154,8 +169,12 @@ def schedule_first_story(
     runtime = getattr(state, "be1_runtime", None)
     if generator is None or runtime is None or runtime.session_factory is None:
         return
+    if reservations:
+        _warm_story_media(state, background_tasks, actor)
     for reservation in reservations:
-        runner = ParentStoryRewriteRunner(runtime.session_factory, generator)
+        runner = ParentStoryRewriteRunner(
+            runtime.session_factory, generator, **_knowledge_of(state)
+        )
         extra = job_actor(actor) if actor is not None else ()
         background_tasks.add_task(runner.run, principal, reservation, *extra)
         _prepare_video_ahead(state, background_tasks, actor, reservation)
@@ -611,6 +630,7 @@ def rewrite_parent_run_story(
     try:
         outcome = story_run_repository(db, actor).reserve_story_rewrite(
             principal=principal,
+            account_id=actor.account_id,
             run_id=str(run_id),
             idempotency_key=key,
             expected_story_revision=payload.expected_story_revision,
@@ -642,7 +662,10 @@ def rewrite_parent_run_story(
         and outcome.reservation is not None
         and not outcome.replayed
     ):
-        runner = ParentStoryRewriteRunner(runtime.session_factory, generator)
+        _warm_story_media(state, background_tasks, actor)
+        runner = ParentStoryRewriteRunner(
+            runtime.session_factory, generator, **_knowledge_of(state)
+        )
         background_tasks.add_task(runner.run, principal, outcome.reservation, *job_actor(actor))
         _prepare_video_ahead(state, background_tasks, actor, outcome.reservation)
     return _rewrite_accepted(run_id, outcome)

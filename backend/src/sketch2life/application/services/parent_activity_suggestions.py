@@ -20,6 +20,8 @@ from sketch2life.contracts.schemas.modal_ai import (
     ParentActivitySuggestionWorkerResponseV2,
     ParentSuggestedActivityV2,
 )
+from sketch2life.domain.age_bands import age_band_for_months
+from sketch2life.domain.interest_tags import ACTIVITY_INTEREST_TAGS, INTEREST_ALIASES, tags_in
 
 _MAX_CANDIDATES = 12
 _AGE_BAND_REF = re.compile(r"\Aage-(\d{2,3})-(\d{2,3})-months-v(\d+)\Z")
@@ -30,24 +32,14 @@ _NAME_PHRASE = re.compile(
     r"\b(?:con|bé|em|mình|tôi)\s+(?:có\s+)?(?:tên|tên gọi)\s+(?:là|:)\s*[^,.!?;]{1,60}",
     re.IGNORECASE,
 )
-_CASUAL_NAME_PHRASE = re.compile(r"\b(?:bé|con|em)\s+[A-ZÀ-ỸĐ][a-zà-ỹđ]{1,24}\b")
+_CASUAL_NAME_PHRASE = re.compile(
+    r"\b(?i:bé|con|em)\s+[A-ZÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆ"
+    r"ÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ][a-zà-ỹđ]{1,24}\b"
+)
 _STOP_WORDS = {
     "va", "la", "cua", "cho", "voi", "nhung", "mot", "cac", "nhieu", "tren",
     "duoi", "trong", "ngoai", "con", "be", "em", "minh", "toi", "thich", "muon",
     "ve", "nay", "do", "gi", "the", "nao", "nhu", "co", "duoc", "hay",
-}
-_INTEREST_TAG_ALIASES: dict[str, tuple[str, ...]] = {
-    "nature": ("thien nhien", "vuon", "ngoai troi", "tu nhien"),
-    "animals": ("dong vat", "con vat", "meo", "cho", "chim", "ca"),
-    "insects": ("con trung", "buom", "ong", "kien", "chuon chuon", "sau"),
-    "plants": ("cay", "hoa", "la cay", "la non", "hat", "mam"),
-    "colors": ("mau", "xanh", "do", "vang", "tim", "cam", "trang", "den"),
-    "water": ("nuoc", "bien", "song", "mua", "suoi"),
-    "movement": ("van dong", "chay", "nhay", "di bo"),
-    "art": ("ve", "to mau", "but ve", "dat nan"),
-    "music": ("nhac", "hat", "am thanh"),
-    "building": ("xep", "lap rap", "xay dung", "cong trinh"),
-    "sky_and_weather": ("bau troi", "may", "mat troi", "trang", "sao", "gio"),
 }
 _UNSAFE_PATTERNS = tuple(
     re.compile(pattern)
@@ -237,26 +229,20 @@ def _contains_non_latin_letter(value: str) -> bool:
     )
 
 
-def _tags_from_user_text(value: str) -> list[str]:
-    folded = f" {_fold(value)} "
-    return [
-        tag
-        for tag, aliases in _INTEREST_TAG_ALIASES.items()
-        if any(f" {_fold(alias)} " in folded for alias in aliases)
-    ][:12]
-
-
 def _sanitize_interest_context(value: str) -> list[str]:
     # Only send controlled tags; never forward arbitrary profile or narration text.
     sanitized = _NAME_PHRASE.sub(" ", value)
     sanitized = _PII_PHONE.sub(" ", sanitized)
     sanitized = _PII_EMAIL.sub(" ", sanitized)
     sanitized = _PII_URL.sub(" ", sanitized)
-    return _tags_from_user_text(sanitized)
+    return tags_in(sanitized)
 
 
 def interest_tags(value: str) -> list[str]:
-    """The allow-listed interest tags in an adult's text; the only profile interest data a model may receive."""
+    """Extract allow-listed interest tags from adult text.
+
+    These are the only profile interest data a model may receive.
+    """
 
     return _sanitize_interest_context(value)
 
@@ -288,13 +274,10 @@ def _age_range(ref: str | None, version: int | None) -> tuple[int, int] | None:
 
 
 def _age_band(age_months: int) -> tuple[str, str]:
-    if 36 <= age_months <= 71:
-        return "36-71", "age-36-71-months-v1"
-    if 72 <= age_months <= 107:
-        return "72-107", "age-72-107-months-v1"
-    if 108 <= age_months <= 120:
-        return "108-120", "age-108-120-months-v1"
-    raise ParentActivitySuggestionError("PARENT_AGE_OUT_OF_SUPPORTED_RANGE")
+    age_band = age_band_for_months(age_months)
+    if age_band is None:
+        raise ParentActivitySuggestionError("PARENT_AGE_OUT_OF_SUPPORTED_RANGE")
+    return age_band
 
 
 def _contains_unsafe_action(value: str) -> bool:
@@ -569,12 +552,12 @@ class ParentActivitySuggestionService:
         interest_aliases = [
             alias
             for tag in profile_tags
-            for alias in _INTEREST_TAG_ALIASES.get(tag, ())
+            for alias in INTEREST_ALIASES.get(tag, ())
         ]
         narration_aliases = [
             alias
             for tag in narration_tags
-            for alias in _INTEREST_TAG_ALIASES.get(tag, ())
+            for alias in INTEREST_ALIASES.get(tag, ())
         ]
         context_terms = _tokens(
             " ".join(
@@ -715,8 +698,10 @@ class ParentActivitySuggestionService:
             adult_confirmed_idea=safe_idea,
             confirmed_subject=safe_subject,
             visible_features=safe_features,
-            profile_interest_tags=profile_tags,
-            narration_interest_tags=narration_tags,
+            profile_interest_tags=[tag for tag in profile_tags if tag in ACTIVITY_INTEREST_TAGS],
+            narration_interest_tags=[
+                tag for tag in narration_tags if tag in ACTIVITY_INTEREST_TAGS
+            ],
             candidate_activities=worker_candidates,
         ).model_dump(mode="json")
         return PreparedParentActivitySuggestion(

@@ -7,7 +7,6 @@ import { isConfirmedRunSubject } from '../navigation/parentFlowV1';
 type Props = {
   profile: ParentProfileViewV1 | null;
   contextRun: ParentStoryRunV1 | null;
-  stepLabel: string;
   busy: boolean;
   confirmed: boolean;
   error: string;
@@ -26,22 +25,34 @@ export function ContextScreen(props: Props): React.JSX.Element {
     && (props.contextRun.understanding_revision ?? 0) < 1;
 
   return (
-    <ScreenFrame
+    <ScreenFrame stage={1}
       title="Rà soát thông tin buổi"
-      subtitle="Chỉ xem dữ liệu cần cho buổi học này."
-      step={props.stepLabel}
       onBack={props.onBack}
-      visualTone="creative"
+      footer={<>
+        {props.confirmed ? <PrimaryButton label="Tiếp tục" disabled={props.busy} onPress={props.onContinue} /> : props.contextRun ? <PrimaryButton
+          label="Xác nhận ngữ cảnh"
+          busy={props.busy}
+          disabled={props.busy || !subjectConfirmed}
+          onPress={props.onConfirm}
+        /> : <PrimaryButton
+          label={props.error ? 'Thử lại' : 'Tạo buổi học'}
+          busy={props.busy}
+          disabled={props.busy}
+          onPress={props.onRetryCreate}
+        />}
+        {awaitingDrawing ? <SecondaryButton
+          label="Quay lại xem tranh"
+          disabled={props.busy}
+          onPress={props.onContinue}
+        /> : null}
+      </>}
     >
-      {props.profile ? <Card variant="creative" style={styles.profileCard}>
-        <SectionTitle variant="creative">Hồ sơ được chọn</SectionTitle>
-        <Text style={styles.profileText}>
-          {props.profile.display_name}
-        </Text>
-      </Card> : null}
-
-      <Card variant="creative" style={styles.snapshotCard}>
-        <SectionTitle variant="creative">Hồ sơ và bản nội dung</SectionTitle>
+      <Card style={styles.snapshotCard}>
+        <SectionTitle>Thông tin dùng cho buổi này</SectionTitle>
+        {props.profile ? <View style={styles.snapshotRow}>
+          <Text style={styles.snapshotLabel}>Hồ sơ được chọn</Text>
+          <Text style={styles.profileText}>{props.profile.display_name}</Text>
+        </View> : null}
         {snapshot ? <>
           {props.contextRun?.profile_revision_ref ? <View style={styles.snapshotRow}>
             <Text style={styles.snapshotLabel}>Bản hồ sơ</Text>
@@ -64,51 +75,28 @@ export function ContextScreen(props: Props): React.JSX.Element {
           </View>
           {lessonPin ? <View style={styles.snapshotRow}>
             <Text style={styles.snapshotLabel}>Bài học đã ghim</Text>
-            <Text style={styles.snapshotText}>Phiên bản {lessonPin.version_no} · {lessonPin.version_id}</Text>
+            <Text style={styles.snapshotText}>Phiên bản {lessonPin.version_no}</Text>
           </View> : null}
-        </> : props.busy ? <ActivityIndicator color={palette.blue} /> : <Text style={styles.snapshotEmpty}>
+        </> : props.busy ? <ActivityIndicator color={palette.violet} /> : <Text style={styles.snapshotEmpty}>
           Thông tin buổi học sẽ xuất hiện sau khi tạo buổi.
         </Text>}
       </Card>
 
       {props.contextRun && !subjectConfirmed ? <Notice
-        variant="creative"
-        text="Hãy xem và xác nhận chủ thể của tranh trước khi xác nhận ngữ cảnh."
+        text="Xác nhận chủ thể của tranh trước."
         tone="warning"
       /> : null}
-      {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
-      {props.confirmed ? <>
-        <Notice variant="creative" text="Ngữ cảnh đã được xác nhận." tone="success" />
-        <SecondaryButton variant="creative" label="Tiếp tục" disabled={props.busy} onPress={props.onContinue} />
-      </> : props.contextRun ? <PrimaryButton
-        label="Xác nhận ngữ cảnh"
-        busy={props.busy}
-        disabled={props.busy || !subjectConfirmed}
-        onPress={props.onConfirm}
-        variant="creative"
-      /> : <PrimaryButton
-        label={props.error ? 'Thử lại' : 'Tạo buổi học'}
-        busy={props.busy}
-        disabled={props.busy}
-        onPress={props.onRetryCreate}
-        variant="creative"
-      />}
-      {awaitingDrawing ? <SecondaryButton
-        variant="creative"
-        label="Quay lại xem tranh"
-        disabled={props.busy}
-        onPress={props.onContinue}
-      /> : null}
+      {props.error ? <Notice text={props.error} tone="error" /> : null}
+      {props.confirmed ? <Notice text="Ngữ cảnh đã được xác nhận." tone="success" /> : null}
     </ScreenFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  profileCard: { backgroundColor: palette.white, gap: 8, minWidth: 0 },
   profileText: { color: palette.ink, fontSize: 16, lineHeight: 22, fontWeight: '700', minWidth: 0, flexShrink: 1 },
   snapshotCard: { backgroundColor: palette.white, gap: 14, minWidth: 0 },
   snapshotRow: { gap: 4, minWidth: 0 },
-  snapshotLabel: { color: palette.muted, fontSize: 10, lineHeight: 14, fontWeight: '800', minWidth: 0, flexShrink: 1 },
+  snapshotLabel: { color: palette.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', minWidth: 0, flexShrink: 1 },
   snapshotText: { color: palette.ink, fontSize: 14, lineHeight: 21, minWidth: 0, flexShrink: 1 },
   snapshotTextMuted: { color: palette.muted, fontSize: 14, lineHeight: 21, minWidth: 0, flexShrink: 1 },
   snapshotInterest: { color: palette.muted, fontSize: 13, lineHeight: 19, minWidth: 0, flexShrink: 1 },

@@ -53,13 +53,41 @@ export interface AcceptedDocument {
 }
 export interface PlanActivity { plan_activity_id?: string | null; order: number; kind: "LESSON" | "CUSTOM" | "CATALOG"; lesson_activity_id: string | null; title: string | null; description: string | null; snapshot_hash: string | null; checklist_required: boolean; checklist_version: string | null; confirmed: boolean }
 export interface PlanRevision {
-  contract: "LessonPlanRevisionV1"; occurrence_id: string; revision_no: number; state: "DRAFT" | "APPROVED" | "SUPERSEDED";
+  contract: "LessonPlanRevisionV1"; occurrence_id: string; plan_revision_id: string; revision_no: number; state: "DRAFT" | "APPROVED" | "SUPERSEDED";
   content_hash: string; document_revision_ref: { document_id: string; revision_no: number } | null;
   objectives: string[]; teacher_direction: string; safety_notes: string | null; lesson_version_ref: LessonVersionRef | null;
   lesson_version_no: number | null; activities: PlanActivity[]; created_at: string; approved_at: string | null; supersedes_revision_no: number | null;
 }
 export interface PlanRevisionSummary extends Pick<PlanRevision, "revision_no" | "state" | "content_hash" | "created_at" | "approved_at"> { activity_count: number }
 export interface PlanRevisionPage { contract: "LessonPlanRevisionPageV1"; items: PlanRevisionSummary[]; next_cursor: string | null }
+export type SketchDeckState = "GENERATING" | "READY" | "FAILED" | "STALE" | "SUPERSEDED";
+export interface TeacherDrawingStep { action: string; placement: string }
+export interface SketchDeckStep {
+  sketch_deck_step_id: string; plan_activity_id: string | null; instruction_group_key: string; step_index: number;
+  step_kind: string; subject_key: string; short_title: string; child_facing_prompt: string; teacher_explanation: string;
+  bounded_layout_hints: Record<string, unknown>; line_sketch_asset_ref: string | null; line_sketch_asset_version: number | null;
+  source_job_ref: string | null; state: SketchDeckState; created_at: string;
+}
+export interface SketchDeckRevision {
+  contract: "SketchDeckRevisionV1"; sketch_deck_revision_id: string; occurrence_id: string; plan_revision_id: string;
+  revision_no: number; plan_content_hash: string; review_confirmed: true; topic: string; drawing_steps: TeacherDrawingStep[];
+  subject_knowledge: string[]; target_age_band: string; deck_schema_version: string; state: SketchDeckState;
+  content_hash: string | null; created_at: string; ready_at: string | null; superseded_at: string | null;
+}
+export interface CurrentSketchDeck {
+  contract: "SketchDeckCurrentV1"; occurrence_id: string; current_revision: SketchDeckRevision | null;
+  steps: SketchDeckStep[]; stale: boolean; presentable: boolean;
+}
+export type TeacherConfirmedAgeBandRef =
+  | "age-36-71-months-v1"
+  | "age-72-107-months-v1"
+  | "age-108-120-months-v1"
+  | "36-71";
+export interface CreateSketchDeckInput {
+  expected_plan_revision_id: string; expected_plan_hash: string; review_confirmed: true; topic: string;
+  drawing_steps: TeacherDrawingStep[]; subject_knowledge: string[];
+  teacher_confirmed_age_band_ref?: TeacherConfirmedAgeBandRef;
+}
 export interface CreatePlanInput {
   expected_head_revision_no: number;
   document_revision_ref?: { document_id: string; revision_no: number } | null;
@@ -100,6 +128,7 @@ export const TERMINAL_JOB_STATES: ReadonlySet<JobState> = new Set<JobState>(["su
 const occurrencePath = (id: string) => `/v1/lesson-occurrences/${enc(id)}`;
 const docPath = (occurrenceId: string, documentId?: string) => `${occurrencePath(occurrenceId)}/documents${documentId ? `/${enc(documentId)}` : ""}`;
 const plansPath = (occurrenceId: string, revisionNo?: number) => `${occurrencePath(occurrenceId)}/plan-revisions${revisionNo ? `/${revisionNo}` : ""}`;
+const sketchDeckPath = (occurrenceId: string) => `${occurrencePath(occurrenceId)}/sketch-decks`;
 const uploadPath = (id: string) => `/v1/upload-sessions/${enc(id)}`;
 const pageQuery = (extra: Record<string, string | undefined> = {}, cursor?: string) => {
   const query = new URLSearchParams({ limit: String(LIST_PAGE_LIMIT) });
@@ -175,6 +204,10 @@ export const teacherOccurrenceApi = {
   confirmPlan: (occurrenceId: string, revision: number, hash: string, key = createIdempotencyKey()) =>
     write<PlanRevision>(`${plansPath(occurrenceId, revision)}/confirm`, "POST", key, { expected_plan_hash: hash, checklist: [] }),
 
+  getSketchDeck: (occurrenceId: string) => request<CurrentSketchDeck>(sketchDeckPath(occurrenceId)).then(data),
+  createSketchDeck: (occurrenceId: string, input: CreateSketchDeckInput, key = createIdempotencyKey()) =>
+    write<SketchDeckRevision>(sketchDeckPath(occurrenceId), "POST", key, input),
+
   getJob: (id: string, etag?: string, signal?: AbortSignal) => request<JobStatus>(`/v1/jobs/${enc(id)}`, { headers: ifNoneMatch(etag), signal }, true),
 
   /** Upload a PDF/DOCX/PPTX in parts of at most 4 MiB and return the opaque asset ref. Parts the session already holds are skipped. */
@@ -197,9 +230,10 @@ export async function uploadFileForPurpose(file: File, targetRef: string, purpos
     // Creating again with the same key replays the first answer (always OPEN, no parts), so the live state is read back:
     // it tells a resumed upload which parts exist and a finished one its asset ref.
     const session = await teacherOccurrenceApi.getUpload(created.upload_id);
+    options.onSession?.(session);
     if (options.signal?.aborted) throw new DOMException("Upload stopped", "AbortError");
     if (session.state === "COMPLETED" && session.asset_ref) return session.asset_ref;
-    if (session.state !== "OPEN") throw new BackendApiError("Phiên tải lên không còn mở. Hãy chọn tệp và tải lại.", "UPLOAD_SESSION_NOT_OPEN", 409);
+    if (session.state !== "OPEN") throw new BackendApiError("Phiên tải lên không còn mở. Hãy chọn tệp và tải lại.", session.error_code ?? "UPLOAD_SESSION_NOT_OPEN", 409);
     const partSize = session.part_size_bytes;
     if (!Number.isInteger(partSize) || partSize < 1 || partSize > MAX_UPLOAD_PART_BYTES) throw new BackendApiError("Kích thước phần tải lên không hợp lệ.", "INVALID_UPLOAD_SESSION", 502);
     const accepted = new Set(session.accepted_parts.map((part) => part.part_no));
@@ -213,8 +247,9 @@ export async function uploadFileForPurpose(file: File, targetRef: string, purpos
       options.onProgress?.(done, file.size);
     }
     const complete = await teacherOccurrenceApi.completeUpload(session.upload_id, { expected_size_bytes: file.size, expected_sha256: fullHash }, keys.complete);
+    options.onSession?.(complete);
     if (options.signal?.aborted) throw new DOMException("Upload stopped", "AbortError");
-    if (complete.state !== "COMPLETED" || !complete.asset_ref) throw new BackendApiError("Tệp chưa sẵn sàng để đính kèm.", "ASSET_NOT_READY", 409);
+    if (complete.state !== "COMPLETED" || !complete.asset_ref) throw new BackendApiError("Tệp chưa sẵn sàng để đính kèm.", complete.error_code ?? "ASSET_NOT_READY", 409);
     return complete.asset_ref;
 }
 

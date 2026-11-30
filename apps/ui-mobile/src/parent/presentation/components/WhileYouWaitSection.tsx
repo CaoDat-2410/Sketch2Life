@@ -35,8 +35,8 @@ export function WhileYouWaitSection({ runId, activity }: Props): React.JSX.Eleme
 
   const done = items.filter((item) => ticked.includes(item.id)).length;
   return (
-    <Card variant="creative" style={styles.card}>
-      <SectionTitle variant="creative">Trong lúc chờ</SectionTitle>
+    <Card style={styles.card}>
+      <SectionTitle>Trong lúc chờ</SectionTitle>
       <Text style={styles.hint}>Cùng bé thử vài việc nhỏ ngoài trời ({done}/{items.length}).</Text>
       {items.map((item) => {
         const checked = ticked.includes(item.id);
@@ -59,10 +59,10 @@ export function WhileYouWaitSection({ runId, activity }: Props): React.JSX.Eleme
 
 const styles = StyleSheet.create({
   card: { gap: 9, minWidth: 0 },
-  hint: { color: palette.creativeMuted, fontSize: 12, lineHeight: 17 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 44, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 14, borderWidth: 1.2, borderColor: palette.creativeBorder, backgroundColor: palette.white },
-  rowChecked: { backgroundColor: palette.creativeLavender },
-  box: { color: palette.creativePrimary, fontSize: 16, lineHeight: 20, fontWeight: '800', width: 18 },
-  label: { flex: 1, color: palette.creativeInk, fontSize: 13, lineHeight: 19, minWidth: 0 },
-  labelChecked: { color: palette.creativeMuted, textDecorationLine: 'line-through' },
+  hint: { color: palette.muted, fontSize: 13, lineHeight: 18 },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 44, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1.2, borderColor: palette.line, backgroundColor: palette.white },
+  rowChecked: { backgroundColor: palette.lavender },
+  box: { color: palette.violet, fontSize: 16, lineHeight: 20, fontWeight: '800', width: 18 },
+  label: { flex: 1, color: palette.ink, fontSize: 13, lineHeight: 19, minWidth: 0 },
+  labelChecked: { color: palette.muted, textDecorationLine: 'line-through' },
 });

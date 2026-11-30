@@ -33,7 +33,8 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
-from typing import Final
+from dataclasses import replace
+from typing import Any, Final
 
 from sqlalchemy.orm import Session
 
@@ -57,6 +58,10 @@ from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
     job_side_repository,
 )
+from sketch2life.infrastructure.ai.modal_function_client import (
+    STORY_MODEL_ID,
+    STORY_MODEL_REVISION,
+)
 
 _LOGGER = logging.getLogger("sketch2life.api")
 
@@ -68,8 +73,8 @@ REWRITE_NEUTRAL_INSTRUCTION_V1: Final = (
 )
 STORY_REWRITE_PROMPT_VERSION: Final = "parent-story-rewrite.v1"
 # Written on the reserved revision row until the generator reports its own identity.
-STORY_REWRITE_MODEL_ID: Final = "story-generator-port"
-STORY_REWRITE_MODEL_REVISION: Final = "unassigned"
+STORY_REWRITE_MODEL_ID: Final = STORY_MODEL_ID
+STORY_REWRITE_MODEL_REVISION: Final = STORY_MODEL_REVISION
 STORY_OUTCOME_UNKNOWN: Final = "STORY_OUTCOME_UNKNOWN"
 
 # Generator-supplied strings land in bounded columns (story.runs.error_code 64, provider_call_id
@@ -96,10 +101,15 @@ def _bounded(value: object, limit: int, fallback: str) -> str:
 
 class ParentStoryRewriteRunner:
     def __init__(
-        self, session_factory: Callable[[], Session], generator: StoryGeneratorPort
+        self,
+        session_factory: Callable[[], Session],
+        generator: StoryGeneratorPort,
+        *,
+        knowledge: Any = None,  # FEAT-101: ``enrich(worker_input)`` adds a pipeline story's facts
     ) -> None:
         self._session_factory = session_factory
         self._generator = generator
+        self._knowledge = knowledge
 
     def run(
         self,
@@ -140,6 +150,13 @@ class ParentStoryRewriteRunner:
             story_revision_id=reservation.story_revision_id,
         ):
             return
+        added: dict[str, Any] = {}
+        if self._knowledge is not None:
+            # The stored request keeps its hash; the generator and the check below see one input.
+            enriched = self._knowledge.enrich(reservation.worker_input)
+            reservation = replace(reservation, worker_input=dict(enriched.worker_input))
+            if enriched.sources:
+                added["fact_sources"] = enriched.sources
         try:
             result = self._generator.generate(reservation.worker_input)
         except StoryGenerationFailure as failure:
@@ -170,6 +187,7 @@ class ParentStoryRewriteRunner:
                 ),
                 staging=result.staging,
                 staging_issue=result.staging_issue,
+                **added,
             )
         except StoryOutputInvalid as invalid:
             # The failure is already recorded by the service.

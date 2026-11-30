@@ -71,6 +71,7 @@ def complete_generated_story(
     model_revision: str,
     staging: dict[str, Any] | None = None,
     staging_issue: str | None = None,
+    fact_sources: Mapping[str, Mapping[str, str]] | None = None,
 ) -> ParentStoryRunRecord | TeacherStoryRunRecord:
     """Validate the draft and store it, or record the failure and raise ``StoryOutputInvalid``.
 
@@ -89,6 +90,12 @@ def complete_generated_story(
                 learning = check_learning_script(
                     normalized, answered_learning, request=requested, subject=subject
                 )
+                if fact_sources:  # FEAT-101: the page of each looked-up fact, for the adult
+                    learning["sources"] = {
+                        fact["id"]: dict(fact_sources[fact["id"]])
+                        for fact in learning["facts"]
+                        if fact["id"] in fact_sources
+                    }
                 # The video speaks this text as confirmed, so its line rules apply before the adult sees it.
                 for scene in normalized["scenes"]:
                     check_line_text(scene["narration"])

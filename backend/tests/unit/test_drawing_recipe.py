@@ -32,7 +32,7 @@ def _recipe(**changes: Any) -> dict[str, Any]:
     return {
         "schema_version": "sketch2life.drawing-recipe.v1",
         "subject_id": "chicken",
-        "level": "beginner",
+        "level": "simple",
         "title_vi": "Vẽ con gà",
         "aliases": ["gà", "con gà"],
         "steps": [
@@ -121,6 +121,7 @@ def test_a_malformed_stroke_is_refused(stroke: dict[str, Any]) -> None:
     "broken",
     [
         {"level": "expert"},
+        {"level": "beginner"},  # removed by FEAT-099
         {"schema_version": "other"},
         {"aliases": []},
         {"title_vi": " "},
@@ -132,8 +133,8 @@ def test_a_malformed_recipe_is_refused(broken: dict[str, Any]) -> None:
         parse_recipe(_recipe(**broken))
 
 
-def _changed(change: Any, level: str = "beginner") -> list[str]:
-    raw = copy.deepcopy(_recipe(level=level))
+def _changed(change: Any) -> list[str]:
+    raw = copy.deepcopy(_recipe())
     change(raw["steps"])
     return _codes(raw)
 
@@ -143,7 +144,9 @@ def _changed(change: Any, level: str = "beginner") -> list[str]:
     [
         (lambda steps: steps.__delitem__(slice(3, None)), "RECIPE_STEP_COUNT"),
         (
-            lambda steps: steps[4]["strokes"].append(_line([46, 83], [46, 94])),
+            lambda steps: steps[4]["strokes"].extend(
+                [_line([46, 83], [46, 94]), _line([50, 83], [50, 94])]
+            ),
             "RECIPE_TOO_MANY_STROKES_IN_STEP",
         ),
         (
@@ -179,21 +182,20 @@ def test_each_rule_reports_its_code(change: Any, code: str) -> None:
     assert code in _changed(change)
 
 
-def test_the_younger_level_refuses_free_curves_and_the_older_level_allows_them() -> None:
+def test_free_curves_are_allowed() -> None:
     def add_curve(steps: list[dict[str, Any]]) -> None:
         steps[3]["strokes"].append(
             {"shape": "curve", "points": [[30, 60], [40, 75], [55, 75], [62, 60]]}
         )
 
-    assert "RECIPE_SHAPE_NOT_FOR_LEVEL" in _changed(add_curve)
-    assert "RECIPE_SHAPE_NOT_FOR_LEVEL" not in _changed(add_curve, level="simple")
+    assert "RECIPE_SHAPE_NOT_FOR_LEVEL" not in _changed(add_curve)
 
 
-def test_the_total_number_of_strokes_is_limited_by_level() -> None:
+def test_the_total_number_of_strokes_is_limited() -> None:
     def many(steps: list[dict[str, Any]]) -> None:
         for index, step in enumerate(steps):
             step["strokes"] = [
-                _line([20 + index, 60], [20 + index, 40 - extra]) for extra in range(3)
+                _line([20 + index, 60], [20 + index, 40 - extra]) for extra in range(5)
             ]
 
     assert "RECIPE_TOO_MANY_STROKES" in _changed(many)

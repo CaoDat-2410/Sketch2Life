@@ -176,6 +176,21 @@ def test_the_happy_path_returns_video_cues_and_a_frame_exact_plan() -> None:
     assert set(result.backgrounds.values()) == {"AI"}
 
 
+
+def test_missing_final_cue_blocks_assembly(monkeypatch) -> None:
+    from sketch2life.application.video_pipeline import orchestrator
+
+    build = orchestrator.build_cues
+    monkeypatch.setattr(orchestrator, "build_cues", lambda *args, **kwargs: build(*args, **kwargs)[:-1])
+    assembler = _Assembler()
+    pipeline, _prep = _pipeline(assembler=assembler)
+
+    with pytest.raises(VideoPipelineError) as error:
+        pipeline.run(_source())
+    assert error.value.code == "VIDEO_CAPTIONS_INCOMPLETE"
+    assert assembler.job is None
+
+
 def test_every_scene_is_prepared_before_the_first_render_so_one_container_never_switches_back() -> None:
     order: list[tuple[str, int]] = []
 
@@ -637,7 +652,7 @@ def test_a_short_voice_leaves_every_scene_at_ten_seconds() -> None:
 
 
 def test_a_longer_voice_is_rendered_as_longer_motion_not_a_frozen_frame() -> None:
-    result, jobs, order = _run_learning(0.15)
+    result, jobs, order = _run_learning(0.19)
 
     lengths = [job.scene.target_frames for job in jobs]
     assert any(length > 240 for length in lengths)
@@ -654,7 +669,7 @@ def test_a_longer_voice_is_rendered_as_longer_motion_not_a_frozen_frame() -> Non
 
 
 def test_only_the_voice_beyond_twelve_seconds_holds_the_last_frame() -> None:
-    result, jobs, _order = _run_learning(0.19)
+    result, jobs, _order = _run_learning(0.24)
 
     assert max(job.scene.target_frames for job in jobs) == 288
     held = [scene for scene in result.plan.scenes if scene.hold_frames]

@@ -5,7 +5,6 @@ import type { ParentActivitySuggestionSetV1, ParentSuggestedActivityV1 } from '.
 import { Card, Notice, PrimaryButton, ScreenFrame, SectionTitle, SecondaryButton, palette } from '../components/ui';
 
 type Props = {
-  stepLabel: string;
   topic: string;
   subject: string;
   activities: ParentActivitySuggestionSetV1 | null;
@@ -26,39 +25,39 @@ export function ActivityScreen(props: Props): React.JSX.Element {
   const hasSelection = props.selectedIndex !== null && Boolean(items[props.selectedIndex]);
 
   return (
-    <ScreenFrame
+    <ScreenFrame stage={1}
       title="Hoạt động cùng bé"
-      subtitle="Chọn hoạt động bé sẽ làm sau video."
-      step={props.stepLabel}
       onBack={props.onBack}
-      visualTone="creative"
+      footer={props.activities ? <PrimaryButton
+        label="Lưu và tiếp tục"
+        busy={props.saving}
+        disabled={!hasSelection || props.loading || props.saving}
+        onPress={props.onContinue}
+      /> : undefined}
     >
-      <Card variant="creative" style={styles.contextCard}>
-        <View style={styles.contextIcon}><Ionicons name="color-palette-outline" size={21} color={palette.creativePrimary} /></View>
+      <Card style={styles.contextCard}>
+        <View style={styles.contextIcon}><Ionicons name="color-palette-outline" size={21} color={palette.violet} /></View>
         <View style={styles.contextCopy}>
-          <Text style={styles.eyebrow}>BỨC TRANH</Text>
           <Text numberOfLines={1} style={styles.contextSubject}>{props.subject.trim() || 'Chủ thể đã xác nhận'}</Text>
         </View>
         {props.topic.trim() ? <View style={styles.topicPill}><Text numberOfLines={1} style={styles.topicText}>{props.topic.trim()}</Text></View> : null}
       </Card>
 
       {props.loading && !props.activities ? (
-        <Card variant="creative" style={styles.stateCard}><ActivityIndicator color={palette.creativePrimary} /><Text style={styles.description}>Đang soạn danh sách hoạt động…</Text><Text style={styles.description}>Lần đầu có thể mất vài phút. Bạn không cần bấm lại.</Text></Card>
+        <Card style={styles.stateCard}><ActivityIndicator color={palette.violet} /><Text style={styles.description}>Đang soạn hoạt động…</Text><Text style={styles.description}>Lần đầu có thể mất vài phút.</Text></Card>
       ) : !props.activities ? (
-        <Card variant="creative" style={styles.stateCard}>
-          <SectionTitle variant="creative">Chưa tải được hoạt động</SectionTitle>
-          {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
-          <PrimaryButton variant="creative" label={props.attempted ? 'Tải lại danh sách' : 'Tải danh sách hoạt động'} busy={props.loading} disabled={props.loading} onPress={props.onRetry} />
+        <Card style={styles.stateCard}>
+          <SectionTitle>Chưa tải được hoạt động</SectionTitle>
+          {props.error ? <Notice text={props.error} tone="error" /> : null}
+          <PrimaryButton label={props.attempted ? 'Tải lại danh sách' : 'Tải danh sách hoạt động'} busy={props.loading} disabled={props.loading} onPress={props.onRetry} />
         </Card>
       ) : (
         <>
           <View style={styles.resultsHeading}>
-          <SectionTitle variant="creative">Chọn một hoạt động</SectionTitle>
-            <Text style={styles.description}>
-              {props.activities.selection_mode === 'AI_GENERATED_FALLBACK'
-                ? 'Gợi ý mới · người lớn xem cùng bé.'
-                : 'Chọn hoạt động từ bài học phù hợp.'}
-            </Text>
+          <SectionTitle>Chọn một hoạt động</SectionTitle>
+            {props.activities.selection_mode === 'AI_GENERATED_FALLBACK'
+              ? <Text style={styles.description}>AI gợi ý mới, người lớn xem trước.</Text>
+              : null}
           </View>
           {items.map((activity, index) => (
             <ActivityOption
@@ -68,16 +67,8 @@ export function ActivityScreen(props: Props): React.JSX.Element {
               onPress={() => props.onSelect(index)}
             />
           ))}
-          {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
-          {props.selectedIndex !== null ? <Notice variant="creative" text="Bạn có thể đổi lựa chọn cho đến khi câu chuyện bắt đầu." tone="info" /> : null}
-          {props.attempted && props.error ? <SecondaryButton variant="creative" label="Tải lại danh sách" disabled={props.loading || props.saving} onPress={props.onRetry} /> : null}
-          <PrimaryButton
-            variant="creative"
-            label="Lưu lựa chọn và tiếp tục"
-            busy={props.saving}
-            disabled={!hasSelection || props.loading || props.saving}
-            onPress={props.onContinue}
-          />
+          {props.error ? <Notice text={props.error} tone="error" /> : null}
+          {props.attempted && props.error ? <SecondaryButton label="Tải lại danh sách" disabled={props.loading || props.saving} onPress={props.onRetry} /> : null}
         </>
       )}
     </ScreenFrame>
@@ -87,32 +78,37 @@ export function ActivityScreen(props: Props): React.JSX.Element {
 function ActivityOption({ activity, selected, onPress }: { activity: ParentSuggestedActivityV1; selected: boolean; onPress: () => void }): React.JSX.Element {
   return (
     <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={`Chọn hoạt động ${activity.title}`} onPress={onPress} style={({ pressed }) => [styles.optionPressable, pressed && styles.pressed]}>
-      <Card variant="creative" style={[styles.activityCard, selected && styles.activityCardSelected]}>
+      <Card style={[styles.activityCard, selected && styles.activityCardSelected]}>
         <View style={styles.activityHeader}>
-          <View style={[styles.activityIcon, selected && styles.activityIconSelected]}><Ionicons name={activityIcon(activity.activity_kind)} size={20} color={palette.creativePrimary} /></View>
+          <View style={[styles.activityIcon, selected && styles.activityIconSelected]}><Ionicons name={activityIcon(activity.activity_kind)} size={20} color={palette.violet} /></View>
           <View style={styles.activityTitleBlock}>
             <Text style={styles.activityTitle}>{activity.title}</Text>
-            <Text style={styles.activityKind}>{activityKindLabel(activity.activity_kind)} · {activitySourceLabel(activity.source)}</Text>
+            <Text style={styles.activityKind}>{activityKindLabel(activity.activity_kind)}, {activitySourceLabel(activity.source)}</Text>
           </View>
           <View style={[styles.radio, selected && styles.radioSelected]}>{selected ? <View style={styles.radioDot} /> : null}</View>
         </View>
-        <View style={styles.objectiveBox}>
-          <Text style={styles.fieldLabel}>MỤC TIÊU</Text>
-          <Text style={styles.bodyText}>{activity.objective}</Text>
-        </View>
-        <Text style={styles.sourceText}>
-          {activity.source_lesson_title ? `Bài học · ${activity.source_lesson_title}` : 'Gợi ý mới · cần người lớn duyệt'}
-        </Text>
-        {activity.materials_text ? <Text style={styles.bodyText}>Chuẩn bị · {activity.materials_text}</Text> : null}
-        {activity.preparation_text ? <Text style={styles.detailText}>{activity.preparation_text}</Text> : null}
-        <View style={styles.instructionBox}>
-          <Text style={styles.fieldLabel}>CÁCH CÙNG LÀM</Text>
-          <Text style={styles.bodyText}>{activity.instructions_text}</Text>
-        </View>
-        {activity.observation_notes ? <Text style={styles.detailText}>Quan sát · {activity.observation_notes}</Text> : null}
+        <Text style={styles.bodyText}>{activity.objective}</Text>
+        {selected ? <ActivityDetails activity={activity} /> : null}
         {activity.safety_notes ? <View style={styles.safetyBox}><Ionicons name="shield-checkmark-outline" size={16} color="#87600A" /><Text style={styles.safetyText}>{activity.safety_notes}</Text></View> : null}
       </Card>
     </Pressable>
+  );
+}
+
+function ActivityDetails({ activity }: { activity: ParentSuggestedActivityV1 }): React.JSX.Element {
+  return (
+    <View style={styles.details}>
+      <Text style={styles.sourceText}>
+        {activity.source_lesson_title ? `Bài học: ${activity.source_lesson_title}` : 'AI gợi ý, cần người lớn duyệt'}
+      </Text>
+      {activity.materials_text ? <Text style={styles.bodyText}>Chuẩn bị: {activity.materials_text}</Text> : null}
+      {activity.preparation_text ? <Text style={styles.detailText}>{activity.preparation_text}</Text> : null}
+      <View style={styles.instructionBox}>
+        <Text style={styles.fieldLabel}>Cách làm</Text>
+        <Text style={styles.bodyText}>{activity.instructions_text}</Text>
+      </View>
+      {activity.observation_notes ? <Text style={styles.detailText}>Quan sát: {activity.observation_notes}</Text> : null}
+    </View>
   );
 }
 
@@ -136,34 +132,33 @@ function activityIcon(kind: ParentSuggestedActivityV1['activity_kind']): React.C
 
 const styles = StyleSheet.create({
   contextCard: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFEFF', paddingVertical: 10 },
-  contextIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.creativeLavender },
+  contextIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.lavender },
   contextCopy: { flex: 1, minWidth: 0, gap: 2 },
-  eyebrow: { color: palette.creativePrimary, fontSize: 9, lineHeight: 13, fontWeight: '800', letterSpacing: 0.6 },
-  contextSubject: { color: palette.creativeInk, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  description: { color: palette.creativeMuted, fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  contextSubject: { color: palette.ink, fontSize: 14, lineHeight: 19, fontWeight: '800' },
+  description: { color: palette.muted, fontSize: 13, lineHeight: 19, flexShrink: 1 },
   topicPill: { alignSelf: 'center', backgroundColor: '#F4ECFF', borderRadius: 999, maxWidth: '38%', paddingHorizontal: 9, paddingVertical: 6 },
-  topicText: { color: palette.creativePrimary, fontSize: 10, lineHeight: 14, fontWeight: '800' },
+  topicText: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '800' },
   stateCard: { gap: 14, backgroundColor: '#FFFEFF' },
   resultsHeading: { gap: 5 },
   optionPressable: { minWidth: 0 },
   pressed: { opacity: 0.86 },
-  activityCard: { gap: 12, backgroundColor: '#FFFEFF', borderWidth: 1.4, borderColor: palette.creativeBorder },
-  activityCardSelected: { borderWidth: 2.4, borderColor: palette.creativePrimary, backgroundColor: '#FBF7FF' },
+  activityCard: { gap: 12, backgroundColor: '#FFFEFF', borderWidth: 1.4, borderColor: palette.line },
+  activityCardSelected: { borderWidth: 2.4, borderColor: palette.violet, backgroundColor: '#FBF7FF' },
   activityHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
-  activityIcon: { width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
+  activityIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },
   activityIconSelected: { backgroundColor: '#E8D7FF' },
   activityTitleBlock: { flex: 1, minWidth: 0, gap: 3 },
-  activityTitle: { color: palette.creativeInk, fontSize: 15, lineHeight: 20, fontWeight: '800', flexShrink: 1 },
-  activityKind: { color: palette.creativeMuted, fontSize: 11, lineHeight: 15 },
-  radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.7, borderColor: '#B6A4CA', alignItems: 'center', justifyContent: 'center' },
-  radioSelected: { borderColor: palette.creativePrimary },
-  radioDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: palette.creativePrimary },
-  objectiveBox: { gap: 4, borderRadius: 13, padding: 11, backgroundColor: '#F8F3FF' },
-  fieldLabel: { color: palette.creativePrimary, fontSize: 9, lineHeight: 13, fontWeight: '800', letterSpacing: 0.45 },
-  bodyText: { color: palette.creativeInk, fontSize: 13, lineHeight: 19, flexShrink: 1 },
-  detailText: { color: palette.creativeMuted, fontSize: 12, lineHeight: 18 },
+  activityTitle: { color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '800', flexShrink: 1 },
+  activityKind: { color: palette.muted, fontSize: 13, lineHeight: 18 },
+  radio: { width: 24, height: 24, borderRadius: 999, borderWidth: 1.7, borderColor: '#B6A4CA', alignItems: 'center', justifyContent: 'center' },
+  radioSelected: { borderColor: palette.violet },
+  radioDot: { width: 12, height: 12, borderRadius: 999, backgroundColor: palette.violet },
+  details: { gap: 10 },
+  fieldLabel: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '800', letterSpacing: 0.45 },
+  bodyText: { color: palette.ink, fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  detailText: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   instructionBox: { gap: 4 },
-  sourceText: { color: palette.creativeMuted, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  sourceText: { color: palette.muted, fontSize: 13, lineHeight: 18, fontWeight: '700' },
   safetyBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, borderRadius: 12, padding: 10, backgroundColor: '#FFF5D9' },
-  safetyText: { flex: 1, color: '#72530D', fontSize: 12, lineHeight: 17 },
+  safetyText: { flex: 1, color: '#72530D', fontSize: 13, lineHeight: 18 },
 });

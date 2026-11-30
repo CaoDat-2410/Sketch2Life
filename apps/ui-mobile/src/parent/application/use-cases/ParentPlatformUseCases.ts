@@ -1,4 +1,5 @@
 import type { ParentApiPort } from '../ports/ParentPorts';
+import type { ParentPaymentProvider } from '../parentQuota';
 import type { ParentActionIdentity } from '../ports/ParentPorts';
 import { ParentApplicationError } from '../ParentApplicationError';
 
@@ -81,6 +82,33 @@ export class ParentPlatformUseCases {
 
   getVideoQuota() {
     return this.api.getVideoQuota();
+  }
+
+  getQuotaProducts() {
+    return this.api.getQuotaProducts();
+  }
+
+  getQuotaInvoices(limit = 50) {
+    return this.api.getQuotaInvoices(limit);
+  }
+
+  getQuotaPaymentSettings() {
+    return this.api.getQuotaPaymentSettings();
+  }
+
+  checkoutQuotaProduct(productId: string, provider: ParentPaymentProvider, actionIdentity: string) {
+    this.requireId(productId, 'QUOTA_PRODUCT_REQUIRED');
+    return this.api.checkoutQuotaProduct(productId, provider, actionIdentity);
+  }
+
+  reconcileQuotaInvoice(invoiceId: string) {
+    this.requireId(invoiceId, 'QUOTA_INVOICE_REQUIRED');
+    return this.api.reconcileQuotaInvoice(invoiceId);
+  }
+
+  cancelQuotaInvoice(invoiceId: string) {
+    this.requireId(invoiceId, 'QUOTA_INVOICE_REQUIRED');
+    return this.api.cancelQuotaInvoice(invoiceId);
   }
 
   private requireId(value: string, code: string): void {

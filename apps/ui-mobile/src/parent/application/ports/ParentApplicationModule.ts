@@ -63,6 +63,7 @@ export interface ParentApplicationModule {
     | 'markVideoUnsuitableV1'
     | 'completeRunV1'
     | 'openPlaybackV1'
+    | 'getSceneStillsV1'
     | 'listTopicSuggestions'
     | 'listDrawingSubjectSuggestions'
     | 'validateCustomSubject'
@@ -83,5 +84,11 @@ export interface ParentApplicationModule {
     | 'listNotifications'
     | 'markNotificationRead'
     | 'markAllNotificationsRead'
-    | 'getVideoQuota'>;
+    | 'getVideoQuota'
+    | 'getQuotaProducts'
+    | 'getQuotaInvoices'
+    | 'getQuotaPaymentSettings'
+    | 'checkoutQuotaProduct'
+    | 'reconcileQuotaInvoice'
+    | 'cancelQuotaInvoice'>;
 }

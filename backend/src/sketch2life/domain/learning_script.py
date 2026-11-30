@@ -12,9 +12,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from sketch2life.domain.layer_stage import checked_proposal, proposal_record
+from sketch2life.domain.video_direction import checked_direction, checked_review
+
 SCENE_SECONDS: Final = 10
 MIN_FACTS: Final = 3  # drafted facts may fall short of the band's number, never below this
-FACT_SOURCES: Final = ("CARD", "LESSON", "AI_DRAFT")
+# FEAT-101: CHECKED was looked up and checked by two requests and code; OBSERVATION says what the
+# drawing shows. Neither was checked by a person.
+FACT_SOURCES: Final = ("CARD", "LESSON", "AI_DRAFT", "CHECKED", "OBSERVATION")
 _VERIFIED_SOURCES: Final = ("CARD",)
 _FACT_KEYS: Final = ("id", "kind", "part", "text", "key_terms")
 _CLASSIFIERS: Final = frozenset({"con", "chiếc", "cái"})
@@ -59,6 +64,50 @@ def band_for_age_months(age_months: int) -> LearningBand:
         if type(age_months) is int and band.min_months <= age_months <= band.max_months:
             return band
     raise LearningScriptError("LEARNING_AGE_UNSUPPORTED")
+
+
+def count_limit(age_months: int) -> int | None:
+    """How far a video counts for this age, ``None`` for no limit.
+
+    FEAT-099; the worker keeps the same table.
+    """
+
+    band_for_age_months(age_months)
+    if age_months >= 108:
+        return None
+    if age_months >= 72:
+        return 20
+    return 10 if age_months >= 60 else 5
+
+
+# "chín" is left out on its own ("quả chín" is ripe fruit); "một" is mostly an article.
+_NUMBER_WORDS: Final = {
+    "hai": 2, "ba": 3, "bốn": 4, "năm": 5, "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8,
+    "mười": 10, "trăm": 100, "nghìn": 1_000, "ngàn": 1_000, "triệu": 1_000_000,
+}
+_UNITS_AFTER_TEN: Final = {
+    "một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "lăm": 5,
+    "sáu": 6, "bảy": 7, "bẩy": 7, "tám": 8, "chín": 9,
+}
+
+
+def largest_count(text: str) -> int:
+    """The largest number a sentence says, in digits or in Vietnamese words; 0 when it says none.
+
+    The worker keeps the same function (``deployment/modal/srs_v23/learning_story.py``).
+    """
+
+    words = _words(text)
+    found = [int(word) for word in words if word.isdigit()]
+    for index, word in enumerate(words):
+        if word == "mươi":
+            found.append(10 * _UNITS_AFTER_TEN.get(words[index - 1] if index else "", 2))
+        elif word == "mười":
+            following = words[index + 1] if index + 1 < len(words) else ""
+            found.append(10 + _UNITS_AFTER_TEN.get(following, 0))
+        elif word in _NUMBER_WORDS:
+            found.append(_NUMBER_WORDS[word])
+    return max(found, default=0)
 
 
 def _normal(value: str) -> str:
@@ -171,6 +220,8 @@ def check_learning_script(
             if any(_normal(term) not in _normal(narration) for term in by_id[told_id]["key_terms"]):
                 raise LearningScriptError("LEARNING_FACT_TERM_MISSING")
         part = entry.get("part")
+        stage = checked_proposal(entry.get("stage"))  # FEAT-099: only picks the picture behind
+        direction = checked_direction(entry.get("direction"))  # FEAT-101: what is painted
         checked.append(
             {
                 "scene_index": index,
@@ -180,6 +231,8 @@ def check_learning_script(
                 "part": None if part is None else _text(part, limit=60),
                 "action_en": _prompt(entry.get("action_en")),
                 "setting_en": _prompt(entry.get("setting_en")),
+                **({} if stage is None else {"stage": proposal_record(stage)}),
+                **({} if direction is None else {"direction": direction}),
             }
         )
     # Facts from a card or the lesson are all told; drafted facts may be fewer than asked, never
@@ -189,7 +242,13 @@ def check_learning_script(
         raise LearningScriptError("LEARNING_FACT_NOT_TOLD_ONCE")
     if named < 3:
         raise LearningScriptError("LEARNING_SUBJECT_NOT_REPEATED")
-    return {"fact_source": learning["fact_source"], "facts": facts, "scenes": checked}
+    review = checked_review(learning.get("review"), count)
+    return {
+        "fact_source": learning["fact_source"],
+        "facts": facts,
+        "scenes": checked,
+        **({} if review is None else {"review": review}),
+    }
 
 
 def learning_view(learning: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -197,11 +256,23 @@ def learning_view(learning: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
     if not learning:
         return None
-    return {
+    view = {
         "fact_source": learning["fact_source"],
         "verified": learning["fact_source"] in _VERIFIED_SOURCES,
         "points": [fact["text"] for fact in learning["facts"]],
     }
+    pages = learning.get("sources") or {}
+    sources = [
+        {"point": fact["text"], "title": page["title"], "url": page["url"]}
+        for fact in learning["facts"]
+        if (page := pages.get(fact["id"]))
+    ]
+    if sources:
+        view["sources"] = sources
+    doubts = (learning.get("review") or {}).get("scenes")
+    if doubts:
+        view["review"] = [dict(entry) for entry in doubts]
+    return view
 
 
 __all__ = [
@@ -211,6 +282,8 @@ __all__ = [
     "LearningScriptError",
     "SCENE_SECONDS",
     "band_for_age_months",
+    "count_limit",
+    "largest_count",
     "check_learning_script",
     "learning_view",
 ]

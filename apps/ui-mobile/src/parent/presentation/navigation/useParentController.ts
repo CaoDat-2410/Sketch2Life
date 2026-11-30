@@ -7,8 +7,8 @@ import type { ParentActionIdentity } from '../../application/ports/ParentPorts';
 import type { ParentApplicationModule } from '../../application/ports/ParentApplicationModule';
 import { parseStoryDraft } from '../../domain/storyDraft';
 import { resolveResumeProfile, waitForPendingResult } from '../../application/parentResilience';
-import type { SvgGuideLevel, SvgTopicStrokeGuideDraftV1 } from '../../domain/svgGuide';
-import { guideLevelForAge, sketchGuideFailureMessage, sketchGuideRequestSubject } from './sketchGuideFlow';
+import type { SvgTopicStrokeGuideDraftV1 } from '../../domain/svgGuide';
+import { sketchGuideFailureMessage, sketchGuideRequestSubject } from './sketchGuideFlow';
 import { isResolvedTopicConsistent } from '../../domain/topicMatching';
 import {
   buildSubjectRolesRequest,
@@ -82,6 +82,7 @@ import {
 } from './workflowTypes';
 import {
   isActiveOrUnreconciledStoryRun,
+  isVideoQuotaExceededError,
   isConfirmedRunSubject,
   isWithinOfflinePhotoLimit,
   canAnalyzeDrawing,
@@ -168,7 +169,6 @@ export function useParentController(application: ParentApplicationModule) {
   const [guideBase64, setGuideBase64] = useState('');
   const [guideBusy, setGuideBusy] = useState(false);
   const [guideDraft, setGuideDraft] = useState<SvgTopicStrokeGuideDraftV1 | null>(null);
-  const [guideLevel, setGuideLevel] = useState<SvgGuideLevel>('beginner');
   const [guideError, setGuideError] = useState('');
   const [drawingGuideIndex, setDrawingGuideIndex] = useState(0);
   const [photo, setPhotoValue] = useState<SelectedPhoto | null>(null);
@@ -217,6 +217,7 @@ export function useParentController(application: ParentApplicationModule) {
   const [events, setEvents] = useState<TimedEvent[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [videoQuotaExceeded, setVideoQuotaExceeded] = useState(false);
   const [authError, setAuthError] = useState('');
   const [bootstrapBusy, setBootstrapBusy] = useState(false);
   const profileCreateAction = useRef<RetainedActionIdentity | null>(null);
@@ -930,7 +931,7 @@ export function useParentController(application: ParentApplicationModule) {
     }
   }
 
-  async function createGuide(level?: SvgGuideLevel): Promise<void> {
+  async function createGuide(): Promise<void> {
     if (!guideEnabled || guideBusy) return;
     const guideTopic = topic.trim();
     if (guideTopic.length < 2) return;
@@ -938,9 +939,7 @@ export function useParentController(application: ParentApplicationModule) {
     setGuideError('');
     setGuideBusy(true);
     try {
-      const chosen = level ?? guideLevelForAge(profile?.age_months);
-      setGuideLevel(chosen);
-      const draft = await application.learning.generateSketchGuide(guideTopic, sketchGuideRequestSubject(intendedDrawingSubject.trim() || idea), chosen);
+      const draft = await application.learning.generateSketchGuide(guideTopic, sketchGuideRequestSubject(intendedDrawingSubject.trim() || idea));
       setGuideDraft(draft);
       setStep('sketch-guide');
     } catch (cause) {
@@ -2475,6 +2474,7 @@ export function useParentController(application: ParentApplicationModule) {
     if (panel.requiresReason && videoReason === null) return;
     const reason = panel.requiresReason ? videoReason : null;
     const busyToken = beginBusy('video-request');
+    setVideoQuotaExceeded(false);
     setError('');
     try {
       const latest = await readLiveRun(run.run_id);
@@ -2518,7 +2518,9 @@ export function useParentController(application: ParentApplicationModule) {
         setError(safeParentFlowErrorMessage(cause));
       } else {
         if (isDefinitiveClientError(cause)) videoRequestAction.current = null;
-        setError(safeRunMessage(cause));
+        const quotaExceeded = isVideoQuotaExceededError(cause);
+        setVideoQuotaExceeded(quotaExceeded);
+        setError(quotaExceeded ? safeParentFlowErrorMessage(cause) : safeRunMessage(cause));
       }
     } finally {
       endBusy(busyToken);
@@ -2856,7 +2858,7 @@ export function useParentController(application: ParentApplicationModule) {
     selectDrawingSubject, setCustomSubject, validateCustomDrawingSubject, refreshSubjectSuggestions,
     continueFromSubjectSelection,
     galleryMode, galleryLesson, lessonInvitations, groupInvitations, accountError, guideEnabled, setGuideEnabled,
-    guideBase64, guideDraft, guideLevel, guideBusy, guideError, photo, setPhoto, audio, setAudio,
+    guideBase64, guideDraft, guideBusy, guideError, photo, setPhoto, audio, setAudio,
     contextRun, contextConfirmed, candidate, subject, setSubject, subjectConfirmed, understandingRevision,
     activitySuggestions, selectedActivityIndex, activityBusy, activityAttempted, activityError,
     requestActivityList, chooseActivity, selectActivity, cancelEmptyActivityRun,
@@ -2878,6 +2880,7 @@ export function useParentController(application: ParentApplicationModule) {
       : transcriptText.trim().length > 0,
     retakeAvailable, rewriteStory, rewriteNotice,
     videoPanel: readVideoPanel(contextRun, { spentRevisionNo: spentStoryRevisionNo, confirmedRevisionNo: confirmedStoryRevisionNo }),
+    videoQuotaExceeded,
     playback, videoReason, setVideoReason, markingUnsuitable, startUnsuitable, cancelUnsuitable,
     openVideoStep, refreshVideo, pollVideoQuietly, requestVideo, playVideo, onPlaybackError, markVideoUnsuitable, completeRun,
     watchHistoryRun,
@@ -2888,7 +2891,7 @@ export function useParentController(application: ParentApplicationModule) {
     resetWorkflow, backToProfile: () => { setStep('profile'); setError(''); },
     clearProfileFormErrors: () => setProfileFieldErrors({}),
     clearAuthError: () => setAuthError(''),
-    clearError: () => setError(''),
+    clearError: () => { setError(''); setVideoQuotaExceeded(false); },
   };
 }
 

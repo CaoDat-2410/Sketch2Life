@@ -123,6 +123,20 @@ def test_a_pause_separates_the_two_sentences_of_a_learning_scene() -> None:
     assert comma.start_ms - (first.start_ms + first.duration_ms) < SENTENCE_PAUSE_MS  # a comma is not a pause
 
 
+def test_learning_scene_starts_promptly_without_cutting_chunks_or_beats() -> None:
+    source = _learning_source()
+    pipeline, _ = _pipeline()
+    result = pipeline.run(source)
+    job = pipeline._assembler.job
+
+    for scene in result.plan.scenes:
+        chunks = [chunk for chunk in job.chunks if scene.start_ms <= chunk.start_ms < scene.start_ms + scene.duration_ms]
+        assert chunks
+        assert chunks[0].start_ms - scene.start_ms <= 125
+        assert all(chunk.duration_ms > 0 for chunk in chunks)
+        assert all(a.start_ms + a.duration_ms <= b.start_ms for a, b in zip(chunks, chunks[1:]))
+
+
 def test_a_scene_that_teaches_a_part_is_labelled_with_its_name() -> None:
     pipeline, _ = _pipeline()
 

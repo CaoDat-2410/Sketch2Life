@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import sys
 import threading
@@ -33,7 +34,18 @@ from sketch2life.infrastructure.persistence.database import create_core_engine, 
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
 from sketch2life.infrastructure.story_video.fixture_runner import FixtureVideoRunner
+from sketch2life.infrastructure.story_video.layers.backdrop import load_reviewed
+from sketch2life.infrastructure.story_video.layers.engine import (
+    PAINTED_THINGS,
+    PICTURES,
+    LayersScenePreparation,
+    LayersSceneRenderer,
+)
+from sketch2life.infrastructure.story_video.layers.things import load_reviewed_things
+from sketch2life.infrastructure.story_video.modal_part_cutter import ModalPartCutter
+from sketch2life.infrastructure.story_video.modal_part_reading import ModalPartReading
 from sketch2life.infrastructure.story_video.modal_narration import ModalNarrationSynthesizer
+from sketch2life.infrastructure.story_video.modal_picture_painter import modal_picture_studio
 from sketch2life.infrastructure.story_video.modal_scene_check import ModalSceneCheck
 from sketch2life.infrastructure.story_video.modal_scene_preparation import ModalScenePreparation
 from sketch2life.infrastructure.story_video.modal_scene_renderer import ModalSceneRenderer
@@ -47,15 +59,46 @@ from sketch2life.infrastructure.story_video.technical_validator import Technical
 _LOG = logging.getLogger(__name__)
 LOCK_NAME = "sketch2life.video-worker.v1"
 BATCH = 5
+MOST_RENDER_PROCESSES = 6  # six scenes drawn at once measured 3.2 times faster than one by one
 
 
-def build_modal_pipeline(check_mode: str = "off") -> VideoPipeline:
+def render_processes(asked: int, *, cpus: int | None = None) -> int:
+    """The processes that draw scenes: as asked, else one processor is left for the rest."""
+
+    if asked > 0:
+        return asked
+    return max(1, min(MOST_RENDER_PROCESSES, (cpus or os.cpu_count() or 1) - 1))
+
+
+def build_modal_pipeline(
+    check_mode: str = "off",
+    *,
+    engine: str = "ltx",
+    part_route: str = "off",
+    part_threshold: float = 0.3,
+    processes: int = 0,
+    paint: bool = False,  # FEAT-101: paint each scene's background and props (``layers`` only)
+) -> VideoPipeline:
+    layers = engine == "layers"
+    if layers:
+        cutting = part_route != "off"
+        preparation: Any = LayersScenePreparation(
+            reader=ModalPartReading() if cutting else None,
+            cutter=ModalPartCutter(part_route, threshold=part_threshold) if cutting else None,
+            pictures=load_reviewed(PICTURES),
+            things=load_reviewed_things(PAINTED_THINGS),
+            studio=modal_picture_studio() if paint else None,
+        )
+        renderer: Any = LayersSceneRenderer(processes=render_processes(processes))
+    else:
+        preparation, renderer = ModalScenePreparation(), ModalSceneRenderer()
     return VideoPipeline(
-        scene_check=ModalSceneCheck(),
-        check_mode=check_mode,
+        # The check looks for what a video model invents; ``layers`` adds nothing to the drawing.
+        scene_check=None if layers else ModalSceneCheck(),
+        check_mode="off" if layers else check_mode,
         timeline_generator=ModalVideoTimelineGenerator(),
-        preparation=ModalScenePreparation(),
-        renderer=ModalSceneRenderer(),
+        preparation=preparation,
+        renderer=renderer,
         narration=ModalNarrationSynthesizer(),
         assembler=FfmpegAssembler(),
         validator=TechnicalVideoValidator(),
@@ -153,8 +196,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             build_runner(
                 sessions,
                 storage,
-                build_story_video_adapters(settings),
-                build_modal_pipeline(settings.story_video_scene_check),
+                build_story_video_adapters(settings, session_factory=sessions),
+                build_modal_pipeline(
+                    settings.story_video_scene_check,
+                    engine=settings.story_video_engine,
+                    part_route=settings.story_video_part_route,
+                    part_threshold=settings.story_video_part_threshold,
+                    processes=settings.story_video_render_processes,
+                    paint=settings.story_pipeline,
+                ),
             ),
         )
         if args.once:

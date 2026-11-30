@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from tools.seed import data
 from tools.seed.guard import (
+    LOCAL_DEMO_DATABASE,
     SeedGuardError,
     check_no_provider,
     check_s7a_environment,
@@ -63,8 +64,14 @@ def check_database_prefix(environ: dict[str, str] | None = None) -> None:
     """Refuse a database whose name does not start with ``frc08_`` (SEED-2 rule)."""
 
     target = check_target(environ)
-    if not target.database.lower().startswith(REQUIRED_DATABASE_PREFIX):
-        raise SeedGuardError("seed guard refused: the database name must start with 'frc08_'")
+    # check_target accepts the compose host only for the flagged local stack.
+    local_stack = (
+        getattr(target, "host", None) == "postgres"
+        and target.database.lower() == LOCAL_DEMO_DATABASE
+    )
+    if not (target.database.lower().startswith(REQUIRED_DATABASE_PREFIX) or local_stack):
+        reason = "the database name must start with 'frc08_'"
+        raise SeedGuardError(f"seed guard refused: {reason}")
 
 
 def open_guarded_engine() -> Engine:

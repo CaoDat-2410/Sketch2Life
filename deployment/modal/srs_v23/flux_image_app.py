@@ -48,6 +48,10 @@ MODEL_ROOT = f"{MODEL_MOUNT}/flux_3_image_klein/{MODEL_REVISION}"
 MODEL_DIR = f"{MODEL_ROOT}/image"
 PUP_DIR = f"{MODEL_ROOT}/prompt_upsampler"
 MODEL_MARKER = f"{MODEL_ROOT}/sketch2life-model-manifest.json"
+# FEAT-101: SAM 3 cuts the painted props here; the pinned files `part_segment_app` downloaded.
+SAM3_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
+SAM3_DIR = f"{MODEL_MOUNT}/sam3/{SAM3_REVISION}"
+SAM3_MARKER = f"{SAM3_DIR}/sketch2life-model-manifest.json"
 INPUT_SCHEMA = "sketch2life.modal.ai-request.v1"
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
@@ -135,6 +139,24 @@ _inference_image = (
         }
     )
 )
+
+
+_benchmark_image = _inference_image.add_local_file(
+    str(_MODULE_DIR / "part_benchmark_prompts.py"), "/root/part_benchmark_prompts.py"
+)
+_benchmark_image = _benchmark_image.add_local_file(
+    str(_MODULE_DIR / "background_prompts.py"), "/root/background_prompts.py"
+)
+_video_picture_image = (  # FEAT-101: painting, and SAM 3 for the painted props
+    _inference_image.uv_pip_install("numpy==2.4.6")
+    .add_local_file(str(_MODULE_DIR / "video_pictures.py"), "/root/video_pictures.py")
+    .add_local_file(str(_MODULE_DIR / "sam3_things.py"), "/root/sam3_things.py")
+    .add_local_file(str(_MODULE_DIR / "sam3_parts.py"), "/root/sam3_parts.py")
+    .add_local_file(str(_MODULE_DIR / "part_request.py"), "/root/part_request.py")
+)
+_video_pipeline: Any = None  # the image model, loaded once per painting container
+_video_cutter: Any = None  # SAM 3 beside it
+_video_cutter_failed = False  # not tried again in this container
 
 
 @app.function(
@@ -391,6 +413,308 @@ def generate_approved_lesson_visual_candidate(
             "source lesson text and approved revision/hash are retained as provenance",
         ],
     }
+
+
+@app.function(
+    name="paint-part-benchmark-drawings",
+    image=_benchmark_image,
+    gpu="L40S",
+    cpu=4.0,
+    memory=40_960,
+    volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=30,
+    timeout=900,
+    retries=0,
+)
+@observed_worker(
+    workload="video.parts.paint-benchmark",
+    model_id=MODEL_ID,
+    model_revision=MODEL_REVISION,
+    gpu_class="L40S",
+)
+def paint_part_benchmark_drawings() -> dict[str, Any]:
+    """FEAT-099 P1: the twelve fixed "child's crayon drawing" pictures, one model load for all."""
+
+    import part_benchmark_prompts
+
+    jobs = [
+        (subject, prompt, 20261128 + number)
+        for number, (subject, prompt) in enumerate(part_benchmark_prompts.PROMPTS)
+    ]
+    drawings, model = _paint_fixed(jobs, width=1024, height=768)
+    return {
+        "drawings": [{"subject": name, "png": png} for name, _prompt, _seed, png in drawings],
+        "model": model,
+    }
+
+
+@app.function(
+    name="paint-background-set",
+    image=_benchmark_image,
+    gpu="L40S",
+    cpu=4.0,
+    memory=40_960,
+    volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=30,
+    timeout=900,
+    retries=0,
+)
+@observed_worker(
+    workload="video.background.paint-set",
+    model_id=MODEL_ID,
+    model_revision=MODEL_REVISION,
+    gpu_class="L40S",
+)
+def paint_background_set() -> dict[str, Any]:
+    """FEAT-099 P4: two fixed pictures of every place, for a person to review before any use."""
+
+    import background_prompts
+
+    jobs = [
+        (f"{place}-{variant}", words, 20261200 + 10 * number + variant)
+        for number, (place, words) in enumerate(background_prompts.PROMPTS.items())
+        for variant in range(1, background_prompts.VARIANTS + 1)
+    ]
+    painted, model = _paint_fixed(jobs, width=1280, height=768)
+    return {
+        "pictures": [
+            {"id": name, "place": name.rsplit("-", 1)[0], "prompt": prompt, "seed": seed,
+             "png": png}
+            for name, prompt, seed, png in painted
+        ],
+        "model": model,
+    }
+
+
+@app.function(
+    name="paint-library-additions",
+    image=_benchmark_image,
+    gpu="L40S",
+    cpu=4.0,
+    memory=40_960,
+    volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
+    min_containers=0,
+    max_containers=1,
+    scaledown_window=30,
+    timeout=900,
+    retries=0,
+)
+@observed_worker(
+    workload="video.background.paint-additions",
+    model_id=MODEL_ID,
+    model_revision=MODEL_REVISION,
+    gpu_class="L40S",
+)
+def paint_library_additions() -> dict[str, Any]:
+    """FEAT-099 Rev 9: the new places and the things on paper, for a person to review."""
+
+    import background_prompts
+
+    words = [
+        *(("place", name, background_prompts.PROMPTS[name])
+          for name in background_prompts.NEW_PLACES),
+        *(("thing", name, prompt) for name, prompt in background_prompts.THING_PROMPTS.items()),
+    ]
+    asked = {
+        f"{name}-{variant}": (kind, name)
+        for kind, name, _prompt in words
+        for variant in range(1, background_prompts.VARIANTS + 1)
+    }
+    jobs = [
+        (f"{name}-{variant}", prompt, 20261300 + 10 * number + variant)
+        for number, (_kind, name, prompt) in enumerate(words)
+        for variant in range(1, background_prompts.VARIANTS + 1)
+    ]
+    painted, model = _paint_fixed(jobs, width=1280, height=768)
+    return {
+        "pictures": [
+            {"id": name, "kind": asked[name][0], "name": asked[name][1], "prompt": prompt,
+             "seed": seed, "png": png}
+            for name, prompt, seed, png in painted
+        ],
+        "model": model,
+    }
+
+
+@app.function(
+    name="paint-video-pictures",
+    image=_video_picture_image,
+    gpu="L40S",
+    cpu=4.0,
+    memory=40_960,
+    volumes={
+        MODEL_MOUNT: model_volume.with_mount_options(read_only=True),
+        SCRATCH_MOUNT: scratch_volume,
+    },
+    min_containers=0,
+    max_containers=1,  # a second request waits and finds what the first one painted
+    scaledown_window=300,
+    timeout=900,
+    retries=0,
+)
+@observed_worker(
+    workload="video.pictures.paint",
+    model_id=MODEL_ID,
+    model_revision=MODEL_REVISION,
+    gpu_class="L40S",
+)
+def paint_video_pictures(payload: dict[str, Any]) -> dict[str, Any]:
+    """FEAT-101: the backgrounds and props of a video's scenes, from checked words only.
+
+    The props also come back cut: ``cuts`` has one entry per picture (``video_pictures.cut``).
+    ``measured`` says what the request took of time and card memory.
+    """
+
+    import time
+
+    import torch
+    import video_pictures
+
+    if payload == {"warmup": True}:
+        _loaded_image_pipeline()
+        _loaded_cutter()
+        return {"warmed": True}
+    try:
+        pictures = video_pictures.check_input(payload)
+    except ValueError as error:
+        raise WorkerContractError(str(error)) from None
+    refresh_worker_volume(scratch_volume)
+    kept_here = Path(SCRATCH_MOUNT) / "picture-cache"
+    began = time.perf_counter()
+    painted, counts = video_pictures.painted(
+        pictures,
+        revision=MODEL_REVISION,
+        root=kept_here,
+        paint=video_pictures.with_room(_paint_batch, _release_cutter),
+        now=time.time(),
+    )
+    painted_at = time.perf_counter()
+    cuts = video_pictures.cut(
+        pictures, painted, revision=SAM3_REVISION, root=kept_here, load=_loaded_cutter
+    )
+    measured = video_pictures.measured(
+        cuts, times=(began, painted_at, time.perf_counter()), cuda=torch.cuda
+    )
+    try:
+        scratch_volume.commit()
+    except Exception:  # noqa: BLE001 - only the kept pictures are lost
+        print(json.dumps({"event": "picture_cache_commit_failed"}), flush=True)
+    ready = {"event": "video_pictures_ready", **counts, **measured}
+    print(json.dumps(ready, sort_keys=True), flush=True)
+    return {
+        "pictures": painted,
+        "cuts": cuts,
+        "measured": measured,
+        "kept": counts["kept"],
+        "model": _model_provenance()["image_generator"],
+    }
+
+
+def _loaded_image_pipeline() -> Any:
+    """The image model, loaded once; the words are used as written (no upsampler)."""
+
+    global _video_pipeline
+    if _video_pipeline is not None:
+        return _video_pipeline
+    import torch
+    from diffusers import ModularPipeline
+
+    _require_flux3_enabled()
+    if not torch.cuda.is_available():
+        raise RuntimeError("MODAL_GPU_UNAVAILABLE")
+    _verify_marker()
+    with worker_phase("flux_model_load"):
+        blocks = ModularPipeline.from_pretrained(MODEL_DIR, local_files_only=True).blocks
+        # The words are used as written: an upsampler would make the pictures less childlike.
+        blocks.sub_blocks.pop("prompt_upsampler", None)
+        pipeline = blocks.init_pipeline(MODEL_DIR)
+        pipeline.load_components(
+            dtype={"vae": torch.float32, "default": torch.bfloat16}, local_files_only=True
+        )
+        pipeline.to("cuda")
+    _video_pipeline = pipeline
+    return pipeline
+
+
+def _loaded_cutter() -> Any:
+    """SAM 3 by name, loaded once; ``None`` where it cannot be used, and pictures go on alone."""
+
+    global _video_cutter, _video_cutter_failed
+    if _video_cutter is not None:
+        return _video_cutter.named
+    if _video_cutter_failed:
+        return None
+    try:
+        import torch
+        from sam3_parts import Sam3Concepts
+        from transformers import Sam3Model, Sam3Processor
+
+        if not Path(SAM3_MARKER).is_file():
+            raise RuntimeError("SAM3_CHECKPOINT_MISSING")
+        with worker_phase("sam3_model_load"):
+            model = Sam3Model.from_pretrained(SAM3_DIR, local_files_only=True).to("cuda").eval()
+            _video_cutter = Sam3Concepts(
+                model,
+                Sam3Processor.from_pretrained(SAM3_DIR, local_files_only=True),
+                torch.inference_mode,
+            )
+    except Exception as failed:  # noqa: BLE001 - only the kind of error is printed
+        _video_cutter_failed = True
+        print(
+            json.dumps({"event": "picture_cutter_unavailable", "type": type(failed).__name__}),
+            flush=True,
+        )
+        return None
+    return _video_cutter.named
+
+
+def _release_cutter() -> bool:
+    """Give SAM 3's memory back to the painting, for the rest of this container."""
+
+    global _video_cutter, _video_cutter_failed
+    if _video_cutter is None:
+        return False
+    import torch
+
+    _video_cutter, _video_cutter_failed = None, True
+    gc.collect()
+    torch.cuda.empty_cache()
+    print(json.dumps({"event": "picture_cutter_released"}), flush=True)
+    return True
+
+
+def _paint_batch(jobs: list[tuple[str, int, int, int]]) -> list[bytes]:
+    """Paint ``(prompt, seed, width, height)`` jobs one after another on the loaded model."""
+
+    import torch
+
+    pipeline = _loaded_image_pipeline()
+    painted = []
+    for prompt, seed, width, height in jobs:
+        with worker_phase("flux_image_inference"), torch.inference_mode():
+            image = pipeline(
+                prompt=prompt,
+                height=height,
+                width=width,
+                generator=torch.Generator(device="cuda").manual_seed(seed),
+                output="images",
+            )[0]
+        painted.append(_encode_png(image))
+    return painted
+
+
+def _paint_fixed(
+    jobs: list[tuple[str, str, int]], *, width: int, height: int
+) -> tuple[list[tuple[str, str, int, bytes]], dict[str, str]]:
+    """Paint fixed words one after another with one load of the image model."""
+
+    painted = _paint_batch([(prompt, seed, width, height) for _name, prompt, seed in jobs])
+    named = [(name, prompt, seed, png) for (name, prompt, seed), png in zip(jobs, painted, strict=True)]
+    return named, _model_provenance()["image_generator"]
 
 
 def _require_flux3_enabled() -> None:

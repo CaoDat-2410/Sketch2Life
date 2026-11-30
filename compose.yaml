@@ -6,7 +6,6 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    profiles: ["email"]
     working_dir: /workspace/backend
     command: ["python", "-m", "sketch2life.infrastructure.platform_admin.email_worker", "--loop"]
     environment:
@@ -93,6 +92,27 @@ services:
     # ClamAV's official image needs several GiB of memory for signature databases.
     mem_limit: 4g
 
+  firebase-auth:
+    profiles: ["firebase-emulator"]
+    build:
+      context: deployment/firebase-auth
+      dockerfile: Dockerfile
+    environment:
+      SKETCH2LIFE_ENV: ${SKETCH2LIFE_ENV:-local}
+      SKETCH2LIFE_FIREBASE_PROJECT_ID: ${SKETCH2LIFE_FIREBASE_PROJECT_ID:-${VITE_FIREBASE_PROJECT_ID:-sketch2life-local}}
+    ports:
+      - "127.0.0.1:${SKETCH2LIFE_FIREBASE_AUTH_PORT:-9099}:9099"
+    volumes:
+      - sketch2life-firebase-auth:/data
+      - sketch2life-firebase-cache:/root/.cache/firebase/emulators
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9099/').then(()=>process.exit(0)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
   # One-shot local bootstrap: migrates a fresh database (live Parent line only) and seeds the demo
   # Parent identity from .env. `docker compose up -d` runs it before the api starts.
   bootstrap:
@@ -166,18 +186,33 @@ services:
       SKETCH2LIFE_CLAMAV_PORT: 3310
       SKETCH2LIFE_PLATFORM_ADMIN_BOOTSTRAP_EMAIL: ${SKETCH2LIFE_PLATFORM_ADMIN_BOOTSTRAP_EMAIL:-}
       SKETCH2LIFE_AUTH_PROVIDER: ${SKETCH2LIFE_AUTH_PROVIDER:-development}
+      FIREBASE_AUTH_EMULATOR_HOST: ${SKETCH2LIFE_FIREBASE_EMULATOR_HOST:-}
       SKETCH2LIFE_SYNTHETIC_PILOT_ENABLED: ${SKETCH2LIFE_SYNTHETIC_PILOT_ENABLED:-false}
       SKETCH2LIFE_FIREBASE_PROJECT_ID: ${SKETCH2LIFE_FIREBASE_PROJECT_ID:-}
       SKETCH2LIFE_FIREBASE_ADMIN_JSON_BASE64: ${SKETCH2LIFE_FIREBASE_ADMIN_JSON_BASE64:-}
       SKETCH2LIFE_FIREBASE_CHECK_REVOKED_TOKENS: ${SKETCH2LIFE_FIREBASE_CHECK_REVOKED_TOKENS:-true}
+      SKETCH2LIFE_PARENT_SELF_REGISTRATION_ENABLED: ${SKETCH2LIFE_PARENT_SELF_REGISTRATION_ENABLED:-false}
+      SKETCH2LIFE_PARENT_TOPIC_SUBJECT_AI_ENABLED: ${SKETCH2LIFE_PARENT_TOPIC_SUBJECT_AI_ENABLED:-false}
       SKETCH2LIFE_AI_PROVIDER: ${SKETCH2LIFE_AI_PROVIDER:-disabled}
+      SKETCH2LIFE_TEACHER_AI_ENGINE: ${SKETCH2LIFE_TEACHER_AI_ENGINE:-vllm}
+      SKETCH2LIFE_STORY_GENERATION_PROFILE: ${SKETCH2LIFE_STORY_GENERATION_PROFILE:-v4_qwen38}
+      SKETCH2LIFE_MODAL_QWEN_PROFILE: ${SKETCH2LIFE_MODAL_QWEN_PROFILE:-qwen38}
+      SKETCH2LIFE_QWEN38_ALLOW_UNPINNED_DEV: ${SKETCH2LIFE_QWEN38_ALLOW_UNPINNED_DEV:-false}
       SKETCH2LIFE_STORY_VIDEO_ADAPTERS: ${SKETCH2LIFE_STORY_VIDEO_ADAPTERS:-unconfigured}
+      # FEAT-104: free videos per parent account and month when the adapters are ``billing``.
+      SKETCH2LIFE_VIDEO_QUOTA_INCLUDED_UNITS_PARENT: ${SKETCH2LIFE_VIDEO_QUOTA_INCLUDED_UNITS_PARENT:-2}
       # FEAT-094 S6: start the video GPU while the adult reviews the story.
       SKETCH2LIFE_STORY_VIDEO_WARM_UP: ${SKETCH2LIFE_STORY_VIDEO_WARM_UP:-true}
       # FEAT-098: prepare the scene pictures and load the renderer while the adult reads the script.
       SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD: ${SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD:-true}
+      # FEAT-099: with ``layers`` the API draws a picture of each scene while the adult reads.
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
       # FEAT-094 phase 4: the Parent story is a learning script that the video speaks as written.
       SKETCH2LIFE_STORY_LEARNING: ${SKETCH2LIFE_STORY_LEARNING:-true}
+      # FEAT-101: facts, director, AI review and painted pictures; off until the workers are deployed.
+      SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}
+      # A contact address Wikimedia can reach; empty means nothing is looked up.
+      SKETCH2LIFE_KNOWLEDGE_CONTACT: ${SKETCH2LIFE_KNOWLEDGE_CONTACT:-}
       SKETCH2LIFE_OPS_PROBE_TOKEN: ${SKETCH2LIFE_OPS_PROBE_TOKEN:-}
       MODAL_TOKEN_ID: ${MODAL_TOKEN_ID:-}
       MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET:-}
@@ -221,6 +256,9 @@ services:
     environment:
       SKETCH2LIFE_ENV: local
       SKETCH2LIFE_DATABASE_URL: postgresql+psycopg://${SKETCH2LIFE_POSTGRES_USER:-sketch2life}:${SKETCH2LIFE_POSTGRES_PASSWORD:-change-me}@postgres:5432/${SKETCH2LIFE_POSTGRES_DB:-sketch2life}
+      SKETCH2LIFE_STORY_VIDEO_ADAPTERS: ${SKETCH2LIFE_STORY_VIDEO_ADAPTERS:-unconfigured}
+      # FEAT-104: free videos per parent account and month when the adapters are ``billing``.
+      SKETCH2LIFE_VIDEO_QUOTA_INCLUDED_UNITS_PARENT: ${SKETCH2LIFE_VIDEO_QUOTA_INCLUDED_UNITS_PARENT:-2}
       SKETCH2LIFE_STORY_SWEEP_ENABLED: ${SKETCH2LIFE_STORY_SWEEP_ENABLED:-true}
       SKETCH2LIFE_STORY_SWEEP_INTERVAL_SECONDS: ${SKETCH2LIFE_STORY_SWEEP_INTERVAL_SECONDS:-300}
       SKETCH2LIFE_STORY_SWEEP_BATCH_SIZE: ${SKETCH2LIFE_STORY_SWEEP_BATCH_SIZE:-50}
@@ -252,7 +290,16 @@ services:
       SKETCH2LIFE_DATABASE_URL: postgresql+psycopg://${SKETCH2LIFE_POSTGRES_USER:-sketch2life}:${SKETCH2LIFE_POSTGRES_PASSWORD:-change-me}@postgres:5432/${SKETCH2LIFE_POSTGRES_DB:-sketch2life}
       SKETCH2LIFE_STORY_VIDEO_RENDERER: ${SKETCH2LIFE_STORY_VIDEO_RENDERER:-modal_dev}
       SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK: ${SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK:-report}
+      # FEAT-099: the video engine and, for ``layers``, how moving parts are cut.
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
+      SKETCH2LIFE_STORY_VIDEO_PART_ROUTE: ${SKETCH2LIFE_STORY_VIDEO_PART_ROUTE:-off}
+      SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD: ${SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD:-0.3}
+      # FEAT-101: scenes drawn at the same time (0: from the processors).
+      SKETCH2LIFE_STORY_VIDEO_RENDER_PROCESSES: ${SKETCH2LIFE_STORY_VIDEO_RENDER_PROCESSES:-0}
+      # FEAT-101: paint each scene's background and props (layers engine).
+      SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}
       SKETCH2LIFE_STORY_VIDEO_ADAPTERS: ${SKETCH2LIFE_STORY_VIDEO_ADAPTERS:-local_test}
+      SKETCH2LIFE_TEACHER_AI_ENGINE: ${SKETCH2LIFE_TEACHER_AI_ENGINE:-vllm}
       SKETCH2LIFE_S3_ENDPOINT: ${SKETCH2LIFE_S3_ENDPOINT-http://minio:9000}
       SKETCH2LIFE_S3_REGION: ${SKETCH2LIFE_S3_REGION:-us-east-1}
       SKETCH2LIFE_S3_BUCKET: ${SKETCH2LIFE_S3_BUCKET:-sketch2life-private}
@@ -272,3 +319,5 @@ volumes:
   sketch2life-redis:
   sketch2life-minio:
   sketch2life-clamav-database:
+  sketch2life-firebase-auth:
+  sketch2life-firebase-cache:

@@ -11,30 +11,37 @@ from __future__ import annotations
 
 import contextlib
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
-from sketch2life.application.video_pipeline.age_profile import FPS, AgeBandProfile, profile_for_age_months
+from sketch2life.application.video_pipeline.age_profile import (
+    FPS,
+    MAX_SCENE_FRAMES,
+    MIN_TOTAL_SECONDS,
+    AgeBandProfile,
+    profile_for_age_months,
+)
 from sketch2life.application.video_pipeline.caption_plan import (
     LineAudio,
     build_cues,
     caption_prefix,
     clause_slot_ms,
+    cue_words_match_script,
     extend_short_cues,
     lint_cues,
     split_clauses,
     to_webvtt,
 )
+from sketch2life.application.video_pipeline.learning_timeline import (
+    learning_profile,
+    timeline_from_learning,
+)
 from sketch2life.application.video_pipeline.narration_qc import (
     analyse_wav,
     audio_problems,
     normalize_for_tts,
-)
-from sketch2life.application.video_pipeline.learning_timeline import (
-    learning_profile,
-    timeline_from_learning,
 )
 from sketch2life.application.video_pipeline.ports import (
     AssembleJob,
@@ -45,8 +52,8 @@ from sketch2life.application.video_pipeline.ports import (
     PreparedScene,
     SceneCheckPort,
     SceneClip,
-    ScenePrepJob,
     ScenePreparationPort,
+    ScenePrepJob,
     SceneRenderJob,
     SceneRenderPort,
     VideoPipelineCancelled,
@@ -60,28 +67,37 @@ from sketch2life.application.video_pipeline.timeline_planner import (
     VideoTimelineGeneratorPort,
     plan_timeline,
 )
+from sketch2life.application.video_pipeline.video_plan import (
+    ScenePlan,
+    VideoPlan,
+    apply_durations,
+    apply_extensions,
+    apply_stretches,
+    build_video_plan,
+)
 from sketch2life.application.video_pipeline.visual_prompt_guard import (
     drawn_only_prompt,
     is_airborne,
     person_is_drawn,
 )
-from sketch2life.application.video_pipeline.video_plan import (
-    ScenePlan,
-    VideoPlan,
-    apply_extensions,
-    apply_stretches,
-    build_video_plan,
-)
+from sketch2life.domain.layer_beats import scene_beats, scene_facts
+from sketch2life.domain.layer_scene import Beat
+from sketch2life.domain.layer_stage import light_of, scene_words
+from sketch2life.domain.video_direction import checked_direction
 
-TAIL_AFTER_VOICE_MS = 300
+TAIL_AFTER_VOICE_MS = 80
 NARRATION_ATTEMPTS = 2
 _TOLERATED_AUDIO_PROBLEMS = frozenset({"AUDIO_SPEECH_RATE_OUT_OF_BAND", "AUDIO_EDGE_SILENCE"})
-LINE_GAP_MS = 300
-SENTENCE_PAUSE_MS = 800
+LINE_GAP_MS = 100
+SENTENCE_PAUSE_MS = 60
 # FEAT-098: a learning scene is rendered as long as its voice, up to this; beyond it the last frame
 # is held.
 MAX_MOTION_SCENE_SECONDS = 12
 MAX_LABEL_CHARS = 24
+# FEAT-099: a renderer that makes any length ends a scene this long after its voice (time for the
+# movement to finish), and no scene is shorter than this.
+SCENE_TAIL_MS = 80
+MIN_FITTED_SECONDS = 3
 FRAME_WAIT_SECONDS = 90  # a cold checking model is not worth more waiting than this
 # FEAT-094 phase 5 (FR-AI-06): a scene the check rejects is rendered again with a new seed at most
 # this often.
@@ -198,6 +214,7 @@ def _prep_job(
     staged: tuple[dict[str, Any], tuple[str, ...]],
     plate_attempt: int = 0,
 ) -> ScenePrepJob:
+    direction, light = _painting_of(source, scene.index)
     return ScenePrepJob(
         scene=scene,
         drawing_sha256=source.drawing_sha256,
@@ -208,15 +225,42 @@ def _prep_job(
         staging=staged[0],
         secondary_ids=staged[1],
         plate_attempt=plate_attempt,
+        direction=direction,
+        light=light,
     )
 
 
-def prepare_ahead(source: VideoSource, preparation: Any, renderer: Any) -> int:
-    """FEAT-098: while the adult reviews a learning script, ask for the scene pictures its video
-    will need and load the renderer. Nothing is waited for; the number of pictures asked for is
-    returned.
+def _painting_of(source: VideoSource, index: int) -> tuple[Mapping[str, Any] | None, str]:
+    """What a learning script asks to be painted for one scene, and the scene's light."""
 
-    Only a learning script is planned without a model, so its pictures can be asked for exactly as
+    learning = source.learning or {}
+    for scene, words in zip(learning.get("scenes", ()), scene_words(learning), strict=True):
+        if words.index == index:
+            return checked_direction(scene.get("direction")), light_of(words)
+    return None, "day"
+
+
+def _spoken_clauses(plan: VideoPlan) -> list[str]:
+    """Every clause of a plan as the narrator is asked for it, each once, in order."""
+
+    return list(
+        dict.fromkeys(
+            normalize_for_tts(clause).spoken
+            for scene in plan.scenes
+            for line in scene.lines
+            for clause in split_clauses(line.text)
+        )
+    )
+
+
+def prepare_ahead(
+    source: VideoSource, preparation: Any, renderer: Any, narration: Any = None
+) -> int:
+    """FEAT-098: while the adult reviews a learning script, ask for what its video will need: the
+    voice (FEAT-101), the scene pictures and a loaded renderer. Nothing is waited for; the number
+    of scenes asked for is returned. A port that cannot work ahead is left out.
+
+    Only a learning script is planned without a model, so everything can be asked for exactly as
     the run will.
     """
 
@@ -230,9 +274,17 @@ def prepare_ahead(source: VideoSource, preparation: Any, renderer: Any) -> int:
     except TimelineError as error:
         raise VideoPipelineError(f"VIDEO_PLAN_{error.code}") from None
     plan, labels, staged = _lay_out(source, timeline, main)
-    for scene in plan.scenes:
-        preparation.prepare_ahead(_prep_job(scene, source, labels, main, staged))
-    renderer.prime([scene.visual_prompt for scene in plan.scenes])
+    speak = getattr(narration, "prepare_ahead", None)
+    if speak is not None:
+        with contextlib.suppress(VideoPipelineError):  # the video run asks for it again
+            speak(_spoken_clauses(plan))
+    paint = getattr(preparation, "prepare_ahead", None)
+    if paint is not None:
+        for scene in plan.scenes:
+            paint(_prep_job(scene, source, labels, main, staged))
+    prime = getattr(renderer, "prime", None)
+    if prime is not None:
+        prime([scene.visual_prompt for scene in plan.scenes])
     return len(plan.scenes)
 
 
@@ -308,7 +360,11 @@ class VideoPipeline:
         count = len(plan.scenes)
 
         looker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-check")
-        c2 = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-prepare")
+        c2 = ThreadPoolExecutor(
+            # FEAT-101: a preparation that mostly waits for pictures works on several scenes at once.
+            max_workers=max(1, getattr(self._preparation, "parallel", 1)),
+            thread_name_prefix="video-prepare",
+        )
         voice = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-voice")
         try:
             prep: dict[int, Future[PreparedScene]] = {}
@@ -341,31 +397,60 @@ class VideoPipeline:
             backgrounds = {index: item.background for index, item in prepared.items()}
             # Sent only now: it loads the renderer, which takes the GPU from preparation.
             self._prime([scene.visual_prompt for scene in plan.scenes])
+            spoken: _Slots = {}
             if source.learning:
                 # FEAT-098: the voice is known before anything is rendered, so the motion can be as
                 # long as it.
                 check_step()
                 if not narration_future.done():
                     report(STAGE_NARRATING, None, count)
-                plan = self._lengthened(plan, profile, narration_future.result(), source)
+                fit = self._fitted if getattr(self._renderer, "fits_voice", False) else self._lengthened
+                plan = fit(plan, profile, narration_future.result(), source)
+                spoken = _slots(narration_future.result(), profile, source)
             clips: list[SceneClip] = []
+            words = scene_words(source.learning or {})
             jobs: dict[int, SceneRenderJob] = {}
             checks: dict[int, Future[tuple[str, ...]]] = {}
+            # FEAT-101: a renderer that takes every scene together is asked once; a visual check
+            # looks at scenes one by one, so it keeps the loop.
+            many = None if self._scene_check else getattr(self._renderer, "render_many", None)
             for scene in plan.scenes:
                 check_step()
-                report(STAGE_RENDERING, scene.index, count)
+                if many is None:
+                    report(STAGE_RENDERING, scene.index, count)
                 job = SceneRenderJob(
                     scene=scene,
                     keyframe_png=prepared[scene.index].keyframe_png,
                     storyboard_sha256=plan.story_sha256,
                     scene_count=count,
+                    beats=_beats(scene, spoken, source),
+                    age_months=source.age_months,
+                    layers=prepared[scene.index].layers,
+                    words=words,
                 )
                 jobs[scene.index] = job
+                if many is not None:
+                    continue
                 clip = _retried(lambda job=job: self._renderer.render(job), before_retry=check_cancel)
                 clips.append(clip)
                 if self._scene_check is not None:
                     # Looked at on another container while the next scene renders (plan S10).
                     checks[scene.index] = looker.submit(self._scene_check.check, clip, job.keyframe_png)
+            if many is not None:
+                drawn: set[int] = set()
+
+                def scene_drawn(index: int) -> None:
+                    drawn.add(index)
+                    if len(drawn) < count:
+                        report(STAGE_RENDERING, plan.scenes[len(drawn)].index, count)
+
+                report(STAGE_RENDERING, plan.scenes[0].index, count)
+                clips = list(
+                    _retried(
+                        lambda: many(list(jobs.values()), on_done=scene_drawn, check=check_step),
+                        before_retry=check_cancel,
+                    )
+                )
             findings = self._findings(checks)
             if self._check_mode == "enforce":
                 clips, findings = self._regenerate(clips, jobs, findings, check_step)
@@ -385,7 +470,9 @@ class VideoPipeline:
         plan, chunks, cues = self._place(plan, profile, line_audio, source)
         video = self._assembler.assemble(
             AssembleJob(
-                plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues), part_labels=_part_labels(source)
+                plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues),
+                # FEAT-099: a renderer that names the part beside it must not be named over again.
+                part_labels={} if getattr(self._renderer, "draws_part_labels", False) else _part_labels(source),
             )
         )
 
@@ -487,13 +574,14 @@ class VideoPipeline:
         return _retried(lambda: self._preparation.prepare(job))
 
     def _narrate_all(self, plan: VideoPlan, profile: AgeBandProfile, source: VideoSource) -> list[_LineAudioResult]:
+        ready = self._spoken_together(_spoken_clauses(plan))
         results: list[_LineAudioResult] = []
         for scene in plan.scenes:
             for line in scene.lines:
                 lane = "dialogue" if line.speaker_ref else "narration"
                 chunks = []
                 for clause in split_clauses(line.text):
-                    chunks.append(self._synthesize_checked(clause, profile))
+                    chunks.append(self._synthesize_checked(clause, profile, ready))
                 results.append(
                     _LineAudioResult(
                         line=line, lane=lane, scene_index=scene.index, chunks=tuple(chunks)
@@ -501,11 +589,27 @@ class VideoPipeline:
                 )
         return results
 
-    def _synthesize_checked(self, clause: str, profile: AgeBandProfile) -> tuple[bytes, int, int, int]:
+    def _spoken_together(self, spoken: list[str]) -> dict[str, bytes]:
+        """The voice of every clause from one call (FEAT-101); none when the narrator cannot or the
+        call fails, and each clause is then asked for alone."""
+
+        together = getattr(self._narration, "synthesize_many", None)
+        if together is None:
+            return {}
+        try:
+            return dict(zip(spoken, together(spoken), strict=True))
+        except VideoPipelineError:
+            return {}
+
+    def _synthesize_checked(
+        self, clause: str, profile: AgeBandProfile, ready: dict[str, bytes]
+    ) -> tuple[bytes, int, int, int]:
         spoken = normalize_for_tts(clause).spoken
         last_problem = "AUDIO_UNKNOWN"
-        for _attempt in range(NARRATION_ATTEMPTS):
-            wav = _retried(lambda: self._narration.synthesize(spoken))
+        for attempt in range(NARRATION_ATTEMPTS):
+            wav = ready.get(spoken) if attempt == 0 else None
+            if wav is None:
+                wav = _retried(lambda: self._narration.synthesize(spoken))
             try:
                 measured = analyse_wav(wav)
             except ValueError as error:
@@ -542,6 +646,31 @@ class VideoPipeline:
             return plan
         try:
             return apply_extensions(plan, extra)
+        except ValueError as error:
+            raise VideoPipelineError(f"VIDEO_NARRATION_{error}") from None
+
+    def _fitted(
+        self,
+        plan: VideoPlan,
+        profile: AgeBandProfile,
+        line_audio: Sequence[_LineAudioResult],
+        source: VideoSource,
+    ) -> VideoPlan:
+        """The plan with each scene as long as its voice and a short tail, inside the SRS window."""
+
+        slots = _slots(line_audio, profile, source)
+        frames = {}
+        for scene in plan.scenes:
+            needed_ms = _voice_end_ms(scene, slots) - scene.start_ms + SCENE_TAIL_MS
+            frames[scene.index] = min(
+                max(math.ceil(needed_ms * FPS / 1000), MIN_FITTED_SECONDS * FPS), MAX_SCENE_FRAMES
+            )
+        short = MIN_TOTAL_SECONDS * FPS - sum(frames.values())
+        if short > 0:
+            share = math.ceil(short / len(frames))
+            frames = {index: min(count + share, MAX_SCENE_FRAMES) for index, count in frames.items()}
+        try:
+            return apply_durations(plan, frames)
         except ValueError as error:
             raise VideoPipelineError(f"VIDEO_NARRATION_{error}") from None
 
@@ -586,6 +715,10 @@ class VideoPipeline:
                 cursor = start + sum(line_slots) + LINE_GAP_MS
         cues = build_cues(placements, speaker_labels=labels, max_cps=profile.caption_max_cps)
         cues = extend_short_cues(cues, duration_ms=plan.total_ms, max_cps=profile.caption_max_cps)
+        if not cues or not cue_words_match_script(
+            [placement.line for placement in placements], cues, speaker_labels=labels
+        ):
+            raise VideoPipelineError("VIDEO_CAPTIONS_INCOMPLETE")
         problems = lint_cues(cues, duration_ms=plan.total_ms, max_cps=profile.caption_max_cps)
         if problems:
             raise VideoPipelineError(f"VIDEO_CAPTIONS_{problems[0]}")
@@ -612,20 +745,45 @@ def _slots(
     }
 
 
+def _voice_end_ms(scene: ScenePlan, slots: _Slots) -> int:
+    """When the last line of a scene has been spoken and read, on the master clock."""
+
+    cursor = scene.start_ms
+    for line in scene.lines:
+        start = max(line.start_ms, cursor)
+        cursor = start + sum(slots[(scene.index, line.text)][1]) + LINE_GAP_MS
+    return cursor - LINE_GAP_MS
+
+
 def _frames_needed(plan: VideoPlan, slots: _Slots) -> dict[int, int]:
     """Frames each scene lacks for its voice and the breath after it (fitting scenes left out)."""
 
     needed: dict[int, int] = {}
     for scene in plan.scenes:
-        cursor = scene.start_ms
-        for line in scene.lines:
-            start = max(line.start_ms, cursor)
-            cursor = start + sum(slots[(scene.index, line.text)][1]) + LINE_GAP_MS
-        voice_end_ms = cursor - LINE_GAP_MS + TAIL_AFTER_VOICE_MS
+        voice_end_ms = _voice_end_ms(scene, slots) + TAIL_AFTER_VOICE_MS
         missing_ms = voice_end_ms - (scene.start_ms + scene.duration_ms)
         if missing_ms > 0:
             needed[scene.index] = math.ceil(missing_ms * FPS / 1000)
     return needed
+
+
+def _beats(scene: ScenePlan, slots: _Slots, source: VideoSource) -> tuple[Beat, ...]:
+    """When each sentence of a learning scene is spoken, from the scene's start (FEAT-099)."""
+
+    if not slots:
+        return ()
+    clauses: list[tuple[str, int, int]] = []
+    cursor = scene.start_ms
+    for line in scene.lines:
+        result, line_slots = slots[(scene.index, line.text)]
+        start = max(line.start_ms, cursor)
+        cursor = start + sum(line_slots) + LINE_GAP_MS
+        texts = split_clauses(line.text)
+        for text, speech, slot in zip(texts, result.clause_durations, line_slots, strict=True):
+            begins = min(start - scene.start_ms, scene.duration_ms)
+            clauses.append((text, begins, min(begins + speech, scene.duration_ms)))
+            start += slot
+    return scene_beats(clauses, scene_facts(source.learning or {}, scene.index))
 
 
 def _part_labels(source: VideoSource) -> dict[int, str]:

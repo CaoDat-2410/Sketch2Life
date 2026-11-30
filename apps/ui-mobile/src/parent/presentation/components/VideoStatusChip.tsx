@@ -23,8 +23,8 @@ export function VideoStatusChip({ text, badge, onPress }: Props): React.JSX.Elem
 
 const styles = StyleSheet.create({
   layer: { position: 'absolute', left: 0, right: 0, bottom: 84, alignItems: 'center' },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '90%', minHeight: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: palette.creativePrimary, elevation: 4 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '90%', minHeight: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: palette.violet },
   chipReady: { backgroundColor: '#2E7D4F' },
-  text: { color: palette.white, fontSize: 12, fontWeight: '800', flexShrink: 1 },
-  badge: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#FFD54A' },
+  text: { color: palette.white, fontSize: 13, fontWeight: '800', flexShrink: 1 },
+  badge: { width: 10, height: 10, borderRadius: 999, backgroundColor: '#FFD54A' },
 });

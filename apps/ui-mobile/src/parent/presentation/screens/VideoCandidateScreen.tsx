@@ -76,24 +76,20 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
     && !props.requestAttempted;
 
   return (
-    <ScreenFrame
+    <ScreenFrame stage={3}
       title="Video xem thử"
-      subtitle="Từ tranh của bé"
-      step="8 / 8"
       onBack={props.onBack}
-      visualTone="creative"
     >
       <Notice
-        variant="creative"
         text="Bản thử nghiệm · Chưa kiểm tra an toàn."
         tone="warning"
       />
 
-      {props.error ? <Notice variant="creative" text={props.error} tone="error" /> : null}
+      {props.error ? <Notice text={props.error} tone="error" /> : null}
 
       {!candidate ? (
-        <Card variant="creative" style={styles.card}>
-          <SectionTitle variant="creative">Video từ tranh và câu chuyện</SectionTitle>
+        <Card style={styles.card}>
+          <SectionTitle>Video từ tranh và câu chuyện</SectionTitle>
           {!props.busy ? <Text style={styles.body}>Tạo một bản xem thử im lặng từ tranh và kịch bản đã xác nhận.</Text> : null}
           {props.busy ? (
             <ParentAiLoadingState
@@ -108,12 +104,11 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
             />
           ) : noCandidateAfterAttempt ? (
             <>
-              <Notice variant="creative" text="Yêu cầu trước chưa có kết quả xác nhận. Hãy kiểm tra trạng thái; không gửi request tạo mới." tone="warning" />
-              <SecondaryButton variant="creative" label="Kiểm tra trạng thái" disabled={props.busy} onPress={props.onRefresh} />
+              <Notice text="Yêu cầu trước chưa có kết quả xác nhận. Hãy kiểm tra trạng thái; không gửi request tạo mới." tone="warning" />
+              <SecondaryButton label="Kiểm tra trạng thái" disabled={props.busy} onPress={props.onRefresh} />
             </>
           ) : (
             <PrimaryButton
-              variant="creative"
               label="Tạo video xem thử"
               busy={props.busy}
               disabled={!canStart}
@@ -123,8 +118,8 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
           {!props.storyConfirmed ? <Text style={styles.muted}>Cần người lớn xác nhận kịch bản trước.</Text> : null}
         </Card>
       ) : (
-        <Card variant="creative" style={styles.card}>
-          <SectionTitle variant="creative">{candidate.state === 'CANDIDATE_READY' ? 'Video đã sẵn sàng' : status?.title}</SectionTitle>
+        <Card style={styles.card}>
+          <SectionTitle>{candidate.state === 'CANDIDATE_READY' ? 'Video đã sẵn sàng' : status?.title}</SectionTitle>
           {candidate.state !== 'CANDIDATE_READY' ? <Text style={styles.body}>{status?.description}</Text> : null}
           {polling && progress ? (
             <VideoProgressPanel steps={progress} />
@@ -156,7 +151,7 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
                     ) : null}
                   </View>
                   {playbackError ? (
-                    <Notice variant="creative" text={playbackError} tone="error" />
+                    <Notice text={playbackError} tone="error" />
                   ) : null}
                   <Pressable
                     accessibilityRole="button"
@@ -179,7 +174,6 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
                   </Pressable>
                   {playbackError ? (
                     <SecondaryButton
-                      variant="creative"
                       label={props.busy ? 'Đang tải…' : 'Tải lại video'}
                       disabled={props.busy}
                       onPress={() => { void reloadPreview(); }}
@@ -196,15 +190,15 @@ export function VideoCandidateScreen(props: Props): React.JSX.Element {
                   </View>
                 </>
               ) : (
-                <PrimaryButton variant="creative" label={props.busy ? 'Đang tải video…' : 'Mở video'} disabled={!candidate.preview_available || props.busy} busy={props.busy} onPress={props.onPreview} />
+                <PrimaryButton label={props.busy ? 'Đang tải video…' : 'Mở video'} disabled={!candidate.preview_available || props.busy} busy={props.busy} onPress={props.onPreview} />
               )}
             </>
           ) : null}
           {candidate.state === 'AWAITING_RECONCILIATION' ? (
-            <Notice variant="creative" text="Chưa xác minh được video đã hoàn tất hay chưa. Hệ thống không gửi lại yêu cầu; hãy kiểm tra trạng thái trước." tone="warning" />
+            <Notice text="Chưa xác minh được video đã hoàn tất hay chưa. Hệ thống không gửi lại yêu cầu; hãy kiểm tra trạng thái trước." tone="warning" />
           ) : null}
           {candidate.state !== 'FAILED' && candidate.state !== 'CANDIDATE_READY' ? (
-            <SecondaryButton variant="creative" label={props.busy ? 'Đang cập nhật…' : 'Kiểm tra trạng thái'} disabled={props.busy} onPress={props.onRefresh} />
+            <SecondaryButton label={props.busy ? 'Đang cập nhật…' : 'Kiểm tra trạng thái'} disabled={props.busy} onPress={props.onRefresh} />
           ) : null}
         </Card>
       )}
@@ -292,7 +286,7 @@ function VideoProgressPanel({
     <View style={styles.progressPanel} accessibilityLiveRegion="polite">
       <View style={styles.progressHeader}>
         <View style={styles.progressSpinner}>
-          <ActivityIndicator size="small" color={palette.creativePrimary} />
+          <ActivityIndicator size="small" color={palette.violet} />
         </View>
         <View style={styles.dispatchCopy}>
           <Text style={styles.progressTitle} accessibilityRole="text">Đang xử lý yêu cầu video</Text>
@@ -304,7 +298,7 @@ function VideoProgressPanel({
           <View key={step.id} style={styles.progressStep}>
             <View style={styles.progressMarker}>
               {step.state === 'complete' ? (
-                <Ionicons name="checkmark-circle" size={19} color={palette.creativePrimary} accessible={false} />
+                <Ionicons name="checkmark-circle" size={19} color={palette.violet} accessible={false} />
               ) : step.state === 'current' ? (
                 <View style={styles.currentMarker} />
               ) : (
@@ -338,34 +332,34 @@ function candidateStatus(state: ParentVideoCandidateV1['state']): { title: strin
 
 const styles = StyleSheet.create({
   card: { gap: 12 },
-  body: { color: palette.creativeInk, fontSize: 14, lineHeight: 20 },
-  muted: { color: palette.creativeMuted, fontSize: 12, lineHeight: 18 },
+  body: { color: palette.ink, fontSize: 14, lineHeight: 20 },
+  muted: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   dispatchCopy: { flex: 1, minWidth: 0, gap: 5 },
-  progressPanel: { gap: 12, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: palette.creativeBorder, backgroundColor: '#FBF8FF' },
+  progressPanel: { gap: 12, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: palette.line, backgroundColor: '#FBF8FF' },
   progressHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   progressSpinner: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
-  progressTitle: { color: palette.creativeInk, fontSize: 14, lineHeight: 19, fontWeight: '800' },
-  progressHint: { color: palette.creativeMuted, fontSize: 11, lineHeight: 16 },
+  progressTitle: { color: palette.ink, fontSize: 14, lineHeight: 19, fontWeight: '800' },
+  progressHint: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   progressSteps: { gap: 10, paddingVertical: 2 },
   progressStep: { minHeight: 23, flexDirection: 'row', alignItems: 'center', gap: 8 },
   progressMarker: { width: 20, alignItems: 'center', justifyContent: 'center' },
-  currentMarker: { width: 11, height: 11, borderRadius: 6, backgroundColor: palette.creativePrimary, borderWidth: 3, borderColor: '#DCC5FF' },
-  upcomingMarker: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#D8CFDF' },
-  progressStepLabel: { flex: 1, color: palette.creativeMuted, fontSize: 12, lineHeight: 17 },
-  currentStepLabel: { color: palette.creativeInk, fontWeight: '700' },
-  currentStepHint: { color: palette.creativePrimary, fontSize: 10, lineHeight: 14, fontWeight: '700' },
-  playerFrame: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', borderRadius: 16, backgroundColor: '#17131F' },
+  currentMarker: { width: 11, height: 11, borderRadius: 999, backgroundColor: palette.violet, borderWidth: 3, borderColor: '#DCC5FF' },
+  upcomingMarker: { width: 9, height: 9, borderRadius: 999, backgroundColor: '#D8CFDF' },
+  progressStepLabel: { flex: 1, color: palette.muted, fontSize: 13, lineHeight: 18 },
+  currentStepLabel: { color: palette.ink, fontWeight: '700' },
+  currentStepHint: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  playerFrame: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', borderRadius: 12, backgroundColor: '#17131F' },
   player: { ...StyleSheet.absoluteFillObject },
   loadingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: 'rgba(23,19,31,0.58)' },
   loadingText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  playControl: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: 15, backgroundColor: palette.creativePrimary },
+  playControl: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 18, borderRadius: 12, backgroundColor: palette.violet },
   playControlDisabled: { opacity: 0.52 },
   playControlPressed: { opacity: 0.84 },
   playControlText: { color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '800' },
   timeline: { gap: 5 },
-  timelineTrack: { height: 5, overflow: 'hidden', borderRadius: 3, backgroundColor: '#E5D9F1' },
-  timelineFill: { height: '100%', borderRadius: 3, backgroundColor: palette.creativePrimary },
+  timelineTrack: { height: 5, overflow: 'hidden', borderRadius: 999, backgroundColor: '#E5D9F1' },
+  timelineFill: { height: '100%', borderRadius: 999, backgroundColor: palette.violet },
   timeLabels: { flexDirection: 'row', justifyContent: 'space-between' },
-  timeText: { color: palette.creativeMuted, fontSize: 11, lineHeight: 16, fontVariant: ['tabular-nums'] },
-  code: { color: palette.creativeMuted, fontSize: 11, lineHeight: 16 },
+  timeText: { color: palette.muted, fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  code: { color: palette.muted, fontSize: 13, lineHeight: 18 },
 });

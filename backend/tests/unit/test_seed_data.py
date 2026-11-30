@@ -26,6 +26,7 @@ ALL_ROWS = {
     "be1_organization_assignments": data.assignment_rows,
     "be1_classrooms": data.classroom_rows,
     "be1_managed_profiles": data.managed_profile_rows,
+    "be1_profile_revisions": data.be1_profile_revision_rows,
     "be1_enrollments": data.enrollment_rows,
     "be1_parent_groups": data.parent_group_rows,
     "be1_parent_group_members": data.parent_group_member_rows,
@@ -65,7 +66,7 @@ def test_counts_match_expected() -> None:
     assert {name: len(rows()) for name, rows in ALL_ROWS.items()} == data.EXPECTED_COUNTS
 
 
-def test_all_s1_primary_ids_and_account_ids_are_unchanged() -> None:
+def test_all_s1_primary_ids_and_account_ids_are_stable() -> None:
     id_columns = TEXT_ID_COLUMNS | UUID_ID_COLUMNS
     snapshot = sorted(
         (table, str(row[column]))
@@ -78,16 +79,16 @@ def test_all_s1_primary_ids_and_account_ids_are_unchanged() -> None:
     snapshot.sort()
     encoded = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     assert hashlib.sha256(encoded).hexdigest() == (
-        "409dac4d2519036e4b933cc4952464db7270f0be210bd50ff458b43587ff30f4"
+        "0296301e0f9f4b081c90dd7c707ea45834859853e24e1a36767e761b8f21fd9f"
     )
 
 
 @pytest.mark.parametrize("table", sorted(TEXT_ID_COLUMNS))
-def test_text_ids_are_marked_and_short(table: str) -> None:
+def test_text_ids_are_natural_and_short(table: str) -> None:
     ids = [row[TEXT_ID_COLUMNS[table]] for row in ALL_ROWS[table]()]
     assert len(ids) == len(set(ids))
     for value in ids:
-        assert value.startswith("seed-")
+        assert not value.startswith("seed-")
         assert len(value) <= 36
 
 
@@ -161,7 +162,11 @@ def test_child_names_and_class_names_follow_the_seed_rules() -> None:
     classes = {row["class_id"]: row for row in data.classroom_rows()}
     for profile in profiles:
         classroom = classes[profile["class_id"]]
-        key = classroom["organization_id"].removeprefix("seed-org-")
+        key = next(
+            key
+            for key in data.ORGANIZATION_KEYS
+            if data.org_id(key) == classroom["organization_id"]
+        )
         class_number = int(classroom["class_id"].rsplit("-", 1)[1])
         low, high = data.CLASS_PROFILE_AGE_RANGES[data.class_age_group(key, class_number)]
         assert low <= profile["age_months"] <= high
@@ -172,6 +177,11 @@ def test_adult_roles() -> None:
     assert set(roles) == {"platform_admin", "school_manager", "teacher", "parent"}
     assert all(row["role_revision"] == 1 for row in data.adult_rows())
     assert len({row["subject"] for row in data.adult_rows()}) == len(roles)
+    assert all(not row["subject"].startswith("seed-") for row in data.adult_rows())
+    assert len(data.DEMO_ACCOUNT_PROFILES) == len(set(data.DEMO_ACCOUNT_PROFILES))
+    assert all(not subject.startswith("seed-") for subject in data.DEMO_ACCOUNT_PROFILES)
+    assert data.org_id("a") == "org-hoa-sen"
+    assert data.org_id("b") == "org-sao-mai"
 
 
 def test_class_profiles_are_synthetic() -> None:
@@ -208,7 +218,7 @@ def test_foreign_references_resolve() -> None:
 
 
 def test_org_a_teacher_shapes() -> None:
-    org_a = [row for row in data.assignment_rows() if row["organization_id"] == "seed-org-a"]
+    org_a = [row for row in data.assignment_rows() if row["organization_id"] == data.org_id("a")]
     taught = {row["class_id"] for row in org_a if row["role"] == "teacher" and row["class_id"]}
     assert data.class_id("a", 4) not in taught
     assert any(row["role"] == "teacher" and row["class_id"] is None for row in org_a)
@@ -295,7 +305,9 @@ def test_public_grant_binds_a_pending_version() -> None:
 def test_expected_visibility() -> None:
     items = {row["lesson_id"]: row["visibility"] for row in data.library_item_rows()}
     assert items == {data.lesson_id(key): value for key, value in data.EXPECTED_VISIBILITY.items()}
-    assert data.EXPECTED_VISIBILITY == {"l1": "SCHOOL", "l2": "PRIVATE", "l3": "SCHOOL"}
+    assert data.EXPECTED_VISIBILITY == {
+        "l1": "SCHOOL", "l2": "PRIVATE", "l3": "SCHOOL", "l4": "PRIVATE"
+    }
 
 
 @pytest.mark.parametrize(

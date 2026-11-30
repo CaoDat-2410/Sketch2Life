@@ -1,13 +1,11 @@
 import React, { useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Ellipse, LinearGradient as SvgGradient, Path, Rect, Stop } from 'react-native-svg';
 import type { ParentCapabilityState } from '../../application/ports/ParentCapabilityPorts';
 import { classifyNotificationInbox, notificationUnreadCountLabel } from '../../application/parentNotifications';
 import type { ParentNotification } from '../../domain/types';
-import { ScreenScrollView } from '../components/ui';
+import { ScreenFrame } from '../components/ui';
 
 type Props = {
   capability: ParentCapabilityState;
@@ -36,29 +34,12 @@ export function NotificationsScreen(props: Props): React.JSX.Element {
   });
 
   return (
-    <LinearGradient colors={['#FFFAF6', '#FCF8FF', '#FFFAF6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.screen}>
-      <SafeAreaView edges={['top', 'right', 'left']} style={styles.safeArea}>
-        <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            onPress={props.onBack}
-            style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-          >
-            <Ionicons name="arrow-back" size={21} color="#4E2677" accessible={false} />
-          </Pressable>
-          <View style={styles.headerCopy}>
-            <Text accessibilityRole="header" style={styles.heading}>Thông báo</Text>
-            <Text style={styles.subtitle}>Thông tin dành riêng cho tài khoản phụ huynh.</Text>
-          </View>
-        </View>
-
-        <ScreenScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
+    <ScreenFrame
+      title="Thông báo"
+      onBack={props.onBack}
+      safeAreaEdges={['top', 'right', 'left']}
+      contentCentered={props.capability.state === 'unavailable'}
+    >
           {props.capability.state === 'unavailable' ? (
             <View style={styles.centeredState}>
               <UnavailableInbox reason={props.capability.reason} />
@@ -102,9 +83,7 @@ export function NotificationsScreen(props: Props): React.JSX.Element {
               {props.hasMore && notifications.length ? <LoadMoreButton loading={props.loading} onPress={props.onLoadMore} /> : null}
             </>
           )}
-        </ScreenScrollView>
-      </SafeAreaView>
-    </LinearGradient>
+    </ScreenFrame>
   );
 }
 
@@ -115,14 +94,14 @@ function UnavailableInbox({ reason }: { reason: Extract<ParentCapabilityState, {
 
   return (
     <View style={styles.unavailableCard}>
-      <LinearGradient colors={['#F5EAFF', '#EEE4FF']} style={styles.unavailableIcon}>
+      <View style={styles.unavailableIcon}>
         <Ionicons name="lock-closed" size={25} color="#7435D5" accessible={false} />
-      </LinearGradient>
+      </View>
       <Text style={styles.stateTitle}>Hộp thư chưa khả dụng</Text>
       <Text style={styles.stateCopy}>{message}</Text>
       <View style={styles.unavailableHint}>
         <Ionicons name="information-circle-outline" size={18} color="#684193" accessible={false} />
-        <Text style={styles.unavailableHintText}>Danh sách chưa tải không cho biết bạn có hay không có thông báo mới.</Text>
+        <Text style={styles.unavailableHintText}>Chưa tải được, nên chưa biết có tin mới hay không.</Text>
       </View>
     </View>
   );
@@ -133,7 +112,6 @@ function EmptyInbox(): React.JSX.Element {
     <View style={styles.emptyState}>
       <EmptyInboxIllustration />
       <Text style={styles.stateTitle}>Chưa có thông báo nào</Text>
-      <Text style={styles.stateCopy}>Các thông báo mới sẽ xuất hiện tại đây.</Text>
     </View>
   );
 }
@@ -304,16 +282,6 @@ function formatTime(value: string): string {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  safeArea: { flex: 1 },
-  header: { minHeight: 82, paddingHorizontal: 18, paddingTop: 7, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 13 },
-  backButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1.3, borderColor: '#E4D2F4', backgroundColor: '#F7F0FF', alignItems: 'center', justifyContent: 'center' },
-  pressed: { opacity: 0.82 },
-  headerCopy: { flex: 1, minWidth: 0, gap: 3 },
-  heading: { color: '#281451', fontSize: 22, lineHeight: 28, fontWeight: '800' },
-  subtitle: { color: '#74677D', fontSize: 12, lineHeight: 17, flexShrink: 1 },
-  scroll: { flex: 1, minHeight: 0 },
-  content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 7, paddingBottom: 22, gap: 16, flexGrow: 1 },
   centeredState: { flexGrow: 1, minHeight: 280, justifyContent: 'center', paddingVertical: 16 },
   inboxActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 44 },
   unreadCount: { color: '#5B2B89', fontSize: 13, lineHeight: 18, fontWeight: '800' },
@@ -322,40 +290,40 @@ const styles = StyleSheet.create({
   group: { gap: 9 },
   groupHeading: { minHeight: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
   groupTitle: { color: '#382052', fontSize: 16, lineHeight: 21, fontWeight: '800' },
-  groupCount: { color: '#8A7D95', fontSize: 11, lineHeight: 16, fontWeight: '600' },
-  notificationCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 13, borderRadius: 20, borderWidth: 1, shadowColor: '#4A2B68', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.055, shadowRadius: 9, elevation: 1 },
+  groupCount: { color: '#8A7D95', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  notificationCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 13, borderRadius: 20, borderWidth: 1 },
   readCard: { backgroundColor: '#FFFEFF', borderColor: '#F0E8F5' },
   unreadCard: { backgroundColor: '#F7F1FF', borderColor: '#E8D9F8' },
-  notificationIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#EEE4FF', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  notificationIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: '#EEE4FF', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   notificationCopy: { flex: 1, minWidth: 0 },
   notificationMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 },
-  notificationKind: { color: '#7041B7', fontSize: 11, lineHeight: 15, fontWeight: '800' },
+  notificationKind: { color: '#7041B7', fontSize: 13, lineHeight: 18, fontWeight: '800' },
   timeAndUnread: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 0 },
-  notificationTime: { color: '#8A7D95', fontSize: 11, lineHeight: 15, fontWeight: '600' },
-  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#8B3FE8' },
+  notificationTime: { color: '#8A7D95', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  unreadDot: { width: 8, height: 8, borderRadius: 999, backgroundColor: '#8B3FE8' },
   notificationTitle: { marginTop: 6, color: '#352047', fontSize: 14, lineHeight: 20, fontWeight: '700', flexShrink: 1 },
   markReadButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, marginTop: 4, paddingHorizontal: 8, borderRadius: 12 },
   markReadPressed: { backgroundColor: '#EEE3FC' },
-  markReadText: { color: '#7435D5', fontSize: 12, lineHeight: 16, fontWeight: '700' },
-  unavailableCard: { width: '100%', alignItems: 'center', paddingHorizontal: 20, paddingTop: 26, paddingBottom: 22, borderRadius: 24, backgroundColor: '#FFFEFF', borderWidth: 1, borderColor: '#EEE5F4', shadowColor: '#4A2B68', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 13, elevation: 2 },
-  unavailableIcon: { width: 58, height: 58, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  markReadText: { color: '#7435D5', fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  unavailableCard: { width: '100%', alignItems: 'center', paddingHorizontal: 20, paddingTop: 26, paddingBottom: 22, borderRadius: 20, backgroundColor: '#FFFEFF', borderWidth: 1, borderColor: '#EEE5F4' },
+  unavailableIcon: { width: 58, height: 58, borderRadius: 20, backgroundColor: '#F1E7FF', alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   stateTitle: { color: '#281451', fontSize: 19, lineHeight: 25, fontWeight: '800', textAlign: 'center' },
   stateCopy: { maxWidth: 330, marginTop: 6, color: '#74677D', fontSize: 13, lineHeight: 19, textAlign: 'center', flexShrink: 1 },
-  unavailableHint: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 18, padding: 12, borderRadius: 15, backgroundColor: '#F4EEFC' },
-  unavailableHintText: { flex: 1, color: '#5C4374', fontSize: 12, lineHeight: 17, flexShrink: 1 },
+  unavailableHint: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 18, padding: 12, borderRadius: 12, backgroundColor: '#F4EEFC' },
+  unavailableHintText: { flex: 1, color: '#5C4374', fontSize: 13, lineHeight: 18, flexShrink: 1 },
   emptyState: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, paddingTop: 6, paddingBottom: 18 },
   illustrationFrame: { width: '100%', maxWidth: 280, height: 190, marginBottom: 7 },
-  errorCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 13, borderRadius: 18, backgroundColor: '#FFF1F5', borderWidth: 1, borderColor: '#F1D6E0' },
-  errorIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#FFE3EC', alignItems: 'center', justifyContent: 'center' },
+  errorCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 13, borderRadius: 20, backgroundColor: '#FFF1F5', borderWidth: 1, borderColor: '#F1D6E0' },
+  errorIcon: { width: 30, height: 30, borderRadius: 12, backgroundColor: '#FFE3EC', alignItems: 'center', justifyContent: 'center' },
   errorCopy: { flex: 1, minWidth: 0, gap: 3 },
   errorTitle: { color: '#672A45', fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  errorText: { color: '#704B5B', fontSize: 12, lineHeight: 17, flexShrink: 1 },
+  errorText: { color: '#704B5B', fontSize: 13, lineHeight: 18, flexShrink: 1 },
   retryButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingHorizontal: 8 },
-  retryText: { color: '#7435D5', fontSize: 12, lineHeight: 16, fontWeight: '800' },
+  retryText: { color: '#7435D5', fontSize: 13, lineHeight: 18, fontWeight: '800' },
   loadingCard: { minHeight: 88, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, borderRadius: 20, backgroundColor: '#FFFEFF', borderWidth: 1, borderColor: '#F0E8F5' },
   loadingFooter: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   loadingText: { color: '#74677D', fontSize: 13, lineHeight: 18 },
-  loadMoreButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 16, backgroundColor: '#F1E7FF' },
+  loadMoreButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 12, backgroundColor: '#F1E7FF' },
   loadMorePressed: { opacity: 0.82 },
   loadMoreText: { color: '#5B2B89', fontSize: 13, lineHeight: 18, fontWeight: '800' },
 });

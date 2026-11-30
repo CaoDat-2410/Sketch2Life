@@ -1,5 +1,3 @@
-export type SvgGuideLevel = 'beginner' | 'simple';
-
 type Point = Readonly<{ x: number; y: number }>;
 
 /** Where a child puts the pencil down and which way it goes (FEAT-097). */

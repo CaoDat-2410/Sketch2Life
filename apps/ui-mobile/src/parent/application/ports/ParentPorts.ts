@@ -33,6 +33,12 @@ import type {
   ParentStoryRunHistoryPage,
   ParentUser,
   ParentVideoQuota,
+  ParentQuotaProduct,
+  ParentQuotaInvoicePage,
+  ParentQuotaPaymentSettings,
+  ParentQuotaCheckoutResult,
+  ParentQuotaReconcileResult,
+  ParentQuotaCancelResult,
   ParentStoryContextConfirmationV1,
   ParentStoryRevisionResultV1,
   ParentStoryRunCreateV1,
@@ -54,6 +60,7 @@ import type {
   ParentVideoUnsuitableRequestV1,
   StoryRun,
 } from '../../domain/types';
+import type { ParentPaymentProvider } from '../parentQuota';
 import type { SvgTopicStrokeGuideDraftV1 } from '../../domain/svgGuide';
 
 export interface ParentIdentityPort {
@@ -121,7 +128,7 @@ export interface ParentApiPort {
     requestId: string;
   }): Promise<ParentDrawingSubjectSuggestionSetV1>;
   validateCustomSubject(input: { topicId: string; topic: string; subject: string }): Promise<ParentCustomSubjectValidationV1>;
-  generateSketchGuide(topic: string, intendedSubject?: string, difficulty?: 'beginner' | 'simple'): Promise<SketchGuideResult>;
+  generateSketchGuide(topic: string, intendedSubject?: string): Promise<SketchGuideResult>;
   createStoryRun(input: StoryRunCreateInput): Promise<{ request_id: string; story_run: StoryRun }>;
   createStoryRunV1(input: ParentStoryRunCreateV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   confirmStoryRunContextV1(runId: string, input: ParentStoryContextConfirmationV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
@@ -142,6 +149,7 @@ export interface ParentApiPort {
   markVideoUnsuitableV1(runId: string, input: ParentVideoUnsuitableRequestV1, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   completeRunV1(runId: string, expectedRevision: number, actionIdentity: ParentActionIdentity): Promise<ParentStoryRunEnvelopeV1>;
   openPlaybackV1(runId: string): Promise<ParentPlaybackSourceV1>;
+  getSceneStillsV1(runId: string, revisionId: string): Promise<unknown>;
   listProfileShares(profileId: string): Promise<ParentProfileSharePage>;
   createProfileShare(profileId: string, teacherSubject: string): Promise<{ request_id: string; grant: ParentProfileShareGrant }>;
   revokeProfileShare(profileId: string, grantId: string): Promise<{ request_id: string; grant: ParentProfileShareGrant }>;
@@ -153,6 +161,12 @@ export interface ParentApiPort {
   markNotificationRead(notificationId: string, actionIdentity: ParentActionIdentity): Promise<ParentNotification>;
   markAllNotificationsRead(actionIdentity: ParentActionIdentity): Promise<ParentNotificationReadAllV1>;
   getVideoQuota(): Promise<ParentVideoQuota>;
+  getQuotaProducts(): Promise<ParentQuotaProduct[]>;
+  getQuotaInvoices(limit?: number): Promise<ParentQuotaInvoicePage>;
+  getQuotaPaymentSettings(): Promise<ParentQuotaPaymentSettings>;
+  checkoutQuotaProduct(productId: string, provider: ParentPaymentProvider, actionIdentity: ParentActionIdentity): Promise<ParentQuotaCheckoutResult>;
+  reconcileQuotaInvoice(invoiceId: string): Promise<ParentQuotaReconcileResult>;
+  cancelQuotaInvoice(invoiceId: string): Promise<ParentQuotaCancelResult>;
 }
 
 export type ProfileCreateInput = {

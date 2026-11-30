@@ -612,6 +612,10 @@ export function subjectRolesIssueMessage(reason: 'LABEL_EMPTY' | 'LABEL_TOO_LONG
   return messages[reason];
 }
 
+export function isVideoQuotaExceededError(error: unknown): boolean {
+  return readErrorCode(error) === 'VIDEO_QUOTA_EXCEEDED';
+}
+
 export function safeParentFlowErrorMessage(error: unknown): string {
   const code = readErrorCode(error);
   const messages: Record<string, string> = {
@@ -640,7 +644,7 @@ export function safeParentFlowErrorMessage(error: unknown): string {
     LESSON_PLAN_NOT_APPROVED: 'Thao tác này chưa khả dụng trong luồng dành cho phụ huynh.',
     STORY_REWRITE_LIMIT_REACHED: 'Đã dùng hết lượt viết lại. Bạn có thể xác nhận kịch bản hiện tại hoặc dừng.',
     VIDEO_REGENERATION_LIMIT_REACHED: 'Đã dùng hết lượt tạo video của buổi học này. Bạn có thể dừng buổi học trong lịch sử.',
-    VIDEO_QUOTA_EXCEEDED: 'Máy chủ chưa xác nhận quyền tạo video. Hãy xem tóm tắt hạn mức nếu có.',
+    VIDEO_QUOTA_EXCEEDED: 'Hiện chưa còn lượt tạo video khả dụng. Hãy xem tóm tắt hạn mức hoặc mua thêm lượt.',
     AI_COST_LIMIT_REACHED: 'Hệ thống tạm thời chưa thể nhận yêu cầu này. Chưa xác nhận tiêu hạn mức.',
     PROVIDER_UNAVAILABLE: 'Dịch vụ tạo nội dung hiện chưa khả dụng. Hãy kiểm tra trạng thái trước khi thử lại.',
     MODAL_FUNCTION_UNAVAILABLE: 'Dịch vụ tạo nội dung hiện chưa khả dụng.',

@@ -26,7 +26,7 @@ def _at(day: int, hour: int = 9) -> datetime:
     return datetime(2026, 11, day, hour, 0, tzinfo=UTC)
 
 
-_EXPIRES = datetime(2026, 12, 31, 0, 0, tzinfo=UTC)
+_EXPIRES = None
 _ORG_A = data.org_id("a")
 
 # A parameter value that starts with this prefix names a row made by an earlier stage; the stage

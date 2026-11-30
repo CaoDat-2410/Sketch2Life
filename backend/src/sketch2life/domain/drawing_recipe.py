@@ -39,11 +39,9 @@ class LevelRules:
 # Rectangles were added in phase 2: vehicles need them, and a square is copied earlier than a
 # triangle.
 _SIMPLE_SHAPES: Final = frozenset({"circle", "oval", "arc", "line", "dot", "triangle", "rect"})
+# One level since FEAT-099 (written for about 6 to 10 years); every age gets it.
 LEVELS: Final = {
-    "beginner": LevelRules(4, 6, 2, 12, 8.0, _SIMPLE_SHAPES),  # about 3 to 5 years
-    "simple": LevelRules(
-        5, 8, 3, 20, 5.0, _SIMPLE_SHAPES | {"curve", "polyline"}
-    ),  # about 6 to 10 years
+    "simple": LevelRules(5, 8, 3, 20, 5.0, _SIMPLE_SHAPES | {"curve", "polyline"}),
 }
 
 

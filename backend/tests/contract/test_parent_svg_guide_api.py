@@ -103,10 +103,14 @@ def test_sketch_guide_api_logs_only_safe_source_failure_diagnostics(
     assert "RuntimeError" in safe_log
 
 
-def test_sketch_guide_api_passes_the_requested_level(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("asked", [{}, {"difficulty": "simple"}, {"difficulty": "beginner"}])
+def test_sketch_guide_api_answers_every_level_with_the_one_guide(
+    monkeypatch: pytest.MonkeyPatch, asked: dict[str, str]
+) -> None:
+    # An older app build may still ask for the removed level (FEAT-099).
     response = _client(monkeypatch).post(
         "/api/parent/v1/ai/sketch-guides",
-        json={"contract": "SvgTopicStrokeGuideRequestV1", "topic": "con chó", "difficulty": "simple"},
+        json={"contract": "SvgTopicStrokeGuideRequestV1", "topic": "con chó", **asked},
     )
 
     assert response.status_code == 200

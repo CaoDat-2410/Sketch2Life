@@ -86,7 +86,7 @@ function GoogleActionButton({ variant = 'default', busy, disabled = false, onPre
       onPress={onPress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      android_ripple={{ color: variant === 'auth' ? '#5B358720' : '#342E2820' }}
+      android_ripple={{ color: '#7435D520' }}
       style={({ pressed }) => [variant === 'auth' ? styles.authButton : styles.button, isDisabled && styles.disabledButton, pressed && !isDisabled && styles.pressed, focused && styles.focusRing]}
     >
       {busy ? <ActivityIndicator color={palette.disabledText} /> : <>
@@ -99,10 +99,10 @@ function GoogleActionButton({ variant = 'default', busy, disabled = false, onPre
 
 const styles = StyleSheet.create({
   unavailableGroup: { gap: 8 },
-  button: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1.8, borderColor: palette.outline, borderTopLeftRadius: 14, borderTopRightRadius: 16, borderBottomRightRadius: 13, borderBottomLeftRadius: 15, backgroundColor: palette.white },
-  authButton: { width: '100%', minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1.5, borderColor: authTokens.lavenderLine, borderRadius: 18, backgroundColor: authTokens.white },
+  button: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderWidth: 1.8, borderColor: palette.line, borderTopLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12, borderBottomLeftRadius: 12, backgroundColor: palette.white },
+  authButton: { width: '100%', minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: authTokens.lavender },
   buttonText: { color: palette.ink, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
-  authButtonText: { color: authTokens.plumDark, fontSize: 14, lineHeight: 19, fontWeight: '900', textAlign: 'center', flexShrink: 1 },
+  authButtonText: { color: authTokens.plumDark, fontSize: 15, lineHeight: 20, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
   disabledButton: { backgroundColor: palette.disabledSurface },
   disabledLabel: { color: palette.disabledText },
   pressed: { opacity: 0.72, transform: [{ scale: 0.985 }] },
