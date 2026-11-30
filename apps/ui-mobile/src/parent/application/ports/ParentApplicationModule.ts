@@ -84,5 +84,11 @@ export interface ParentApplicationModule {
     | 'listNotifications'
     | 'markNotificationRead'
     | 'markAllNotificationsRead'
-    | 'getVideoQuota'>;
+    | 'getVideoQuota'
+    | 'getQuotaProducts'
+    | 'getQuotaInvoices'
+    | 'getQuotaPaymentSettings'
+    | 'checkoutQuotaProduct'
+    | 'reconcileQuotaInvoice'
+    | 'cancelQuotaInvoice'>;
 }

@@ -594,3 +594,52 @@ def test_included_units_settings_default_to_parent_demo_quota_only() -> None:
 
     assert settings.video_quota_included_units_parent == 2
     assert settings.video_quota_included_units_organization == 0
+
+
+def test_reading_the_balance_grants_this_months_included_units_once(db: Session) -> None:
+    # FEAT-104: a parent who has not requested a video yet still sees the free units.
+    service = commerce(db, parent_units=2)
+
+    first = service.current_quota_summary("PARENT_ACCOUNT", "parent-1")
+    again = service.current_quota_summary("PARENT_ACCOUNT", "parent-1")
+    used = consume(service)
+
+    assert first["available_units"] == 2
+    assert [(grant["kind"], grant["period"]) for grant in first["grants"]] == [("INCLUDED", "2026-11")]
+    assert again == first
+    assert used["status"] == "ACCEPTED"
+    assert service.current_quota_summary("PARENT_ACCOUNT", "parent-1")["available_units"] == 1
+    assert db.scalar(select(func.count()).select_from(VideoQuotaGrantModel)) == 1
+
+
+def test_reading_the_balance_grants_nothing_when_no_units_are_configured(db: Session) -> None:
+    summary = commerce(db).current_quota_summary("PARENT_ACCOUNT", "parent-1")
+
+    assert summary["available_units"] == 0
+    assert db.scalar(select(func.count()).select_from(VideoQuotaGrantModel)) == 0
+
+
+def test_the_personal_balance_route_reads_the_current_balance(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.interfaces.http.routers import be1_billing
+
+    asked: list[tuple[str, str]] = []
+
+    class Commerce:
+        def current_quota_summary(self, owner_kind: str, owner_ref: str) -> dict[str, str]:
+            asked.append((owner_kind, owner_ref))
+            return {"owner_kind": owner_kind}
+
+    monkeypatch.setattr(be1_billing, "scope_for_be1", lambda db, principal: ("PARENT_ACCOUNT", "parent-1"))
+    monkeypatch.setattr(be1_billing, "_commerce", lambda db, principal: Commerce())
+
+    assert be1_billing.personal_quota(principal=object(), db=object()) == {"owner_kind": "PARENT_ACCOUNT"}
+    assert asked == [("PARENT_ACCOUNT", "parent-1")]
+
+
+def test_reading_organization_balance_does_not_create_an_included_grant(db: Session) -> None:
+    summary = commerce(db, organization_units=5).current_quota_summary(
+        "ORGANIZATION", "org-1"
+    )
+
+    assert summary["available_units"] == 0
+    assert db.scalar(select(func.count()).select_from(VideoQuotaGrantModel)) == 0

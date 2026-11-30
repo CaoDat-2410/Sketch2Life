@@ -1,11 +1,13 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { ParentProfileDeletePendingV1, ParentProfileViewV1, ParentStoryRunV1 } from '../../domain/types';
+import type { QuotaCardState } from '../../application/parentQuotaCard';
+import type { ParentProfileDeletePendingV1, ParentProfileViewV1, ParentStoryRunV1, ParentVideoQuota } from '../../domain/types';
 import { isProfileDeletionPending, selectProfileById } from '../navigation/parentFlowV1';
 import { canStartProfileLearning, isSyntheticProfileDataOrigin, parentProfileAgeEligibility } from '../navigation/workflowTypes';
 import type { ParentConsentUiState } from '../navigation/workflowTypes';
-import { ConfirmButton, ListGroup, ListRow, Notice, PrimaryButton, ScreenFrame, SecondaryButton, TextButton, palette, radius } from '../components/ui';
+import { QuotaSummaryCard } from '../components/QuotaSummaryCard';
+import { ConfirmButton, ListGroup, ListRow, Notice, PrimaryButton, ScreenFrame, SecondaryButton, SectionTitle, TextButton, palette, radius } from '../components/ui';
 
 type Props = {
   profiles: ParentProfileViewV1[];
@@ -26,6 +28,9 @@ type Props = {
   onOpenSettings?: () => void;
   onOpenNotifications?: () => void;
   onOpenQuota?: () => void;
+  quota?: ParentVideoQuota | null;
+  quotaState?: QuotaCardState;
+  onRetryQuota?: () => void;
   onOpenHistory?: () => void;
   onOpenSharing?: () => void;
   onOpenDeliveredLessons?: () => void;
@@ -55,6 +60,9 @@ export function ProfileScreen({
   onOpenSettings = ignoreFamilyAction,
   onOpenNotifications = ignoreFamilyAction,
   onOpenQuota = ignoreFamilyAction,
+  quota = null,
+  quotaState = 'unavailable',
+  onRetryQuota = ignoreFamilyAction,
   onOpenHistory = ignoreFamilyAction,
   onOpenSharing = ignoreFamilyAction,
   onOpenDeliveredLessons = ignoreFamilyAction,
@@ -68,11 +76,14 @@ export function ProfileScreen({
 
   return (
     <ScreenFrame
-      title="Gia đình"
+      title="Cài đặt"
       safeAreaEdges={['top', 'right', 'left']}
     >
       {error ? <Notice text={error} tone="error" /> : null}
 
+      <QuotaSummaryCard quota={quota} state={quotaState} onOpen={onOpenQuota} onRetry={onRetryQuota} />
+
+      <SectionTitle>Hồ sơ của bé</SectionTitle>
       <View style={styles.profileListCard}>
         {profiles.map((profile) => {
           const ageEligibility = parentProfileAgeEligibility(profile);
@@ -166,7 +177,6 @@ export function ProfileScreen({
       {!selected && profiles.length > 0 ? <Notice text="Chọn hồ sơ trẻ để xem bài đã dạy hoặc quản lý chia sẻ." tone="info" /> : null}
 
       <ListGroup>
-        <ListRow icon="videocam-outline" label="Lượt tạo video" onPress={onOpenQuota} />
         <ListRow icon="time-outline" label="Hoạt động" spoken="Lịch sử hoạt động" onPress={onOpenHistory} />
         <ListRow icon="book-outline" label="Bài giáo viên dạy" spoken="Bài giáo viên đã dạy" disabled={!selected} onPress={onOpenDeliveredLessons} />
         <ListRow icon="share-social-outline" label="Chia sẻ với giáo viên" spoken="Chia sẻ hồ sơ với giáo viên" disabled={!selected} onPress={onOpenSharing} />
@@ -174,7 +184,7 @@ export function ProfileScreen({
       <ListGroup>
         <ListRow icon="shield-checkmark-outline" label="Tài khoản" spoken="Tài khoản và bảo mật" onPress={onOpenAccount} />
         <ListRow icon="notifications-outline" label="Thông báo" onPress={onOpenNotifications} />
-        <ListRow icon="settings-outline" label="Cài đặt" onPress={onOpenSettings} />
+        <ListRow icon="color-wand-outline" label="Trong buổi vẽ" onPress={onOpenSettings} />
       </ListGroup>
 
       <TextButton label="Đăng xuất" onPress={onSignOut} />

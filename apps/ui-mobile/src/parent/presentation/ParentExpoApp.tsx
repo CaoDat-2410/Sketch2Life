@@ -47,6 +47,9 @@ import { TopicScreen } from './screens/TopicScreen';
 import { UnderstandingScreen } from './screens/UnderstandingScreen';
 import { Notice, palette, ScreenFrame } from './components/ui';
 import { useAppBack } from './components/useHardwareBack';
+import { useRunContents } from './navigation/useRunContents';
+import type { QuotaCardState } from '../application/parentQuotaCard';
+import type { ParentVideoQuota } from '../domain/types';
 
 type Props = { application: ParentApplicationModule };
 
@@ -66,9 +69,13 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   // The inbox and the run list belong to one account: they are cleared on sign-out and on another sign-in.
   const accountSubject = parent.currentUser?.subject ?? null;
   React.useEffect(() => { platform.resetAccountData(); }, [accountSubject]);
+  const runContents = useRunContents(application, platform.runs, parent.step === 'history', accountSubject);
   const [historyReturnStep, setHistoryReturnStep] = React.useState<'home' | 'profile'>('profile');
   const [pendingCaptureSource, setPendingCaptureSource] = React.useState<'camera' | 'gallery' | null>(null);
-  const [drawingGuideEntryRequested, setDrawingGuideEntryRequested] = React.useState(false);
+  // FEAT-104: where "Lượt tạo video" goes back to, and the balance shown when the video step runs out.
+  const [quotaReturnStep, setQuotaReturnStep] = React.useState<'profile' | 'video'>('profile');
+  const [videoQuotaSummaryLoaded, setVideoQuotaSummaryLoaded] = React.useState(false);
+  const quotaExceededSummaryRequest = React.useRef(0);
   useAppBack(parent.step, () => parent.setStep('home'));
 
   // The history screen is reached from the tab bar, the profile, the story and the video screens: load it on arrival.
@@ -78,10 +85,39 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   }, [parent.step, parent.profile?.profile_id, accountSubject]);
 
   React.useEffect(() => {
-    if (!drawingGuideEntryRequested || parent.step !== 'topic') return;
-    parent.setGuideEnabled(true);
-    setDrawingGuideEntryRequested(false);
-  }, [drawingGuideEntryRequested, parent.step, parent.setGuideEnabled]);
+    const requestNumber = quotaExceededSummaryRequest.current + 1;
+    quotaExceededSummaryRequest.current = requestNumber;
+    setVideoQuotaSummaryLoaded(false);
+    if (!parent.videoQuotaExceeded) return undefined;
+
+    void platform.loadQuotaSummary().then((result) => {
+      if (requestNumber === quotaExceededSummaryRequest.current) {
+        setVideoQuotaSummaryLoaded(result.state === 'confirmed');
+      }
+    });
+    return () => {
+      if (requestNumber === quotaExceededSummaryRequest.current) quotaExceededSummaryRequest.current += 1;
+    };
+  }, [parent.videoQuotaExceeded]);
+
+  // Invoices and payment links live only while the quota screen is open.
+  React.useEffect(() => {
+    if (parent.step !== 'quota') platform.clearQuotaScreenState();
+  }, [parent.step]);
+
+  // FEAT-105: the settings screen opens with the units left, so they are read on every arrival.
+  const [settingsQuota, setSettingsQuota] = React.useState<QuotaCardState>('loading');
+  const [settingsQuotaAttempt, setSettingsQuotaAttempt] = React.useState(0);
+  React.useEffect(() => {
+    if (parent.step !== 'profile') return undefined;
+    let current = true;
+    setSettingsQuota('loading');
+    void platform.loadQuotaSummary().then((result) => {
+      if (!current) return;
+      setSettingsQuota(result.state === 'confirmed' ? 'ready' : result.state === 'unavailable' ? 'unavailable' : 'failed');
+    });
+    return () => { current = false; };
+  }, [parent.step, accountSubject, settingsQuotaAttempt]);
 
   function openHistory(returnStep: 'home' | 'profile' = 'profile'): void {
     setHistoryReturnStep(returnStep);
@@ -116,6 +152,7 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   }
 
   function openQuota(): void {
+    setQuotaReturnStep(parent.step === 'video' ? 'video' : 'profile');
     parent.setStep('quota');
     void platform.loadQuota();
   }
@@ -143,17 +180,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   function startOrResume(): void {
     startCaptureFlow('camera');
-  }
-
-  function openDrawingGuide(): void {
-    parent.clearError();
-    if (parent.activeRun) {
-      void parent.resumeActiveRun();
-      return;
-    }
-    setDrawingGuideEntryRequested(true);
-    if (selectedProfile) parent.continueWithProfile(selectedProfile);
-    else parent.setStep('profile');
   }
 
   function mainSection(activeTab: ParentMainTab, content: React.ReactNode): React.JSX.Element {
@@ -211,6 +237,9 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onOpenSettings={() => parent.setStep('settings')}
       onOpenNotifications={openNotifications}
       onOpenQuota={openQuota}
+      quota={platform.quota}
+      quotaState={settingsQuota}
+      onRetryQuota={() => setSettingsQuotaAttempt((value) => value + 1)}
       onOpenHistory={openHistory}
       onOpenSharing={openSharing}
       onOpenDeliveredLessons={openDeliveredLessons}
@@ -230,7 +259,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onSelectProfile={parent.selectProfile}
       onOpenNotifications={openNotifications}
       onOpenLessons={() => void parent.openLessons('gallery')}
-      onOpenDrawingGuide={openDrawingGuide}
       onResumeRun={parent.resumeActiveRun}
     />);
   }
@@ -306,10 +334,22 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   if (parent.step === 'quota') return mainSection('profiles', <QuotaScreen
     capability={platform.capabilities.quota}
     quota={platform.quota}
+    products={platform.quotaProducts}
+    invoices={platform.quotaInvoices}
+    paymentSettings={platform.quotaPaymentSettings}
     loading={platform.quotaBusy}
+    checkoutBusy={platform.quotaCheckoutBusy}
+    actionInvoiceId={platform.quotaActionInvoiceId}
     error={platform.quotaError}
+    paymentStatus={platform.quotaPaymentStatus}
+    now={platform.quotaClock}
+    reconcileSecondsRemaining={platform.quotaReconcileSecondsRemaining}
     onLoad={() => void platform.loadQuota()}
-    onBack={() => parent.setStep('profile')}
+    onCheckout={(productId, provider) => void platform.checkoutQuotaProduct(productId, provider)}
+    onResumePayment={(invoiceId, url) => void platform.resumeQuotaPayment(invoiceId, url)}
+    onReconcile={(invoiceId) => void platform.reconcileQuotaInvoice(invoiceId)}
+    onCancel={(invoiceId) => void platform.cancelExpiredQuotaInvoice(invoiceId)}
+    onBack={() => parent.setStep(quotaReturnStep)}
   />);
   if (parent.step === 'history') return mainSection('activity', <StoryHistoryScreen
     capability={platform.capabilities.runs}
@@ -317,6 +357,8 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     loading={platform.runsBusy}
     error={platform.runsError}
     hasMore={Boolean(platform.runsCursor)}
+    contents={runContents.contents}
+    onRetryContents={runContents.retry}
     onLoad={() => void platform.loadRuns(parent.profile?.profile_id)}
     onLoadMore={() => void platform.loadRuns(parent.profile?.profile_id, platform.runsCursor)}
     onCancel={(id) => void platform.cancelRun(id)}
@@ -350,7 +392,8 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
 
   return <View style={{ flex: 1 }}>
     {renderLearningStep(parent, platform, pendingCaptureSource, () => setPendingCaptureSource(null),
-      (revisionId) => application.learning.getSceneStillsV1(parent.contextRun?.run_id ?? '', revisionId))}
+      (revisionId) => application.learning.getSceneStillsV1(parent.contextRun?.run_id ?? '', revisionId),
+      videoQuotaSummaryLoaded ? platform.quota : null, openQuota)}
     <VideoWatcher run={parent.contextRun} onVideoStep={parent.step === 'video'} onOpenVideo={() => parent.setStep('video')} onPoll={() => void parent.pollVideoQuietly()} />
   </View>;
 }
@@ -361,6 +404,8 @@ function renderLearningStep(
   pendingCaptureSource: 'camera' | 'gallery' | null,
   clearPendingCaptureIntent: () => void,
   loadStills: (revisionId: string) => Promise<SceneStills>,
+  quotaSummary: ParentVideoQuota | null,
+  onOpenQuota: () => void,
 ): React.JSX.Element {
   const step: AppStep = parent.step;
   const lessonPin = lessonVersionPinFromDetail(parent.lesson);
@@ -550,6 +595,9 @@ function renderLearningStep(
   />;
   if (step === 'video') return <VideoScreen
     panel={parent.videoPanel}
+    quotaExceeded={parent.videoQuotaExceeded}
+    quotaSummary={quotaSummary}
+    onOpenQuota={onOpenQuota}
     runId={parent.contextRun?.run_id ?? null}
     activity={parent.contextRun?.main_activity?.selected ?? null}
     busy={['video-request', 'video-playback', 'video-unsuitable', 'video-complete', 'video-refresh'].includes(parent.busy) ? parent.busy : ''}

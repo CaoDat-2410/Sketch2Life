@@ -1,6 +1,6 @@
 # FEAT-102 status
 
-**State:** revisions 1 and 2 IMPLEMENTED (2026-11-29); nothing committed.
+**State:** revisions 1 and 2 IMPLEMENTED (2026-11-29); committed and pushed (`61e53ba3`).
 
 - Revision 2: all screens audited (`../evidence/R2_AUDIT.md`) and changed; results, what is not verified and rulings
   in `../evidence/R2_RESULTS.md`. Type check passes; app tests 365 passed, 5 failed (the same 5 as before).

@@ -956,6 +956,18 @@ class QuotaCommerceService:
             - values.get("CONSUMED", 0),
         )
 
+    def current_quota_summary(self, owner_kind: str, owner_ref: str) -> dict[str, Any]:
+        """Grant the Parent's included units before reading; organization reads stay unchanged.
+
+        The Parent grant is idempotent and commits its own Billing transaction.
+        ``quota_summary`` stays a pure read.
+        """
+
+        if owner_kind == "PARENT_ACCOUNT":
+            month, _ = quota_month(self.clock())  # type: ignore[no-untyped-call]
+            self.ensure_monthly_included_grant((owner_kind, owner_ref), month)
+        return self.quota_summary(owner_kind, owner_ref)
+
     def quota_summary(self, owner_kind: str, owner_ref: str) -> dict[str, Any]:
         grants = self.available_grants(owner_kind, owner_ref)
         grant_views = []

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ResizeMode, Video } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
-import type { ParentPlaybackSourceV1, ParentVideoReasonCodeV1 } from '../../domain/types';
+import type { ParentPlaybackSourceV1, ParentVideoQuota, ParentVideoReasonCodeV1 } from '../../domain/types';
 import { VIDEO_REASON_CODES, VIDEO_REASON_LABELS, type VideoPanel } from '../../application/parentPhaseB';
 import { captionAt, formatEta, videoProgressFraction, videoStageRows } from '../../application/videoWait';
 import {
@@ -19,6 +19,10 @@ type Props = {
   /** What the app is doing now: '', 'video-request', 'video-playback', 'video-unsuitable' or 'video-complete'. */
   busy: string;
   error: string;
+  /** The server refused the last request for want of a unit; the balance is null until it has loaded. */
+  quotaExceeded: boolean;
+  quotaSummary: ParentVideoQuota | null;
+  onOpenQuota: () => void;
   playback: ParentPlaybackSourceV1 | null;
   /** The run id and the chosen activity, for the waiting-time checklist. */
   runId: string | null;
@@ -48,6 +52,11 @@ export function VideoScreen(props: Props): React.JSX.Element {
   const working = props.busy !== '';
   const needsReason = (panel.canRequest && panel.requiresReason) || props.markingUnsuitable;
   const reasonMissing = needsReason && props.reason === null;
+  const remainingByGrantKind = props.quotaSummary?.grants.reduce((remaining, grant) => {
+    if (grant.kind === 'INCLUDED') remaining.included += grant.available;
+    if (grant.kind === 'TOP_UP') remaining.topUp += grant.available;
+    return remaining;
+  }, { included: 0, topUp: 0 }) ?? null;
   const [options, setOptions] = useState<CaptionOptions>(DEFAULT_CAPTION_OPTIONS);
   const [positionMs, setPositionMs] = useState(0);
   const caption = captionAt(panel.captions, positionMs);
@@ -149,6 +158,10 @@ export function VideoScreen(props: Props): React.JSX.Element {
           </View>
         ) : null}
         {panel.inFlight ? <SecondaryButton label="Kiểm tra lại" disabled={working} onPress={props.onRefresh} /> : null}
+        {props.quotaExceeded && remainingByGrantKind ? (
+          <Text style={styles.metaText}>Lượt tháng còn {remainingByGrantKind.included} · lượt mua thêm còn {remainingByGrantKind.topUp}.</Text>
+        ) : null}
+        {props.quotaExceeded ? <SecondaryButton label="Mua thêm lượt" disabled={working} onPress={props.onOpenQuota} /> : null}
       </Card>
 
       {panel.inFlight && props.runId ? <WhileYouWaitSection runId={props.runId} activity={props.activity} /> : null}

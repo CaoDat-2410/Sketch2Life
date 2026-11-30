@@ -386,3 +386,25 @@ def test_postgres_teacher_allocation_hard_cap_serializes_competing_admissions(
                 BillingQuotaAllocationEventModel.event_kind == "CONSUMED",
             )
         ) == 1
+
+
+def test_postgres_concurrent_first_reads_grant_the_included_units_once(billing_engine) -> None:
+    # FEAT-104: the app reads the balance on two screens; the first reads of a month may arrive together.
+    sessions = _session_factory(billing_engine)
+    owner_ref = "tqc1-" + uuid4().hex
+    barrier = Barrier(4)
+
+    def read(_: int) -> int:
+        with sessions() as db:
+            service = QuotaCommerceService(db, "parent-reader", _SETTINGS)
+            barrier.wait(timeout=10)
+            return service.current_quota_summary("PARENT_ACCOUNT", owner_ref)["available_units"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        balances = list(pool.map(read, range(4)))
+
+    assert balances == [2, 2, 2, 2]
+    with sessions() as db:
+        assert db.scalar(
+            select(func.count()).select_from(VideoQuotaGrantModel).where(VideoQuotaGrantModel.owner_ref == owner_ref)
+        ) == 1
