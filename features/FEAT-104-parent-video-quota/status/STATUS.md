@@ -5,5 +5,5 @@ once) (`../plan/PLAN.md`); results in `../evidence/RESULTS.md`.
 
 ## Open
 
-- Local containers rebuilt with `billing`; the app run waits for the owner's sign-in. No payment run.
+- Local containers rebuilt with `billing`; the quota screen was seen in the signed-in app (2026-11-30). No payment run.
 - SRS Q193 on this branch is open; the source branch records the owner's decision.

@@ -76,9 +76,12 @@ The 12-shard run above was made before task 5 and was not repeated.
 - API healthy; the four quota read routes answer 401 without a token; `billing` composes
   `BillingVideoQuotaAdmission` with the local test compute reservation.
 - Emulator: the app loads the changed code from Metro and shows sign-in. Waiting for the owner to sign in.
+- After the owner signed in (2026-11-30) the quota screen showed 2 units left, 0 of 2 used, the monthly grant ending
+  1/12/2026 (`screenshots/emulator_quota_live.webp`). The database held one `INCLUDED` grant of 2 units for
+  `2026-11` and no usage.
 
 ## Not done
 
-- No payment, real or sandbox. No quota screen seen through the app yet; no video requested.
+- No payment, real or sandbox. No video requested.
 - Teacher and School Manager quota in the app.
 - SRS: to Rev67 here, quota purchase is open (Q193); the source branch records the owner's decision (Rev70, §31.20).
