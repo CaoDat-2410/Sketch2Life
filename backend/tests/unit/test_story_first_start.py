@@ -543,7 +543,8 @@ def test_start_story_generation_rechecks_teacher_activity_and_hash_before_dispat
 
 def _learning_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        story_first_start, "get_settings", lambda: SimpleNamespace(story_learning=True, story_pipeline=False)
+        story_first_start, "get_settings",
+        lambda: SimpleNamespace(story_learning=True, story_pipeline=False),
     )
 
 
@@ -589,6 +590,19 @@ def test_a_teacher_first_story_asks_for_the_learning_script_too(
     reservation = _teacher_starter(_teacher_session()).start_if_ready(RUN_ID, PRINCIPAL, NOW)
 
     assert reservation is not None and "learning" in reservation.worker_input
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_teacher_first_story_requests_direction_only_with_pipeline(
+    monkeypatch: pytest.MonkeyPatch, pipeline: bool,
+) -> None:
+    monkeypatch.setattr(
+        story_first_start, "get_settings",
+        lambda: SimpleNamespace(story_learning=True, story_pipeline=pipeline),
+    )
+    reservation = _teacher_starter(_teacher_session()).start_if_ready(RUN_ID, PRINCIPAL, NOW)
+    assert reservation is not None
+    assert reservation.worker_input["learning"].get("direction", False) is pipeline
 
 
 def test_the_first_story_reuses_the_rewrite_identifiers() -> None:
@@ -867,3 +881,14 @@ def test_parent_context_stays_outside_the_dev_story_worker_shape() -> None:
     }
     empty = _starter(_Session(), probe=probe_for([])).start_if_ready(RUN_ID, PRINCIPAL, NOW)
     assert empty is not None and "context_entries" not in empty.worker_input
+
+
+def test_teacher_first_story_passes_lesson_notes_to_story_and_director(monkeypatch: pytest.MonkeyPatch) -> None:
+    _learning_switched_on(monkeypatch)
+    monkeypatch.setattr(story_first_start, "pinned_lesson_notes", lambda *_: "Fish swim.")
+    reservation = _teacher_starter(_teacher_session()).start_if_ready(RUN_ID, PRINCIPAL, NOW)
+    assert reservation is not None
+    worker = reservation.worker_input
+    assert worker["lesson_subject_learning_notes"] == "Fish swim."
+    assert worker["learning"]["fact_source"] == "LESSON"
+    assert worker["confirmed_subject"] == _run()["subject_label"].strip()

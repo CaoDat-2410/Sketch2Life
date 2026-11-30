@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -49,6 +49,7 @@ from sketch2life.domain.story_teacher import (
     sha256_json,
 )
 from sketch2life.domain.story_video.model import has_ready_output
+from sketch2life.infrastructure.lesson_library.tables import LIBRARY_VERSIONS
 from sketch2life.infrastructure.lesson_occurrences.child_selection import (
     SyntheticGate,
     child_is_candidate,
@@ -236,6 +237,14 @@ class TeacherStoryRunCreator:
             },
             lesson=_lesson_lineage(plan),
         )
+        if plan["source_lesson_version_id"] is not None:
+            source = session.execute(
+                select(LIBRARY_VERSIONS.c.content_json, LIBRARY_VERSIONS.c.structured_content_hash)
+                .where(LIBRARY_VERSIONS.c.version_id == plan["source_lesson_version_id"])
+            ).mappings().one_or_none()
+            subject = _pinned_drawing_subject(source, plan["source_lesson_version_hash"])
+            if subject is not None:
+                pin["drawing_subject"] = subject
         session.execute(
             insert(story_tables.story_runs).values(
                 run_id=run_id,
@@ -596,6 +605,16 @@ def _activity_title(activity: RowMapping) -> str | None:
     if isinstance(snapshot, dict) and isinstance(snapshot.get("title"), str):
         return str(snapshot["title"])
     return None
+
+
+def _pinned_drawing_subject(source: Mapping[str, Any] | None, expected_hash: object) -> str | None:
+    if source is None or source["structured_content_hash"] != expected_hash:
+        return None
+    content = source["content_json"]
+    subject = content.get("drawing_subject") if isinstance(content, dict) else None
+    if not isinstance(subject, str) or not 1 <= len(subject.strip()) <= 160:
+        return None
+    return subject.strip()
 
 
 def _lesson_lineage(plan: RowMapping) -> dict[str, Any] | None:

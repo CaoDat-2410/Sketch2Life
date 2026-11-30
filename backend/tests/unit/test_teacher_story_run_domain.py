@@ -343,3 +343,13 @@ def test_the_lock_free_states_are_the_five_terminal_ones() -> None:
     assert all(has_lock_free_state(state) for state in LOCK_FREE_STATES)
     assert not has_lock_free_state("SAFETY_BLOCKED")
     assert not has_lock_free_state("VIDEO_READY")
+
+
+def test_pinned_drawing_subject_requires_matching_version_hash() -> None:
+    from sketch2life.infrastructure.story_teacher.repository import _pinned_drawing_subject
+
+    source = {"structured_content_hash": "abc", "content_json": {"drawing_subject": " fish "}}
+    assert _pinned_drawing_subject(source, "abc") == "fish"
+    assert _pinned_drawing_subject(source, "other") is None
+    assert _pinned_drawing_subject(None, "abc") is None
+    assert _pinned_drawing_subject({**source, "content_json": {"drawing_subject": " "}}, "abc") is None

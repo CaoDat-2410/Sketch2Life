@@ -120,6 +120,7 @@ class TeacherRunPinSnapshotV1(BaseModel):
     plan_hash: str = Field(pattern=HEX64)
     activity: TeacherPinActivityV1
     lesson: TeacherPinLessonV1 | None = None
+    drawing_subject: str | None = Field(default=None, min_length=1, max_length=160)
 
 
 class TeacherRunPlanV1(BaseModel):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -92,6 +93,7 @@ def _recovery_fixtures() -> tuple[
         "context_snapshot_sha256": _sha256_json(context),
         "context_revision": 3,
         "original_sha256": "a" * 64,
+        "lesson_pin_snapshot": None,
     }
     selection_snapshot = {
         "title": "Plant activity",
@@ -259,6 +261,36 @@ def test_eligible_failed_first_story_reserves_revision_and_reacquires_parent_loc
     assert session.commit_count == 1
 
 
+@pytest.mark.parametrize("pipeline", [False, True])
+@pytest.mark.parametrize("teacher", [False, True])
+def test_rewrite_requests_direction_only_with_pipeline(
+    monkeypatch: pytest.MonkeyPatch, pipeline: bool, teacher: bool,
+) -> None:
+    repository, _, _, run, revision, _, _, principal = _repository(monkeypatch)
+    run["run_state"] = "SCRIPT_REVIEW"
+    revision["status"] = "DRAFT"
+    monkeypatch.setattr(
+        parent_story_repository, "get_settings",
+        lambda: SimpleNamespace(story_learning=True, story_pipeline=pipeline),
+    )
+    if teacher:
+        repository._actor = SimpleNamespace(is_teacher=True, command_scope_kind="TEACHER")
+        run["occurrence_ref"] = "occurrence"
+        activity = {
+            "title": "Draw", "objective": "Observe", "materials_text": "",
+            "preparation_text": "", "instructions_text": "Draw", "observation_notes": "",
+            "safety_notes": "Stay safe", "activity_kind": "drawing",
+        }
+        monkeypatch.setattr(
+            parent_story_repository, "pinned_story_activity", lambda *a, **k: activity
+        )
+    outcome = _reserve(repository, principal)
+    assert outcome.reservation is not None
+    worker = outcome.reservation.worker_input
+    assert worker["learning"].get("direction", False) is pipeline
+    assert worker["rewrite_instruction"] == "Rewrite the story safely."
+
+
 def test_completing_recovery_keeps_failed_first_revision_immutable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -285,7 +317,7 @@ def test_completing_recovery_keeps_failed_first_revision_immutable(
         reservation=reservation,
         principal=principal,
         story={
-            "story": {},
+            "story": {"opening": "Opening.", "middle": "Middle.", "ending": "Ending."},
             "language": "vi",
             "title": "Recovered story",
             "duration_ms": 30_000,
@@ -561,3 +593,21 @@ def test_deleted_run_cannot_enter_recovery(monkeypatch: pytest.MonkeyPatch) -> N
 
     with pytest.raises(ParentStoryRunError):
         _reserve(repository, principal)
+
+
+def test_teacher_rewrite_passes_lesson_notes_to_story_and_director(monkeypatch: pytest.MonkeyPatch) -> None:
+    repository, _, _, run, revision, _, _, principal = _repository(monkeypatch)
+    run["run_state"] = "SCRIPT_REVIEW"
+    revision["status"] = "DRAFT"
+    repository._actor = SimpleNamespace(is_teacher=True, command_scope_kind="TEACHER")
+    run["occurrence_ref"] = "occurrence"
+    activity = {"title": "Draw", "objective": "Observe", "materials_text": "", "preparation_text": "", "instructions_text": "Draw", "observation_notes": "", "safety_notes": "", "activity_kind": "indoor"}
+    monkeypatch.setattr(parent_story_repository, "pinned_story_activity", lambda *a, **k: activity)
+    monkeypatch.setattr(parent_story_repository, "pinned_lesson_notes", lambda *a: "Fish swim.")
+    monkeypatch.setattr(parent_story_repository, "get_settings", lambda: SimpleNamespace(story_learning=True, story_pipeline=True))
+    outcome = _reserve(repository, principal)
+    assert outcome.reservation is not None
+    worker = outcome.reservation.worker_input
+    assert worker["lesson_subject_learning_notes"] == "Fish swim."
+    assert worker["learning"]["fact_source"] == "LESSON"
+    assert worker["confirmed_subject"] == run["subject_label"]

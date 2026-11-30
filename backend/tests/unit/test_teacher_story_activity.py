@@ -179,3 +179,23 @@ def test_teacher_direction_is_plain_text_and_stays_within_worker_limit() -> None
     assert "must not travel" not in rendered
     assert teacher_lesson_direction_text({}) is None
     assert len(teacher_lesson_direction_text({"teacher_direction": "x" * 5000}) or "") <= 2000
+
+
+def test_pinned_lesson_notes_are_scoped_to_the_exact_version_and_hash() -> None:
+    from sketch2life.infrastructure.story_teacher.story_activity import pinned_lesson_notes
+    from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
+    import pytest
+
+    pin = _pin()
+    pin["lesson_pin_snapshot"]["lesson"] = {
+        "version_id": "v1", "lesson_id": "lesson1", "version_hash": "h" * 64,
+    }
+    session = _Session({"content_json": {"subject_learning_notes": "Fish swim."}})
+    assert pinned_lesson_notes(session, pin) == "Fish swim."  # type: ignore[arg-type]
+    assert session.statement is not None
+    assert set(session.statement.compile(dialect=postgresql.dialect()).params.values()) == {
+        "v1", "lesson1", "h" * 64,
+    }
+    with pytest.raises(ParentStoryRunError):
+        pinned_lesson_notes(_Session(None), pin)  # type: ignore[arg-type]
+    assert pinned_lesson_notes(_Session(None), _pin()) is None  # type: ignore[arg-type]

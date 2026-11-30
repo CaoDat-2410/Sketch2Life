@@ -121,6 +121,7 @@ from sketch2life.infrastructure.persistence.story_first_start import (
 )
 from sketch2life.infrastructure.story_run_lite import tables as story_tables
 from sketch2life.infrastructure.story_teacher.story_activity import (
+    pinned_lesson_notes,
     pinned_story_activity,
     teacher_lesson_direction_text,
 )
@@ -3857,6 +3858,7 @@ class SqlParentStoryRunRepository:
             rewrite_parts = [instruction.strip()]
             if isinstance(hint, str) and hint.strip():
                 rewrite_parts.append(hint.strip())
+            lesson_notes = pinned_lesson_notes(self._session, input_row)
             worker_input = {
                 "schema_version": FIRST_STORY_INPUT_SCHEMA,
                 "role": "TEACHER",
@@ -3870,7 +3872,7 @@ class SqlParentStoryRunRepository:
                 "context_revision": int(input_row["context_revision"]),
                 "adult_confirmed_idea": idea_text,
                 "rewrite_instruction": " ".join(rewrite_parts)[:400],
-                "lesson_subject_learning_notes": None,
+                "lesson_subject_learning_notes": lesson_notes,
                 "lesson_direction": teacher_lesson_direction_text(context),
                 "primary_activity": primary_activity,
                 "primary_activity_sha256": _sha256_json(primary_activity),
@@ -3879,8 +3881,9 @@ class SqlParentStoryRunRepository:
                 context=context,
                 subject=worker_input["confirmed_subject"],
                 visible_features=visible_features,
-                lesson_notes=None,
+                lesson_notes=lesson_notes,
                 enabled=get_settings().story_learning,
+                pipeline=get_settings().story_pipeline,
             )
             if learning_request is not None:
                 worker_input["learning"] = learning_request
@@ -3931,6 +3934,7 @@ class SqlParentStoryRunRepository:
                 visible_features=visible_features,
                 lesson_notes=lesson_notes,
                 enabled=get_settings().story_learning,
+                pipeline=get_settings().story_pipeline,
             )
             if learning_request is not None:
                 worker_input["learning"] = learning_request

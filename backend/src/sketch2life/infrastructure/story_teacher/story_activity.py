@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from sketch2life.contracts.schemas.modal_ai import PARENT_ACTIVITY_DETAIL_TEXT_MAX_LENGTH
 from sketch2life.domain.story_teacher import TEACHER_PIN_SCHEMA, teacher_lesson_direction
+from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
+from sketch2life.infrastructure.lesson_library.tables import LIBRARY_VERSIONS
 from sketch2life.infrastructure.lesson_occurrences.tables import (
     OCCURRENCES,
     PLAN_ACTIVITIES,
@@ -148,6 +150,32 @@ def pinned_story_activity(
         name: str(raw.get(name, "")).strip()[:limit]
         for name, limit in _STORY_ACTIVITY_LIMITS.items()
     }
+
+
+def pinned_lesson_notes(session: Session, input_row: Mapping[Any, Any]) -> str | None:
+    """Read notes from the exact lesson version pinned to the Teacher run."""
+
+    pin = input_row.get("lesson_pin_snapshot")
+    lesson = pin.get("lesson") if isinstance(pin, Mapping) else None
+    if lesson is None:
+        return None
+    if not isinstance(lesson, Mapping) or any(
+        not isinstance(lesson.get(key), str) or not lesson[key]
+        for key in ("version_id", "lesson_id", "version_hash")
+    ):
+        raise ParentStoryRunError(409, "PARENT_LESSON_PIN_INVALID")
+    row = session.execute(
+        select(LIBRARY_VERSIONS.c.content_json).where(
+            LIBRARY_VERSIONS.c.version_id == lesson.get("version_id"),
+            LIBRARY_VERSIONS.c.lesson_id == lesson.get("lesson_id"),
+            LIBRARY_VERSIONS.c.structured_content_hash == lesson.get("version_hash"),
+        )
+    ).mappings().one_or_none()
+    content = row["content_json"] if row is not None else None
+    notes = content.get("subject_learning_notes") if isinstance(content, Mapping) else None
+    if not isinstance(notes, str) or not 1 <= len(notes) <= 5000:
+        raise ParentStoryRunError(409, "PARENT_LESSON_PIN_INVALID")
+    return notes
 
 
 def teacher_lesson_direction_text(context: Mapping[str, Any]) -> str | None:

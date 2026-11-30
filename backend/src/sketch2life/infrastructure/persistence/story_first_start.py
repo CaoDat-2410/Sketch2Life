@@ -45,6 +45,7 @@ from sketch2life.infrastructure.config.settings import get_settings
 from sketch2life.infrastructure.knowledge.learning_request import build_learning_request
 from sketch2life.infrastructure.story_run_lite import tables as story_tables
 from sketch2life.infrastructure.story_teacher.story_activity import (
+    pinned_lesson_notes,
     pinned_story_activity,
     teacher_lesson_direction_text,
 )
@@ -229,6 +230,7 @@ class FirstStoryStarter:
             )
             if primary_activity is None:
                 return None
+            lesson_notes = pinned_lesson_notes(self._session, input_row)
             worker_input = {
                 "schema_version": FIRST_STORY_INPUT_SCHEMA,
                 "role": "TEACHER",
@@ -242,7 +244,7 @@ class FirstStoryStarter:
                 "context_revision": int(input_row["context_revision"]),
                 "adult_confirmed_idea": idea_text,
                 "rewrite_instruction": None,
-                "lesson_subject_learning_notes": None,
+                "lesson_subject_learning_notes": lesson_notes,
                 "lesson_direction": teacher_lesson_direction_text(context),
                 "primary_activity": primary_activity,
                 "primary_activity_sha256": self._sha256_json(primary_activity),
@@ -251,8 +253,9 @@ class FirstStoryStarter:
                 context=context,
                 subject=str(run["subject_label"] or "").strip(),
                 visible_features=visible_features,
-                lesson_notes=None,
+                lesson_notes=lesson_notes,
                 enabled=get_settings().story_learning,
+                pipeline=get_settings().story_pipeline,
             )
             if learning_request is not None:
                 worker_input["learning"] = learning_request

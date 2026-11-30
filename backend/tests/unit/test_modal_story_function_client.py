@@ -146,6 +146,31 @@ def _story_context() -> dict[str, object]:
     }
 
 
+def test_teacher_lesson_and_director_survive_worker_contract() -> None:
+    context = _story_context()
+    original = context["worker_input"]
+    original.update({
+        "role": "TEACHER",
+        "lesson_direction": "Follow the lesson.",
+        "rewrite_instruction": "Keep the ending gentle.",
+        "learning": {"direction": True},
+    })
+    mapped = to_dev_story_worker_input(original)
+    volume = _Volume()
+    client = ModalStoryFunctionClient(
+        volume=volume, function=_Function(extra_output={"learning": {}})
+    )
+    client.generate({"worker_input": mapped})
+    request = next(
+        value for path, value in volume.batch.files.items() if path.endswith("request.json")
+    )
+    sent = json.loads(request)
+    assert sent["role"] == "PARENT"
+    for key in ("lesson_direction", "lesson_subject_learning_notes", "primary_activity",
+                "rewrite_instruction", "learning"):
+        assert sent[key] == original[key]
+
+
 def test_story_manifest_uses_generic_modal_ai_request_schema() -> None:
     volume = _Volume()
     function = _Function()
