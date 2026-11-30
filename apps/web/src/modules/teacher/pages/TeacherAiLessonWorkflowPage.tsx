@@ -408,7 +408,7 @@ export function TeacherAiLessonWorkflowPage() {
           <Button type="button" variant="secondary" aria-expanded={requestOpen} aria-controls="ai-request-form" onClick={() => setRequestOpen((open) => !open)}>{requestOpen ? 'Xong' : 'Sửa yêu cầu'}</Button>
         </div>}
         <div id="ai-request-form" hidden={Boolean(suggestion) && !requestOpen} className="cozy-form-stack">
-        <div className="cozy-form-grid">
+        <fieldset disabled={busy === 'suggestion'} className="cozy-form-grid" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <FormField className="cozy-span-3" label="Chủ đề" htmlFor="ai-topic" required error={promptErrors.topic}>
           <input id="ai-topic" className="cozy-input" maxLength={120} value={topic} onChange={(event) => { setTopic(event.target.value); markDraftEdited(); setPromptErrors((prev) => ({ ...prev, topic: undefined })); }} placeholder="Ví dụ: vòng đời của bướm" />
         </FormField>
@@ -422,14 +422,15 @@ export function TeacherAiLessonWorkflowPage() {
           <input id="ai-activity-count" className="cozy-input" type="number" min={1} max={6} value={activityCount} onChange={(event) => { setActivityCount(event.target.value); markDraftEdited(); setPromptErrors((prev) => ({ ...prev, activityCount: undefined })); }} />
         </FormField>
         <FormField className="cozy-span-2" label="Loại hoạt động" htmlFor="ai-activity-kind" required>
-          <Select id="ai-activity-kind" aria-label="Loại hoạt động" value={activityKind} onChange={(event) => { setActivityKind(event.target.value as typeof activityKind); markDraftEdited(); }}>
+          <Select id="ai-activity-kind" aria-label="Loại hoạt động" disabled={busy === 'suggestion'} value={activityKind} onChange={(event) => { setActivityKind(event.target.value as typeof activityKind); markDraftEdited(); }}>
             <option value="outdoor">Ngoài trời</option><option value="indoor">Trong lớp</option><option value="mixed">Trong lớp và ngoài trời</option>
           </Select>
         </FormField>
         <FormField label="Mục tiêu quan sát/học tập (mỗi dòng một mục tiêu)" htmlFor="ai-objectives" required error={promptErrors.objectives}>
           <textarea id="ai-objectives" className="cozy-textarea" maxLength={12011} value={objectivesText} onChange={(event) => { setObjectivesText(event.target.value); markDraftEdited(); setPromptErrors((prev) => ({ ...prev, objectives: undefined })); }} rows={3} placeholder="Trẻ quan sát hình dáng và đặc điểm nhìn thấy của chủ thể" />
         </FormField>
-        </div>
+        </fieldset>
+        <p className="s2l-muted-copy">Việc tạo bản nháp có thể mất vài phút. Vui lòng chờ đến khi hoàn tất.</p>
         {error && !suggestion && <Alert tone="danger" role="alert">{error}</Alert>}
         <div className="cozy-form-actions" style={{ marginTop: 0 }}>
           <Button type="button" variant="primary" loading={busy === 'suggestion'} disabled={busy !== ''} onClick={() => { void requestSuggestion() }}>

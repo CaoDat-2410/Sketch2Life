@@ -394,12 +394,12 @@ function SampleRunForOccurrence({ id }: { id: string }) {
             {isOwnRun && run.run_state === "COMPLETED" && (
               <p className="s2l-note" role="status">Buổi này đã có video mẫu. Bấm "Chiếu cho lớp" để phát.</p>
             )}
-            {isOwnRun && (run.story_revision_no === null || !run.story) && (
+            {isOwnRun && (run.story_revision_no === null || !run.story) && (run.run_state === "SCRIPT_GENERATING" || waitingForFirstStory(run)) && (
               <p className="s2l-muted-copy">
                 {run.run_state === "SCRIPT_GENERATING" ? copy.generatingStory : waitingForFirstStory(run) ? copy.waitingStory : copy.firstStory}
               </p>
             )}
-            {isOwnRun && ["INPUT_PROCESSING", "STORY_GENERATING", "SCRIPT_GENERATING", "SCRIPT_GENERATION_UNKNOWN", "VIDEO_QUEUED", "VIDEO_GENERATING", "VIDEO_SAFETY_VALIDATING"].includes(run.run_state) && <TeacherRunWaiting text={stateLabel(run.run_state)} />}
+            {isOwnRun && (["STORY_GENERATING", "SCRIPT_GENERATING", "SCRIPT_GENERATION_UNKNOWN", "VIDEO_QUEUED", "VIDEO_GENERATING", "VIDEO_SAFETY_VALIDATING"].includes(run.run_state) || (run.run_state === "INPUT_PROCESSING" && ["QUEUED", "RUNNING"].includes(run.job_state ?? ""))) && <TeacherRunWaiting text={stateLabel(run.run_state)} />}
             <FormActionBar danger={destructiveAction}>
               {run.occurrence_id === id && (
                 <Link className="s2l-button" to={`/teacher/t07-video-presentation-confirmation?occurrence=${encodeURIComponent(id)}`}>Chiếu cho lớp</Link>

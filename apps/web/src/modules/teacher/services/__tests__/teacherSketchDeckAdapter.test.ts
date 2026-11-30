@@ -137,3 +137,9 @@ describe("Teacher Sketch Deck adapter", () => {
     expect(deck?.slides[0].steps[0].instruction).toBe("Draw tree part 1.");
   });
 });
+
+it("shows the persisted age band and knowledge without presenting the worker midpoint as an age", () => {
+  const deck = toTeacherSketchDeck(current(Array.from({ length: 4 }, (_, index) => step(index + 1)), { subject_knowledge: ["Fish live in water"] }));
+  expect(deck?.ageLabel).toBe("36\u201371 th\u00e1ng");
+  expect(deck?.slides.at(-1)).toMatchObject({ kind: "subject_exploration", bullets: ["Fish live in water"] });
+});

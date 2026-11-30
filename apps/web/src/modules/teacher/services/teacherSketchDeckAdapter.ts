@@ -4,6 +4,7 @@ import { parseProgressiveDrawing, type ProgressiveDrawing, type TeacherSketchDec
 // These are the same generic target months the backend uses for these lesson age bands.
 const WORKER_TARGET_MONTHS_BY_AGE_BAND: Readonly<Record<string, number>> = {
   "age-36-71-months-v1": 54,
+  "36-71": 54,
   "age-72-107-months-v1": 90,
   "age-108-120-months-v1": 114,
 };
@@ -93,5 +94,15 @@ export function toTeacherSketchDeck(
     });
   }
 
-  return slides.length ? { topic: revision.topic, ageMonths, slides } : null;
+  if (revision.subject_knowledge.length) {
+    slides.push({
+      slideIndex: slides.length + 1, kind: "subject_exploration", title: "Tìm hiểu chủ đề",
+      activityRef: null, bullets: revision.subject_knowledge, steps: [], goal: [], materials: [],
+      preparation: [], instructions: [], safetyNotes: [],
+    });
+  }
+  const ageLabel = revision.target_age_band === "36-71"
+    ? "36–71 tháng"
+    : revision.target_age_band.replace(/^age-(\d+)-(\d+)-months-v1$/, "$1–$2 tháng");
+  return slides.length ? { topic: revision.topic, ageMonths, ageLabel, slides } : null;
 }

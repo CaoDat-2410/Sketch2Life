@@ -47,6 +47,7 @@ type DeckSlide = Readonly<{
 export type TeacherSketchDeck = Readonly<{
   topic: string
   ageMonths: number
+  ageLabel?: string
   slides: DeckSlide[]
 }>
 
@@ -333,7 +334,7 @@ export function TeacherDeckPresentation({
         <section className={`w-full max-w-[min(100%,calc((100vh-13rem)*16/9))] overflow-hidden rounded-xl bg-white text-slate-950 shadow-2xl ${slide.kind === 'drawing_guide' ? 'teacher-deck-drawing-slide flex min-h-0 flex-1 flex-col sm:aspect-video sm:flex-none' : 'aspect-video'}`} style={slide.kind === 'drawing_guide' ? undefined : { aspectRatio: '16 / 9' }} aria-live="polite" aria-label={`Slide ${slideIndex + 1}: ${slide.title}`}>
           <div className="flex h-full flex-col p-[clamp(1rem,3.2vw,3.5rem)]">
             <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
-              <p className="text-[clamp(0.7rem,1.2vw,0.95rem)] font-bold uppercase tracking-[0.14em] text-blue-700">{deck.topic} · {deck.ageMonths} tháng</p>
+              <p className="text-[clamp(0.7rem,1.2vw,0.95rem)] font-bold uppercase tracking-[0.14em] text-blue-700">{deck.topic} · {deck.ageLabel ?? `${deck.ageMonths} tháng`}</p>
               <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">Bản nháp</span>
             </div>
             <h1 className="shrink-0 text-[clamp(1.5rem,3.1vw,3rem)] font-extrabold leading-tight tracking-tight">{slide.title}</h1>
@@ -424,7 +425,7 @@ export function TeacherDeckPresentation({
         </section>
 
         <nav className="flex max-w-full items-center gap-2 overflow-x-auto py-1" aria-label="Chọn slide">
-          {deck.slides.map((item, index) => <button key={item.slideIndex} type="button" onClick={() => selectSlide(index)} aria-current={index === slideIndex ? 'page' : undefined} aria-label={`Slide ${item.slideIndex}: ${item.title}`} className={`max-w-48 truncate rounded-lg border px-3 py-2 text-xs font-semibold ${index === slideIndex ? 'border-blue-400 bg-blue-500 text-white' : 'border-slate-600 text-slate-200 hover:bg-slate-800'}`}><span className="mr-1 opacity-70">{item.slideIndex}.</span>{item.title}</button>)}
+          {deck.slides.map((item, index) => <button key={item.slideIndex} type="button" onClick={() => selectSlide(index)} aria-current={index === slideIndex ? 'page' : undefined} aria-label={`Slide ${item.slideIndex}: ${item.title}`} className={`max-w-48 shrink-0 truncate rounded-lg border px-3 py-2 text-xs font-semibold ${index === slideIndex ? 'border-blue-400 bg-blue-500 text-white' : 'border-slate-600 text-slate-200 hover:bg-slate-800'}`}><span className="mr-1 opacity-70">{item.slideIndex}.</span>{item.title}</button>)}
         </nav>
       </main>
 

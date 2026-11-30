@@ -38,6 +38,8 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   const [drawing, setDrawing] = useState<File | null>(null);
   const [audio, setAudio] = useState<File | null>(null);
   const [idea, setIdea] = useState("");
+  const [drawingSubmitted, setDrawingSubmitted] = useState(false);
+  const [ideaSubmitted, setIdeaSubmitted] = useState(false);
   const [correction, setCorrection] = useState("");
   const [subjectDraft, setSubjectDraft] = useState<{ revision: number | null; value: string } | null>(null);
   const [kept, setKept] = useState<Record<string, boolean>>({});
@@ -86,6 +88,9 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   }, [actions.transcript, readTranscript, fail, pollVersion]);
 
   const subject = subjectDraft?.revision === run.understanding_revision ? subjectDraft.value : (run.candidate?.candidate_subject ?? "");
+  const lessonSubject = run.lesson_pin_snapshot?.drawing_subject?.trim();
+  const normalizeSubject = (value: string) => value.toLocaleLowerCase("vi").trim().replace(/^con\s+/, "");
+  const subjectMayDiffer = Boolean(lessonSubject && subject.trim() && normalizeSubject(lessonSubject) !== normalizeSubject(subject));
 
   function attempt(file: File, purpose: RunUploadPurpose) {
     let current = attempts.current[purpose];
@@ -158,7 +163,9 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
     const fileAttempt = attempt(drawing, "RUN_ARTWORK");
     await execute(["drawing", run.run_id, run.run_revision, fileAttempt.command], async (key) => {
       const { ref } = await upload(drawing, "RUN_ARTWORK");
-      return teacherRunApi.attachArtwork(run.run_id, ref, run.run_revision, key);
+      const result = await teacherRunApi.attachArtwork(run.run_id, ref, run.run_revision, key);
+      if (!("lifecycle" in result)) { setDrawing(null); setDrawingSubmitted(true); }
+      return result;
     });
   }
 
@@ -169,7 +176,10 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
     await execute(["idea", run.run_id, run.run_revision, text, fileAttempt?.command], async (key) => {
       const audioRef = audio ? (await upload(audio, "RUN_AUDIO")).ref : undefined;
       const result = await teacherRunApi.idea(run.run_id, { expected_run_revision: run.run_revision, ...(text ? { text } : {}), ...(audioRef ? { audio_ref: audioRef } : {}) }, key);
-      if (audioRef && !("lifecycle" in result)) setPollVersion((v) => v + 1);
+      if (!("lifecycle" in result)) {
+        if (audioRef) setPollVersion((v) => v + 1);
+        setIdea(""); setAudio(null); setIdeaSubmitted(true);
+      }
       return result;
     });
   }
@@ -234,7 +244,8 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
         {uploadFeedback.purpose === "RUN_ARTWORK" ? (uploadFeedback.state === "loading" ? "Đang tải ảnh lên." : uploadFeedback.state === "success" ? "Tải ảnh thành công." : "Tải ảnh thất bại.") : (uploadFeedback.state === "loading" ? "Đang tải tệp ghi âm lên." : uploadFeedback.state === "success" ? "Tải tệp ghi âm thành công." : "Tải tệp ghi âm thất bại.")}
         {uploadFeedback.state === "error" && <> {uploadFeedback.reason && <>{uploadFeedback.reason}. </>}Hãy chọn tệp và thử lại.</>}
       </p>}
-      {actions.artwork && (
+      {actions.artwork && drawingSubmitted && <p className="s2l-note">Đã gửi tranh. <button type="button" className="s2l-button" onClick={() => setDrawingSubmitted(false)}>Thay tranh</button></p>}
+      {actions.artwork && !drawingSubmitted && (
         <section className="cozy-form-section cozy-form-stack tp-run-section">
           <div className="tp-form-section-intro"><h3>1. Tải tranh vẽ của bé</h3></div>
           <div className="teacher-file-field">
@@ -252,7 +263,8 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
           </FormActionBar>
         </section>
       )}
-      {actions.idea && (
+      {actions.idea && ideaSubmitted && <p className="s2l-note">Đã gửi ý tưởng. <button type="button" className="s2l-button" onClick={() => setIdeaSubmitted(false)}>Gửi lại ý tưởng</button></p>}
+      {actions.idea && !ideaSubmitted && (
         <section className="cozy-form-section cozy-form-stack tp-run-section">
           <div className="tp-form-section-intro"><h3>2. Ý tưởng và ghi âm</h3></div>
           <div className="cozy-form-field">
@@ -317,6 +329,7 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
           <div className="cozy-form-field">
             <label className="cozy-form-label" htmlFor={subjectInputId}>{c.subject}</label>
             <input id={subjectInputId} className="cozy-input" value={subject} onChange={(e) => setSubjectDraft({ revision: run.understanding_revision, value: e.target.value })} />
+            {subjectMayDiffer && <p className="s2l-note" role="status">Chủ thể bức tranh có thể khác đối tượng vẽ trong giáo án ({lessonSubject}). Hãy kiểm tra trước khi xác nhận.</p>}
           </div>
           <p className="tp-field"><strong>{c.features}</strong><span>{run.candidate.visible_features.slice(0, 4).join(", ")}</span></p>
           {others.length > 0 && (

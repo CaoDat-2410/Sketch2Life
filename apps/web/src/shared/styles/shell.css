@@ -176,7 +176,7 @@ html[data-cozy="1"][data-portal] .s2l-password-form { display: grid; min-width: 
 }
 
 @media (max-width: 620px) {
-  html[data-cozy="1"] .s2l-toast { right: var(--s2l-space-4); }
+  html[data-cozy="1"] .s2l-toast { position: static; max-width: none; margin: var(--s2l-space-3) var(--s2l-space-4) 0; }
   html[data-cozy="1"][data-portal] .s2l-password-dialog { padding: var(--s2l-space-4); }
 }
 

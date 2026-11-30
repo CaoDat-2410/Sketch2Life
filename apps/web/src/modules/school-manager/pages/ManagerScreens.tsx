@@ -309,7 +309,7 @@ function ManagerApiReviewPage({ showToast }: { showToast: Toast }) {
             {content && <div className="manager-lesson-content">
               <div className="manager-content-block"><span>Chủ đề</span><p>{content.topic}</p></div>
               <div className="manager-content-block"><span>Mục tiêu</span><ul>{content.objectives.map((objective, index) => <li key={`${index}-${objective}`}>{objective}</li>)}</ul></div>
-              <div className="manager-content-block"><span>{content.drawing_subject}</span><p className="manager-preserve-lines">{content.drawing_steps_text}</p><p className="manager-preserve-lines">{content.subject_learning_notes}</p></div>
+              <div className="manager-content-block"><span>{content.drawing_subject}</span><h4>Các bước vẽ</h4><p className="manager-preserve-lines">{content.drawing_steps_text}</p><h4>Ghi chú kiến thức</h4><p className="manager-preserve-lines">{content.subject_learning_notes}</p></div>
               {content.activities.map((activity, index) => <article className="manager-activity-block" key={`${index}-${activity.title}`}><h3>Hoạt động {index + 1}: {activity.title}</h3><p><strong>Mục tiêu:</strong> {activity.objective}</p><p className="manager-preserve-lines"><strong>Hướng dẫn:</strong> {activity.instructions_text}</p>{activity.materials_text && <p><strong>Chuẩn bị:</strong> {activity.materials_text}</p>}{activity.safety_notes && <p className="manager-preserve-lines"><strong>An toàn:</strong> {activity.safety_notes}</p>}</article>)}
             </div>}
 

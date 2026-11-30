@@ -31,7 +31,7 @@ export function StatusBadge({
   const palette = tones[tone];
   return (
     <span data-tone={tone} className={cn(
-      "s2l-status-badge box-border inline-flex w-fit max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-cozy-pill border font-ui font-semibold leading-4",
+      "s2l-status-badge box-border inline-flex w-fit max-w-full shrink-0 items-center gap-1.5 whitespace-normal break-words rounded-cozy-pill border font-ui font-semibold leading-4",
       palette.badge,
       size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs",
       className,
