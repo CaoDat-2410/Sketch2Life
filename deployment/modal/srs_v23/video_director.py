@@ -17,10 +17,15 @@ from typing import Any
 
 import learning_story as ls
 
+ALLOWED_MOVES = ("enter", "cross", "stay", "go_to", "bob", "wag")
+# Animals cannot be painted as props or scenery; catch common invented animals even
+# when a semantic reviewer overlooks them. The reviewer covers other entities.
+_ANIMAL_VI = re.compile(r"\bcon\s+(cá|chó|mèo|chim|ong|bướm|vịt|thỏ|gà|ngựa|rùa)\b")
+
 QUESTIONS = ("new_claim", "age_unfit", "mismatch", "unsafe")
 _FLAGS = {"new_claim": "NEW_CLAIM", "age_unfit": "AGE", "mismatch": "PICTURE", "unsafe": "SAFETY"}
 _SHOWN = ("age_unfit", "mismatch")  # doubts left to the adult
-_DROPPED = ("new_claim", "unreviewed", "TEXT", "REPEAT", "META")  # the scene keeps only its facts
+_DROPPED = ("new_claim", "unreviewed", "TEXT", "REPEAT", "META", "PICTURE_ACTION")  # the scene keeps only its facts
 PLAIN_BACKGROUND = "A calm open crayon landscape under a pale blue sky with flat ground below."
 # Painted when the writer described no usable place: the scenery of the place the stage names.
 PLACE_SCENERY = {
@@ -43,6 +48,14 @@ _NOT_A_PLACE = re.compile(
 _ABOUT_THE_PICTURE = re.compile(
     r"\b(bức tranh|khung tranh|trong tranh|khỏi tranh|tờ giấy|trang giấy|mặt giấy|người xem|"
     r"mọi người|bạn nhỏ|chúc bé|hẹn gặp lại)\b"
+)
+# The renderer cannot change the drawing's pose, expression or grip.
+_UNDRAWABLE_ACTION = re.compile(
+    r"\b(?:nằm\s+(?:xuống|ngủ|nghỉ|yên|dài)|ngồi(?:\s+(?:xuống|dậy|yên))?"
+    r"|ngủ|thiếp đi|nhắm\s+(?:đôi\s+)?mắt|khép\s+(?:đôi\s+)?mắt"
+    r"|nhảy(?:\s+(?:lên|xuống|qua))?|cầm|nắm|ôm|giữ\s+(?:một|cái|chiếc|bông|quả)"
+    r"|chạm(?:\s+(?:vào|tới))?|húc|dụi|đẩy|(?:hít\s+)?ngửi(?!\s+bằng\b)|liếm|chơi\s+với"
+    r"|đá\s+(?:vào\s+)?(?:một|cái|quả|trái|chiếc|bóng))\b"
 )
 # Scenery and sky belong to the background: cut out and pasted they look like scraps of paper.
 _SCENERY = frozenset({
@@ -82,6 +95,8 @@ _PROBLEMS = {
     "META": "câu kể không được nói về bức tranh, khung tranh, tờ giấy hay người xem; kể việc sự "
     "vật làm ở nơi chốn của cảnh",
     "LONG": "câu kể quá dài; viết câu ngắn, tổng số tiếng không quá story_words",
+    "PICTURE_ENTITY": "Remove any animal that is not in the drawing.",
+    "PICTURE_ACTION": "Chỉ kể những gì nhìn thấy: không kể nằm, ngồi, ngủ, nhắm mắt, nhảy hoặc chạm, húc, ngửi, liếm, cầm, đá hay chơi với đồ vật; hình vẽ không đổi tư thế và không thể tiếp xúc đồ vật.",
     "unreviewed": "viết lại câu kể cho rõ và đơn giản",
 }
 
@@ -106,6 +121,10 @@ def _may_be_shown(text: str) -> bool:
     return bool(text) and not ls.has_banned_word(text) and not ls.foreign_letters(text)
 
 
+def _allowed_move(value: Any) -> str:
+    return value if isinstance(value, str) and value in ALLOWED_MOVES else "stay"
+
+
 def _scene_schema(free: int, room: int, most: int) -> dict[str, Any]:
     # A tight length limit cuts the sentence in the middle: the word budget is asked for in words.
     sentence = ls._string(most * ls.MAX_CHARS_PER_WORD, min(20, max(4, room // free) * 3))
@@ -116,6 +135,8 @@ def _scene_schema(free: int, room: int, most: int) -> dict[str, Any]:
             "size": {"type": "string", "enum": list(SIZES)},
         }
     )
+    stage = ls._stage_schema()
+    stage["properties"]["move"]["enum"] = list(ALLOWED_MOVES)
     return ls._object(
         {
             "title": ls._string(40),
@@ -123,7 +144,7 @@ def _scene_schema(free: int, room: int, most: int) -> dict[str, Any]:
             "key_term": ls._string(40),
             "background_en": ls._string(200, 8),
             "props": {"type": "array", "maxItems": MOST_PROPS, "items": prop},
-            "stage": ls._stage_schema(),
+            "stage": stage,
         }
     )
 
@@ -134,6 +155,7 @@ class _Plan:
     def __init__(self, data: Mapping[str, Any], facts: Sequence[Mapping[str, Any]]) -> None:
         self.data = data
         self.block = data["learning"]
+        self.observation = self.block.get("fact_source") == "OBSERVATION"
         self.subject = " ".join(str(data["confirmed_subject"]).split())
         self.assigned = ls.assign_facts(self.block["scene_count"], list(facts))
         self.numbers = list(range(1, self.block["scene_count"] + 1))
@@ -142,10 +164,10 @@ class _Plan:
         return [ls._sentence(fact["text"]) for fact in self.assigned[number - 1]]
 
     def free(self, number: int) -> int:
-        return max(1, SENTENCES_A_SCENE - len(self.assigned[number - 1]))
+        return SENTENCES_A_SCENE if self.observation else max(1, SENTENCES_A_SCENE - len(self.assigned[number - 1]))
 
     def room(self, number: int) -> int:
-        return self.block["max_words"] - sum(map(_count, self.facts_of(number)))
+        return self.block["max_words"] if self.observation else self.block["max_words"] - sum(map(_count, self.facts_of(number)))
 
     def written_of(self, number: int, scene: Mapping[str, Any]) -> list[str]:
         """The sentences of the story fields, without what the length limit cut off."""
@@ -174,7 +196,7 @@ class _Plan:
             words = set(ls._words(sentence))
             if self.about_the_picture(sentence):
                 continue
-            if sentence not in kept and not any(words <= said for said in known):
+            if sentence not in kept and (self.observation or not any(words <= said for said in known)):
                 kept.append(sentence)
         return kept
 
@@ -207,17 +229,38 @@ def _write(
         for n in numbers
     ]
     age = plan.data["child_age_months"]
+    lesson = {
+        key: plan.data[key]
+        for key in ("lesson_direction", "lesson_subject_learning_notes", "primary_activity")
+        if plan.data.get(key)
+    }
+    lesson_rule = (
+        "Follow the teacher's lesson direction and primary activity over invented story details. "
+        "Use lesson notes as context, not verified facts: state knowledge only from the assigned "
+        "facts, and keep the safety and age rules. Even if the teacher asks children questions, "
+        "write only statements, never questions, in the narration.\n"
+        if lesson else ""
+    )
     prompt = (
+        "Every thing named in each narration sentence must appear in the drawing, "
+        "the scene background, or its listed props; never invent another animal or object.\n"
         "Viết video kiến thức có một câu chuyện liền mạch, nhân vật chính là đúng sự vật trong "
         "tranh. Câu facts của mỗi cảnh được chèn nguyên văn trước lời kể: không viết lại chúng. "
         "Chỉ viết story_1… : câu kể nối tiếp về nhân vật, mỗi câu trọn ý và kết thúc bằng dấu "
         "chấm, tổng số tiếng không quá story_words, không nêu thêm kiến thức nào, không đặt câu "
         "hỏi, không lấy trẻ làm nhân vật. Gọi tên chủ thể ở ít nhất 3 cảnh.\n"
         "Truyện diễn ra ở nơi chốn thật: story không nhắc tới bức tranh, khung tranh, tờ giấy "
-        "hay người xem.\n"
+        "hay người xem. Không kể nhân vật nằm xuống, ngồi, ngủ, nhắm mắt, nhảy hay cầm đồ vật; "
+        "không kể chạm, húc, ngửi, liếm, cầm, đá hay chơi với đồ vật; chỉ tả những gì nhìn thấy. "
+        "Hình vẽ không đổi tư thế, nét mặt và không thể tiếp xúc đồ vật.\n"
         "Viết hoàn toàn bằng tiếng Việt. Trong truyện, sự vật sống dậy, đi chơi và làm việc: "
         "không lặp lại câu facts bằng lời khác, mỗi câu kể là một việc mới.\n"
-        "background_en: tiếng Anh, 8–20 từ, tả MỘT nơi chốn cụ thể hợp lời cảnh với 2–3 thứ "
+        + ("For OBSERVATION facts only: do not copy the fact sentences. Tell the visible details "
+           "naturally in the story, including every assigned key term. Do not assert unverified "
+           "knowledge. Use statements only. Show only actions the renderer can depict; do not "
+           "describe lying down or sleeping. These instructions override the verbatim-fact rule.\n"
+           if plan.observation else "")
+        + "background_en: tiếng Anh, 8–20 từ, tả MỘT nơi chốn cụ thể hợp lời cảnh với 2–3 thứ "
         "nhìn thấy được, ví dụ \"A sunny flower garden with a wooden fence and soft green "
         "hills.\"; không tả nét vẽ, giấy, màu nền hay khung; không người, không con vật, không "
         "chữ.\n"
@@ -229,10 +272,12 @@ def _write(
         "hay đậu lên thì đưa vào props và đừng tả nó trong background_en.\n"
         + ("own_words_en: tên tiếng Anh của chính sự vật trong tranh và các bộ phận của nó.\n"
            if titled else "")
+        + "Only use these moves: enter, cross, stay, go_to, bob, wag. Narration must describe only the selected move.\n"
         + "stage: chọn trong danh sách, khớp lời kể; hai cảnh liền nhau không giống hệt nhau. "
-        "move theo lời kể: đi, đến, bay lên thì chọn enter, cross, go_to, rise; chỉ chọn stay "
+        "move theo lời kể: đi, đến, bay lên thì chọn enter, cross, go_to, cross; chỉ chọn stay "
         "khi nhân vật nghỉ.\n"
         f"{ls._age_rules(age, script=True)}\n"
+        + lesson_rule
         + ls._data_block(
             {
                 "subject": plan.subject,
@@ -243,6 +288,7 @@ def _write(
                 "rewrite_instruction": plan.data.get("rewrite_instruction"),
                 "interest_tags": plan.block["interest_tags"],
                 "plan": asked,
+                **lesson,
             }
         )
     )
@@ -268,7 +314,15 @@ def _code_problems(plan: _Plan, number: int, scene: Mapping[str, Any]) -> list[s
     """What code alone can refuse in a written scene."""
 
     found = []
+    evidence = ls._normal(plan.subject + " " + " ".join(map(str, plan.data.get("visible_features") or [])))
+    narration = " ".join([*plan.facts_of(number), *plan.written_of(number, scene)])
+    if any(not re.search(r"\b" + re.escape(match.group(1)) + r"\b", evidence)
+           for match in _ANIMAL_VI.finditer(ls._normal(narration))):
+        found.append("PICTURE_ENTITY")
     sentences = plan.story_of(number, scene)
+    spoken = [*([] if plan.observation else plan.facts_of(number)), *sentences]
+    if _UNDRAWABLE_ACTION.search(ls._normal(" ".join(spoken))):
+        found.append("PICTURE_ACTION")
     person = bool(ls._PERSON_WORDS & set(ls._words(plan.subject)))
     written = plan.written_of(number, scene)
     if not sentences and written:
@@ -319,12 +373,14 @@ def review_scenes(
             {"subject": subject, "child_age_months": age_months, "scenes": list(shown)}
         )
     )
+    prompt += "\nFlag mismatch if any thing named in any story or fact sentence is absent from the drawn subject, its visible features, the background and props. An unpictured fish is a mismatch. Flag uncertainty as mismatch."
     answered = ls._load(generate_json(_REVIEWER, prompt, schema, REVIEW_LENGTH)).get("reviews")
     # A scene nobody looked at: its story is not told and the adult sees a doubt.
     flags = {n: ["unreviewed", "mismatch"] for n in numbers}
     for entry in answered if isinstance(answered, list) else []:
-        if isinstance(entry, dict) and entry.get("scene") in flags:
-            flags[entry["scene"]] = [name for name in QUESTIONS if entry.get(name) is True]
+        if (isinstance(entry, dict) and entry.get("scene") in flags
+                and all(type(entry.get(name)) is bool for name in QUESTIONS)):
+            flags[entry["scene"]] = [name for name in QUESTIONS if entry[name]]
     return flags
 
 
@@ -345,11 +401,15 @@ def _review(
                 prop.get("name_en")
                 for prop in _props(written[n], own, str(written[n].get("background_en") or ""))
             ],
-            "move": (written[n].get("stage") or {}).get("move"),
+            "move": _allowed_move((written[n].get("stage") or {}).get("move")),
         }
         for n in numbers
     ]
-    return review_scenes(plan.subject, plan.data["child_age_months"], shown, generate_json)
+    subject = plan.subject
+    features = plan.data.get("visible_features")
+    if isinstance(features, list):
+        subject += "; visible features: " + ", ".join(str(item) for item in features)
+    return review_scenes(subject, plan.data["child_age_months"], shown, generate_json)
 
 
 def _texts(value: Any, *, most: int, length: int) -> bool:
@@ -454,8 +514,13 @@ def _props(scene: Mapping[str, Any], own: set[str], background: str) -> list[dic
 
 
 def _narration(plan: _Plan, number: int, scene: Mapping[str, Any], *, facts_only: bool) -> str:
-    facts = plan.facts_of(number)
+    if plan.observation and facts_only:
+        raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
+    facts = [] if plan.observation else plan.facts_of(number)
     sentences = [*facts, *([] if facts_only else plan.story_of(number, scene))]
+    if plan.observation and any(ls._normal(fact) in ls._normal(" ".join(sentences))
+                                for fact in plan.facts_of(number)):
+        raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
     most = plan.block["max_words"]
     while len(sentences) > max(1, len(facts)) and _count(" ".join(sentences)) > most:
         sentences.pop()
@@ -480,7 +545,7 @@ def _named(plan: _Plan, narrations: list[str]) -> list[str]:
             break
         if names(line):
             continue
-        facts = plan.facts_of(index + 1)
+        facts = [] if plan.observation else plan.facts_of(index + 1)
         kept = [part for part in re.split(r"(?<=[.!…])\s+", line) if part]
         while len(kept) > len(facts) and _count(" ".join([*kept, said])) > plan.block["max_words"]:
             kept.pop()
@@ -496,6 +561,8 @@ def generate(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The story in the stored shape and its learning block with directions and review."""
 
+    if "?" in str(data["confirmed_subject"]) or any("?" in str(fact["text"]) for fact in facts):
+        raise ls.LearningStoryError("LEARNING_NARRATION_NOT_A_STATEMENT")
     plan = _Plan(data, facts)
     head, written = _write(plan, plan.numbers, generate_json, {}, titled=True)
     title = str(head.get("title") or "")
@@ -520,6 +587,12 @@ def generate(
             flags[n] = found
     if any("unsafe" in found for found in problems.values()):
         raise ls.LearningStoryError("LEARNING_UNSAFE")
+    if any({"mismatch", "unreviewed", "PICTURE_ENTITY"} & set(found) for found in problems.values()):
+        raise ls.LearningStoryError("LEARNING_VISUAL_MISMATCH")
+    if any("PICTURE_ACTION" in found and (plan.observation or _UNDRAWABLE_ACTION.search(
+        ls._normal(" ".join(plan.facts_of(n)))
+    )) for n, found in problems.items()):
+        raise ls.LearningStoryError("LEARNING_VISUAL_MISMATCH")
     narrations = _named(
         plan,
         [
@@ -537,7 +610,8 @@ def generate(
         background = scene.get("background_en")
         if "BACKGROUND" in problems.get(n, ()):
             background = PLACE_SCENERY.get(str(stage.get("place")), PLAIN_BACKGROUND)
-        move = stage.get("move") if stage.get("move") in ls.STAGE_LISTS["move"] else "stay"
+        move = _allowed_move(stage.get("move"))
+        stage = {**stage, "move": move}
         heading = str(scene.get("title") or "").strip()
         term = str(scene.get("key_term") or "").strip()
         scenes.append(

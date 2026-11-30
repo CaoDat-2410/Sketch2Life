@@ -39,7 +39,6 @@ from sketch2life.domain.layer_stage import SceneWords, plan_stages
 from sketch2life.infrastructure.story_video.layers.art import (
     SubjectArt,
     cut_subject,
-    paper_mask,
     window_around,
 )
 from sketch2life.infrastructure.story_video.layers.backdrop import Picture, backdrop_for
@@ -228,37 +227,47 @@ class LayersScenePreparation:
         box = boxes.get(main)
         if not drawing_png or box is None:
             raise VideoPipelineError("VIDEO_SCENE_PREPARE_INPUT_INVALID")
-        key = (drawing_sha256, tuple(box), main)
+        secondary = tuple(tuple(value) for name, value in sorted(boxes.items()) if name != main)
+        key = (drawing_sha256, tuple(box), main, secondary)
         with self._lock:
             if key not in self._kept:
                 if len(self._kept) >= _REMEMBERED:
                     self._kept.pop(next(iter(self._kept)))
                 self._kept[key] = self._made(
-                    drawing_png, drawing_sha256, tuple(box), labels.get(main, "")
+                    drawing_png, drawing_sha256, tuple(box), labels.get(main, ""), secondary
                 )
             return self._kept[key]
 
     def _made(
-        self, drawing_png: bytes, drawing_sha256: str, box: tuple, label: str
+        self, drawing_png: bytes, drawing_sha256: str, box: tuple, label: str,
+        secondary: tuple = (),
     ) -> tuple[LayerAssets, bytes]:
         try:
             with Image.open(io.BytesIO(drawing_png)) as opened:
                 drawing = opened.convert("RGB")
         except (OSError, ValueError):
             raise VideoPipelineError("VIDEO_SCENE_PREPARE_INPUT_INVALID") from None
+        from sketch2life.infrastructure.story_video.layers.art import (
+            clean_subject_mask, outlined_subject_mask, photo_paper_bounds, photo_subject_mask,
+        )
+
+        paper_bounds = photo_paper_bounds(drawing)
         left, top, right, bottom = (edge / _GRID for edge in box)
         spare_x, spare_y = (right - left) * _SPARE, (bottom - top) * _SPARE
-        region = drawing.crop(
-            (
-                round(max(0.0, left - spare_x) * drawing.width),
-                round(max(0.0, top - spare_y) * drawing.height),
-                round(min(1.0, right + spare_x) * drawing.width),
-                round(min(1.0, bottom + spare_y) * drawing.height),
-            )
+        crop = (
+            max(paper_bounds[0], round(max(0.0, left - spare_x) * drawing.width)),
+            max(paper_bounds[1], round(max(0.0, top - spare_y) * drawing.height)),
+            min(paper_bounds[2], round(min(1.0, right + spare_x) * drawing.width)),
+            min(paper_bounds[3], round(min(1.0, bottom + spare_y) * drawing.height)),
         )
+        if crop[2] <= crop[0] or crop[3] <= crop[1]:
+            crop = paper_bounds
+        region = drawing.crop(crop)
         if region.width < 8 or region.height < 8:
-            region = drawing
-        mask = paper_mask(region)
+            crop = paper_bounds
+            region = drawing.crop(crop)
+        mask = clean_subject_mask(photo_subject_mask(region), crop, drawing.size, box, secondary, _GRID)
+        mask = outlined_subject_mask(region, mask)
         art = cut_subject(region, mask)
         frame = (0, 0, *region.size) if art.whole_card else mask.getbbox()
         recipe = find_recipe([label]) if label else None

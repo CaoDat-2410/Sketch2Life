@@ -11,10 +11,16 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
 from sketch2life.application.video_pipeline.age_profile import FPS
+from sketch2life.application.video_pipeline.caption_plan import (
+    MAX_LINE_CHARS,
+    MAX_LINES,
+    wrap_caption,
+)
 from sketch2life.application.video_pipeline.ports import AssembleJob, VideoPipelineError
 
 WIDTH: Final = 1280
@@ -44,17 +50,33 @@ def _filter_path(path: Path | str) -> str:
 
 class FfmpegAssembler:
     def __init__(
-        self, *, executable: str = "ffmpeg", runner: Runner = subprocess_runner, label_font: str = LABEL_FONT
+        self, *, executable: str = "ffmpeg", runner: Runner = subprocess_runner,
+        label_font: str = LABEL_FONT, subtitle_font: str = LABEL_FONT,
     ) -> None:
         self._exe = executable
         self._run = runner
         self._font = label_font
+        self._subtitle_font = subtitle_font
 
     def assemble(self, job: AssembleJob) -> bytes:
         plan = job.plan
         clips = {clip.scene_index: clip for clip in job.clips}
         if [scene.index for scene in plan.scenes] != sorted(clips):
             raise VideoPipelineError("VIDEO_ASSEMBLE_CLIPS_INCOMPLETE")
+        if not Path(self._subtitle_font).is_file():
+            raise VideoPipelineError("VIDEO_ASSEMBLE_SUBTITLE_FONT_MISSING")
+        if not job.cues or any(
+            not any(cue.start_ms <= chunk.start_ms < cue.end_ms for cue in job.cues)
+            for chunk in job.chunks
+        ):
+            raise VideoPipelineError("VIDEO_ASSEMBLE_CUES_MISSING")
+        if any(
+            not cue.text.strip() or cue.start_ms < 0 or cue.end_ms <= cue.start_ms
+            or cue.end_ms > plan.total_ms or len(wrap_caption(cue.text)) > MAX_LINES
+            or any(len(line) > MAX_LINE_CHARS for line in wrap_caption(cue.text))
+            for cue in job.cues
+        ):
+            raise VideoPipelineError("VIDEO_ASSEMBLE_CUES_INVALID")
         with tempfile.TemporaryDirectory(prefix="s2l-assemble-") as directory:
             work = Path(directory)
             normalised: list[Path] = []
@@ -67,18 +89,20 @@ class FfmpegAssembler:
                 and not job.part_labels.get(scene.index)
                 for scene in plan.scenes
             )
-            for scene in plan.scenes:
+            def render_scene(scene):
                 if as_they_are:
                     target = work / f"scene-{scene.index}.mp4"
                     target.write_bytes(clips[scene.index].video)
-                    normalised.append(target)
-                    continue
+                    return target
                 source = work / f"clip-{scene.index}.mp4"
                 source.write_bytes(clips[scene.index].video)
                 target = work / f"scene-{scene.index}.mp4"
                 label = self._label_filter(work, scene.index, job.part_labels.get(scene.index))
                 self._run(self._scene_command(source, target, scene.target_frames, scene.hold_frames, label))
-                normalised.append(target)
+                return target
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                normalised = list(pool.map(render_scene, plan.scenes))
             listing = work / "scenes.txt"
             listing.write_text("".join(f"file '{path.name}'\n" for path in normalised), encoding="utf-8")
             silent = work / "silent.mp4"
@@ -114,15 +138,27 @@ class FfmpegAssembler:
         if hold > 0:
             filters.append(f"tpad=stop_mode=clone:stop={hold}")
         return [
-            self._exe, "-y", "-i", str(source), "-an", "-vf", ",".join(filters),
+            self._exe, "-y", "-threads", "2", "-filter_threads", "1", "-i", str(source), "-an", "-vf", ",".join(filters),
             "-frames:v", str(frames + max(hold, 0)), "-r", str(FPS),
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", str(target),
+            "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "18", "-pix_fmt", "yuv420p", str(target),
         ]
 
     def _mux_command(self, work: Path, silent: Path, output: Path, job: AssembleJob, total_frames: int) -> list[str]:
         total_seconds = f"{total_frames / FPS:.3f}"
-        command = [self._exe, "-y", "-i", str(silent)]
-        graph: list[str] = []
+        subtitles = []
+        for index, cue in enumerate(job.cues):
+            path = work / f"subtitle-{index}.txt"
+            path.write_text("\n".join(wrap_caption(cue.text)), encoding="utf-8")
+            subtitles.append(
+                f"drawtext=fontfile='{_filter_path(self._subtitle_font)}':"
+                f"textfile='{_filter_path(path)}':expansion=none:"
+                "fontsize=42:fontcolor=white:borderw=2:bordercolor=black:"
+                "box=1:boxcolor=black@0.75:boxborderw=12:line_spacing=8:"
+                "x=(w-text_w)/2:y=h-text_h-48:"
+                f"enable='gte(t,{cue.start_ms / 1000:.3f})*lt(t,{cue.end_ms / 1000:.3f})'"
+            )
+        command = [self._exe, "-y", "-threads", "2", "-filter_complex_threads", "1", "-i", str(silent)]
+        graph: list[str] = ["[0:v]" + ",".join(subtitles) + "[vout]"]
         labels: list[str] = []
         for index, chunk in enumerate(job.chunks):
             path = work / f"chunk-{index}.wav"
@@ -142,11 +178,12 @@ class FfmpegAssembler:
                 "".join(labels) + f"amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
                 f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,apad=whole_dur={total_seconds}[aout]"
             )
-            command += ["-filter_complex", ";".join(graph), "-map", "0:v", "-map", "[aout]"]
+            command += ["-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]"]
         else:
             raise VideoPipelineError("VIDEO_ASSEMBLE_NO_NARRATION")
         command += [
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ar", str(SAMPLE_RATE), "-ac", "1",
+            "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k", "-ar", str(SAMPLE_RATE), "-ac", "1",
             "-t", total_seconds, "-movflags", "+faststart", str(output),
         ]
         return command

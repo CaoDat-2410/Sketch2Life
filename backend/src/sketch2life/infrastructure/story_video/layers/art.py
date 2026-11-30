@@ -76,6 +76,109 @@ def paper_mask(drawing: Image.Image) -> Image.Image:
     return filled.point(lambda value: 0 if value == 128 else 255)
 
 
+def photo_paper_bounds(drawing: Image.Image) -> tuple[int, int, int, int]:
+    """Find a large light paper region in a photograph, conservatively falling back to the image."""
+    from sketch2life.infrastructure.story_video.layers.cutout import components
+
+    sample = drawing.convert("RGB")
+    sample.thumbnail((400, 400))
+    mask = Image.new("L", sample.size)
+    mask.putdata([255 if min(pixel) >= 145 and max(pixel) - min(pixel) < 55 else 0
+                  for pixel in sample.getdata()])
+    mask = mask.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.MinFilter(7))
+    found = components(mask)
+    if not found:
+        return (0, 0, *drawing.size)
+    largest = max(found, key=lambda part: part.area)
+    if largest.area < sample.width * sample.height * 0.3:
+        return (0, 0, *drawing.size)
+    x1, y1, x2, y2 = largest.box
+    return (round(x1 * drawing.width / sample.width), round(y1 * drawing.height / sample.height),
+            round(x2 * drawing.width / sample.width), round(y2 * drawing.height / sample.height))
+
+
+def photo_subject_mask(drawing: Image.Image) -> Image.Image:
+    """Separate marks from slowly varying paper illumination before filling outlines."""
+    picture = drawing.convert("RGB")
+    background = picture.filter(ImageFilter.GaussianBlur(max(8, min(picture.size) // 25)))
+    differences = ImageChops.difference(picture, background).split()
+    contrast = ImageChops.lighter(ImageChops.lighter(*differences[:2]), differences[2])
+    ink = contrast.point(lambda value: 255 if value > 40 else 0)
+    ink = ink.filter(ImageFilter.MaxFilter(_CLOSE_SIZE)).filter(ImageFilter.MinFilter(_CLOSE_SIZE))
+    framed = Image.new("L", (picture.width + 2, picture.height + 2), 0)
+    framed.paste(ink, (1, 1))
+    ImageDraw.floodfill(framed, (0, 0), 128)
+    return framed.crop((1, 1, picture.width + 1, picture.height + 1)).point(
+        lambda value: 0 if value == 128 else 255
+    )
+
+
+def outlined_subject_mask(drawing: Image.Image, fallback: Image.Image) -> Image.Image:
+    """Prefer a substantial connected dark outline when it encloses a subject.
+
+    Coloured or open drawings without a strong outline retain the existing fallback.
+    """
+    from sketch2life.infrastructure.story_video.layers.cutout import _labelled, _measured, _painted
+
+    sample = drawing.convert("RGB")
+    sample.thumbnail((800, 800))
+    ink = Image.new("L", sample.size)
+    ink.putdata([
+        255 if (pixel[0] * 299 + pixel[1] * 587 + pixel[2] * 114 < 115_000
+                and pixel[1] <= max(pixel[0], pixel[2]) * 1.2) else 0
+        for pixel in sample.getdata()
+    ])
+    # Limit closing so nearby legs and paper edges do not become one shape.
+    # Scale for small drawings, with a cap for large photographs.
+    close = min(25, max(7, round(max(sample.size) * 0.03) | 1))
+    ink = ink.filter(ImageFilter.MaxFilter(close)).filter(ImageFilter.MinFilter(close))
+    framed = Image.new("L", (sample.width + 2, sample.height + 2))
+    framed.paste(ink, (1, 1))
+    ImageDraw.floodfill(framed, (0, 0), 128)
+    filled = framed.crop((1, 1, sample.width + 1, sample.height + 1)).point(
+        lambda value: 0 if value == 128 else 255
+    )
+    pieces = _labelled(filled)
+    if not pieces:
+        return fallback
+    largest = max(pieces, key=lambda runs: _measured(runs).area)
+    part = _measured(largest)
+    fallback_area = sum(fallback.histogram()[128:]) * sample.width * sample.height / (
+        fallback.width * fallback.height
+    )
+    if part.area < sample.width * sample.height * 0.05 or part.area < fallback_area * 0.35:
+        return fallback
+    return _painted(sample.size, largest).resize(drawing.size, Image.Resampling.NEAREST)
+
+
+def clean_subject_mask(mask: Image.Image, crop: tuple[int, int, int, int],
+                       size: tuple[int, int], main: tuple, secondary: tuple,
+                       grid: int) -> Image.Image:
+    """Remove secondary boxes outside the main box and slender border components."""
+    from sketch2life.infrastructure.story_video.layers.cutout import _labelled, _measured, _painted
+
+    result = mask.copy()
+    remove = ImageDraw.Draw(result)
+    main_px = tuple(round(v * size[i % 2] / grid) for i, v in enumerate(main))
+    for box in secondary:
+        x1, y1, x2, y2 = (round(v * size[i % 2] / grid) for i, v in enumerate(box))
+        # Subtract only the parts of the secondary rectangle outside the main rectangle.
+        for rect in ((x1, y1, x2, min(y2, main_px[1])),
+                     (x1, max(y1, main_px[3]), x2, y2),
+                     (x1, max(y1, main_px[1]), min(x2, main_px[0]), min(y2, main_px[3])),
+                     (max(x1, main_px[2]), max(y1, main_px[1]), x2, min(y2, main_px[3]))):
+            a, b, c, d = rect
+            if c > a and d > b:
+                remove.rectangle((a - crop[0], b - crop[1], c - crop[0] - 1, d - crop[1] - 1), fill=0)
+    for runs in _labelled(result):
+        part = _measured(runs)
+        x1, y1, x2, y2 = part.box
+        w, h = x2 - x1, y2 - y1
+        if (x1 == 0 or y1 == 0 or x2 == result.width or y2 == result.height) and min(w, h) < max(w, h) * 0.12:
+            result = ImageChops.subtract(result, _painted(result.size, runs))
+    return result
+
+
 def window_around(
     box: tuple[int, int, int, int] | None, size: tuple[int, int]
 ) -> tuple[int, int, int, int]:

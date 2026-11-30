@@ -37,7 +37,7 @@ STAGE_LISTS = {
     "light": ("day", "evening", "night"),
     "view": ("wide", "medium", "close"),
     "things": ("flower", "hive", "branch", "tree", "nest", "house", "rock", "bush"),
-    "move": ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend"),
+    "move": ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend", "bob", "wag"),
 }
 _MOST_THINGS = 2
 _CLASSIFIERS = frozenset({"con", "chiếc", "cái"})
@@ -378,6 +378,10 @@ def _choose_facts(
 def _draft_facts(data: Mapping[str, Any], block: Mapping[str, Any], generate_json: GenerateJson) -> list[dict[str, Any]]:
     count = block["fact_count"] + 2
     for attempt in range(1, DRAFT_ATTEMPTS + 1):
+        # Lesson notes about another subject (a dog drawn in a fish lesson) leave no usable fact, so the
+        # last draft falls back to general knowledge about the drawing.
+        if attempt == DRAFT_ATTEMPTS and data.get("lesson_subject_learning_notes"):
+            data = {**data, "lesson_subject_learning_notes": None}
         prompt = _facts_prompt(data, block)
         candidates = _load(generate_json(_WRITER, prompt, _facts_schema(count), 1_600)).get("facts")
         if not isinstance(candidates, list):

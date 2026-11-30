@@ -189,13 +189,26 @@ def test_a_scene_ends_soon_after_its_voice_when_the_renderer_can_make_any_length
     for job, scene in zip(jobs, result.plan.scenes, strict=True):
         spoken_until = max(beat.end_ms for beat in job.beats)
         assert scene.hold_frames == 0 and 6_000 <= scene.duration_ms <= 10_000
-        assert 1_400 <= scene.duration_ms - spoken_until <= 2_500
-        assert all(line.start_ms == scene.start_ms + 400 for line in scene.lines)
+        assert 200 <= scene.duration_ms - spoken_until <= 1_000
+        assert all(line.start_ms == scene.start_ms + 100 for line in scene.lines)
     assert result.plan.total_frames == sum(scene.target_frames for scene in result.plan.scenes)
     assert all(
         later.start_frame == earlier.start_frame + earlier.target_frames
         for earlier, later in zip(result.plan.scenes, result.plan.scenes[1:], strict=False)
     )
+
+
+def test_synthetic_fitted_narration_keeps_silence_below_a_quarter() -> None:
+    assembler = _Assembler()
+    result = VideoPipeline(
+        timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=_Fits(),
+        narration=_Narration(), assembler=assembler, validator=_Validator(),
+    ).run(voiced(learning_source(), 5))
+
+    chunks = assembler.job.chunks
+    assert 1 - sum(chunk.duration_ms for chunk in chunks) / result.plan.total_ms < 0.25
+    assert all(any(cue.start_ms <= chunk.start_ms and cue.end_ms >= chunk.start_ms + chunk.duration_ms
+                   for cue in result.cues) for chunk in chunks)
 
 
 def test_short_voices_still_give_a_video_of_thirty_seconds_and_six_second_scenes() -> None:
@@ -206,7 +219,7 @@ def test_short_voices_still_give_a_video_of_thirty_seconds_and_six_second_scenes
 
 
 def test_a_long_voice_lengthens_its_scene() -> None:
-    jobs, result = fitted(voiced(learning_source(), 7), _Narration(seconds_per_letter=0.12))
+    jobs, result = fitted(voiced(learning_source(), 7), _Narration(seconds_per_letter=0.14))
 
     assert all(scene.duration_ms > 10_000 for scene in result.plan.scenes)
     assert all(job.scene.target_frames * 1000 / 24 - max(b.end_ms for b in job.beats) <= 2_500

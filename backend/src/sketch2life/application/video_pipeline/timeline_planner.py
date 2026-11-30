@@ -23,7 +23,7 @@ from sketch2life.application.video_pipeline.story_timeline import (
     parse_timeline,
 )
 
-LEAD_IN_MS: Final = 400
+LEAD_IN_MS: Final = 100
 VOICE_GAP_MS: Final = 300
 TAIL_MS: Final = 300
 MIN_LINE_MS: Final = 1_200

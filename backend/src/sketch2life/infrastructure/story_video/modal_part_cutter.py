@@ -24,7 +24,7 @@ FUNCTION_NAME: Final = "cut-drawing-parts"
 CHAIN: Final = ("sam3_box", "sam2_box", "sam3_text")  # tried in this order
 ROUTES: Final = ("sam3_text", "sam3_box", "sam2_box", "agree", "chain")
 # The worker's GPU can be many minutes away; without an answer the subject moves whole.
-TIMEOUT_SECONDS: Final = 90.0
+TIMEOUT_SECONDS: Final = 20.0
 FAILED: Final = "VIDEO_PARTS_CUT_FAILED"
 _SCORED: Final = "sam3_text"  # the route whose masks are kept by their score
 
@@ -139,7 +139,7 @@ class ModalPartCutter:
                 except TimeoutError:
                     if time.monotonic() >= deadline:
                         raise VideoPipelineError(FAILED) from None
-                    self._sleep(3.0)
+                    self._sleep(min(3.0, max(0.0, deadline - time.monotonic())))
         finally:
             if not answered:
                 give_up(call)

@@ -14,8 +14,8 @@ MODAL_DIR = Path(__file__).resolve().parents[1]
 if str(MODAL_DIR) not in sys.path:
     sys.path.insert(0, str(MODAL_DIR))
 
-import learning_story  # noqa: E402
-import video_director  # noqa: E402
+import learning_story
+import video_director
 
 FACTS = [
     {"id": "f1", "kind": "WHAT_IT_IS", "part": None, "text": "Con ong là một loài côn trùng.",
@@ -116,7 +116,7 @@ def test_the_facts_are_placed_word_for_word_and_the_story_follows() -> None:
     for fact in FACTS:
         assert sum(fact["text"] in line for line in spoken) == 1
     assert all(len(line.split()) <= 25 for line in spoken)
-    assert [item["fact_id"] for item in learning["scenes"]][0] == "f1"
+    assert learning["scenes"][0]["fact_id"] == "f1"
     assert learning["fact_source"] == "CHECKED"
 
 
@@ -131,6 +131,32 @@ def test_the_writer_is_not_asked_to_write_the_facts() -> None:
     ]
     assert two_facts, "a scene with two facts asks for one story sentence"
     assert all("narration" not in item["properties"] for item in wanted.values())
+
+
+def test_director_uses_lesson_activity_and_rewrite_without_promoting_notes_to_facts() -> None:
+    request = data()
+    request.update({
+        "lesson_direction": "Follow the garden journey.",
+        "lesson_subject_learning_notes": "Unverified lesson note.",
+        "primary_activity": {"title": "Observe flowers", "objective": "Notice colors"},
+        "rewrite_instruction": "Keep the ending gentle.",
+    })
+    assert learning_story.request_valid(request["learning"])
+    model = Model({1: ["new_claim"]})
+    learning_story.generate_learning_story(request, model)
+    writers = [prompt for _system, prompt, schema in model.calls if "scenes" in schema["properties"]]
+    assert len(writers) >= 2
+    for prompt in writers:
+        for value in ("Follow the garden journey.", "Unverified lesson note.",
+                      "Observe flowers", "Notice colors", "Keep the ending gentle."):
+            assert value in prompt
+        assert "not verified facts" in prompt
+
+
+def test_parent_prompt_without_lesson_inputs_has_no_lesson_directive() -> None:
+    model = Model()
+    run(model)
+    assert "Follow the teacher's lesson" not in model.calls[0][1]
 
 
 def test_every_scene_carries_its_picture_direction() -> None:
@@ -191,13 +217,8 @@ def test_a_claim_that_stays_leaves_the_scene_with_only_its_facts() -> None:
 def test_a_story_the_reviewer_never_answered_about_is_not_told(reviews) -> None:
     model = Model(*reviews)
 
-    story, learning = run(model)
-
-    second = narrations(story)[1]
-    told = [fact["text"] for fact in FACTS if fact["text"] in second]
-    assert told and second == " ".join(told)
-    assert learning["review"] == {"scenes": [{"scene_index": 2, "flags": ["PICTURE"]}]}
-
+    with pytest.raises(learning_story.LearningStoryError, match="LEARNING_VISUAL_MISMATCH"):
+        run(model)
 
 def test_something_unsafe_that_was_never_looked_at_again_still_stops_the_story() -> None:
     model = Model({2: ["unsafe"]}, {2: ["no answer"]}, {2: ["no answer"]})
@@ -219,10 +240,8 @@ def test_a_picture_or_age_doubt_that_stays_is_shown_to_the_adult() -> None:
     flagged = {3: ["mismatch", "age_unfit"]}
     model = Model(flagged, flagged, flagged)
 
-    _story, learning = run(model)
-
-    assert learning["review"] == {"scenes": [{"scene_index": 3, "flags": ["AGE", "PICTURE"]}]}
-
+    with pytest.raises(learning_story.LearningStoryError, match="LEARNING_VISUAL_MISMATCH"):
+        run(model)
 
 def test_something_unsafe_that_stays_stops_the_story() -> None:
     flagged = {1: ["unsafe"]}
@@ -332,7 +351,7 @@ def test_the_review_can_be_asked_about_given_scenes() -> None:
             {"scene": 1, "flags": []}, {"scene": 2, "flags": ["new_claim", "mismatch"]},
         ],
     }
-    system, prompt, _schema = model.calls[0]
+    _system, prompt, _schema = model.calls[0]
     assert "Con ong vui bay." in prompt and "new_claim" in prompt
 
 
@@ -590,6 +609,54 @@ def test_a_small_thing_named_with_a_scenery_word_stays(name) -> None:
 
 # ---------------------------------------------------------------- talk about the picture
 @pytest.mark.parametrize("sentence", [
+    "Con chó nằm xuống và nhắm mắt.",
+    "Con chó ngồi xuống.",
+    "Con chó ngủ ngon.",
+    "Con chó nhảy lên.",
+    "Con chó cầm một bông hoa.",
+    "Con chó khép đôi mắt.",
+])
+def test_unsupported_pose_and_actions_are_rewritten(sentence) -> None:
+    broken = {2: {"story_1": sentence, "story_2": "", "story_3": ""}}
+    model = Model(writes=[broken])
+
+    story, _learning = run(model)
+
+    assert sentence not in narrations(story)[1]
+    assert len(model.writers()) > 1
+    assert video_director._PROBLEMS["PICTURE_ACTION"] in model.calls[2][1]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Con chó dùng mũi húc quả bóng.",
+    "Con chó chạm vào quả bóng.",
+    "Con chó ngửi bông hoa.",
+    "Con chó liếm quả bóng.",
+    "Con chó cầm quả bóng.",
+    "Con chó đá quả bóng.",
+    "Con chó chơi với quả bóng.",
+])
+def test_prop_contact_is_rewritten_as_visible_action(sentence) -> None:
+    model = Model(writes=[{2: {"story_1": sentence, "story_2": "", "story_3": ""}}])
+
+    story, _learning = run(model)
+
+    assert sentence not in narrations(story)[1]
+    assert len(model.writers()) > 1
+    assert video_director._PROBLEMS["PICTURE_ACTION"] in model.calls[2][1]
+
+
+def test_supported_walking_does_not_trigger_pose_check() -> None:
+    plan = video_director._Plan(
+        {"confirmed_subject": "con chó", "visible_features": [],
+         "learning": {"scene_count": 1, "max_words": 25, "fact_source": "OBSERVATION"}},
+        [{"text": "Con chó có bốn chân.", "key_terms": []}],
+    )
+    scene = {"story_1": "Con chó đi trong vườn.", "background_en": "A calm garden with green grass."}
+    assert "PICTURE_ACTION" not in video_director._code_problems(plan, 1, scene)
+
+
+@pytest.mark.parametrize("sentence", [
     "Con ong bay về phía bức tranh.",
     "Nó đậu xuống khung tranh cũ.",
     "Con ong ngủ ngon trong tranh.",
@@ -646,3 +713,45 @@ def test_the_writer_is_told_that_props_are_not_things_of_the_background() -> Non
     run(model)
 
     assert "props không lặp lại thứ đã tả trong background_en" in model.calls[0][1]
+
+
+@pytest.mark.parametrize("field", ["lesson_direction", "lesson_subject_learning_notes", "primary_activity"])
+def test_lesson_questions_are_context_for_statement_narration(field: str) -> None:
+    request = data()
+    request[field] = {"title": "What can you see?"} if field == "primary_activity" else "What can you see?"
+    model = Model()
+
+    story, _learning = learning_story.generate_learning_story(request, model)
+
+    assert "What can you see?" in model.calls[0][1]
+    assert "write only statements, never questions" in model.calls[0][1]
+    assert all("?" not in line and line.endswith((".", "!")) for line in narrations(story))
+
+
+@pytest.mark.parametrize("source", ["fact", "subject"])
+def test_question_in_verbatim_input_is_rejected_before_writing(source: str) -> None:
+    request = data()
+    facts = [dict(fact) for fact in FACTS]
+    if source == "fact":
+        facts[0]["text"] = "A question?"
+    else:
+        request["confirmed_subject"] = "question?"
+    model = Model()
+
+    with pytest.raises(learning_story.LearningStoryError, match="LEARNING_NARRATION_NOT_A_STATEMENT"):
+        video_director.generate(request, facts, model)
+    assert not model.calls
+
+
+def test_each_observation_passes_the_actual_script_statement_check() -> None:
+    from sketch2life.application.services.story_knowledge import observation_facts
+
+    facts = observation_facts("con ong", [f"part {n}" for n in range(8)], count=9)
+    facts += observation_facts("con ong", [], count=5)
+    for fact in facts:
+        scene = {"title": "Canh", "narration": f"{fact['text']} Con ong vui bay.",
+                 "key_term": "ong", "action_en": "fly", "setting_en": "garden"}
+        assert learning_story.check_script(
+            {"title": "Ong", "scenes": [scene] * 3}, [[fact]] * 3,
+            subject="con ong", max_words=30,
+        ) is None

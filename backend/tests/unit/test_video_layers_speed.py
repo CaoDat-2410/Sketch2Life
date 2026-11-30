@@ -11,9 +11,10 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from test_ffmpeg_assembler import _plan, _Runner
+from test_ffmpeg_assembler import TEST_FONT, _plan, _Runner
 from test_video_layers_engine import Cutter, Reader, prepared, scene
 
+from sketch2life.application.video_pipeline.caption_plan import Cue
 from sketch2life.application.video_pipeline.ports import (
     AssembleJob,
     PlacedChunk,
@@ -167,7 +168,8 @@ def _final_job(plan, *, changed: dict[int, SceneClip] | None = None, labels=None
     ]
     clips = [(changed or {}).get(clip.scene_index, clip) for clip in clips]
     return AssembleJob(
-        plan=plan, clips=clips, chunks=[PlacedChunk(500, b"RIFFwav", 40, 30, 2_000)], cues=[],
+        plan=plan, clips=clips, chunks=[PlacedChunk(500, b"RIFFwav", 40, 30, 2_000)],
+        cues=[Cue(0, 3000, "Hello", "narration")],
         part_labels=labels or {},
     )
 
@@ -183,10 +185,12 @@ class _Kept(_Runner):
         super().__call__(command)
 
 
-def test_final_clips_are_joined_as_they_are() -> None:
+def test_final_clips_are_joined_as_they_are(tmp_path) -> None:
     plan, runner = _plan(), _Kept()
+    font = tmp_path / "font.ttf"
+    font.write_bytes(b"font")
 
-    FfmpegAssembler(runner=runner).assemble(_final_job(plan))
+    FfmpegAssembler(runner=runner, subtitle_font=str(font)).assemble(_final_job(plan))
 
     assert len(runner.commands) == 2  # the join and the sound
     assert runner.joined == [f"clip-{item.index}".encode() for item in plan.scenes]
@@ -212,13 +216,16 @@ def test_one_clip_that_needs_work_sends_every_clip_through_the_encoder(reason, t
         job = replace(job, clips=[replace(clip, frames=item.target_frames) for clip, item
                                   in zip(job.clips, plan.scenes, strict=True)])
 
-    FfmpegAssembler(runner=runner, label_font=str(font)).assemble(job)
+    FfmpegAssembler(runner=runner, label_font=str(font), subtitle_font=str(font)).assemble(job)
 
     assert len(runner.commands) == len(plan.scenes) + 2
 
 
 def test_a_real_video_is_joined_from_final_clips(layers) -> None:
     executable = _ffmpeg()
+    font = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    if not font.is_file():
+        font = TEST_FONT
     renderer = LayersSceneRenderer(encode=partial(encode_mp4, executable=executable))
     plan = _plan()
     cut = replace(
@@ -233,8 +240,9 @@ def test_a_real_video_is_joined_from_final_clips(layers) -> None:
     )
     from test_video_pipeline_orchestrator import _wav
 
-    video = FfmpegAssembler(executable=executable).assemble(
-        AssembleJob(plan=cut, clips=clips, chunks=[PlacedChunk(100, _wav(0.4), 50, 50, 400)], cues=[])
+    video = FfmpegAssembler(executable=executable, subtitle_font=str(font)).assemble(
+        AssembleJob(plan=cut, clips=clips, chunks=[PlacedChunk(100, _wav(0.4), 50, 50, 400)],
+                    cues=[Cue(0, 1000, "Hello", "narration")])
     )
 
     assert video[4:8] == b"ftyp" and _frames_of(video, executable) == 36

@@ -188,9 +188,9 @@ def test_the_painted_background_and_prop_are_drawn_behind_the_child_drawing() ->
 
     assert result.background == "AI"
     assert shown.getpixel((5, 5)) == GREEN
-    colours = shown.crop((0, 200, 420, 600)).getcolors(maxcolors=420 * 400)
+    colours = shown.crop((860, 200, 1280, 600)).getcolors(maxcolors=420 * 400)
     red = sum(count for count, pixel in colours if pixel == RED)
-    assert red > 2_000, "the prop stands on the left"
+    assert red > 2_000, "the prop stands opposite the subject"
 
 
 def test_a_scene_without_a_direction_or_a_painter_keeps_its_drawn_place() -> None:

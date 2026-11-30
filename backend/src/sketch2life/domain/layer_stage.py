@@ -20,7 +20,7 @@ from sketch2life.domain.layer_places import PLACES
 LIGHTS: Final = ("day", "evening", "night")
 VIEWS: Final = ("wide", "medium", "close")
 THINGS: Final = ("flower", "hive", "branch", "tree", "nest", "house", "rock", "bush")
-ACTIONS: Final = ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend")
+ACTIONS: Final = ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend", "bob", "wag")
 _MOST_THINGS: Final = 2
 _WATERS: Final = ("water", "pond")
 _HIVE_DWELLERS: Final = ("ong",)
@@ -270,6 +270,8 @@ def _movement(
 ) -> tuple[str, str | None, tuple[str, ...]]:
     """What the narration tells, else what the writer proposes if it can be shown, else a start."""
 
+    if words.proposed and words.proposed.action in ("bob", "wag"):
+        return words.proposed.action, None, things
     heard = _heard_movement(words, things, family, subject)
     if heard is not None:
         return heard

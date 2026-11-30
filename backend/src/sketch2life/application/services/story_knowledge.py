@@ -44,6 +44,7 @@ def _usable(feature: str) -> bool:
     return (
         0 < len(feature) <= _MOST_FEATURE_LETTERS
         and 0 < len(spoken(feature)) <= _MOST_FEATURE_WORDS
+        and "?" not in feature
         and not has_banned_word(feature)
     )
 
@@ -61,11 +62,16 @@ def observation_facts(
         dict.fromkeys(
             cleaned
             for feature in features
-            if _usable(cleaned := " ".join(str(feature).split()).strip(" .,;!?"))
+            if "?" not in str(feature)
+            if _usable(cleaned := " ".join(str(feature).split()).strip(" .,;!"))
         )
     )[: max(0, count - 1)]
-    sentences = [("WHAT_IT_IS", None, f"Đây là {name}.", term)]
-    sentences += [("PART", part, f"Tranh của con có {part}.", part) for part in seen]
+    sentences = [("WHAT_IT_IS", None, f"Bức vẽ có hình {name}.", term)]
+    ways_to_look = ("Bức vẽ cho thấy {part}.",)
+    sentences += [
+        ("PART", part, ways_to_look[index % len(ways_to_look)].format(part=part), part)
+        for index, part in enumerate(seen)
+    ]
     # A sentence about the picture leads the story to frames and rooms: only to reach the minimum.
     closing = [
         ("USE", None, f"Bức tranh này vẽ {name}.", term),

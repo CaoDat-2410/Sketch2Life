@@ -28,6 +28,7 @@ from sketch2life.application.video_pipeline.caption_plan import (
     build_cues,
     caption_prefix,
     clause_slot_ms,
+    cue_words_match_script,
     extend_short_cues,
     lint_cues,
     split_clauses,
@@ -84,19 +85,19 @@ from sketch2life.domain.layer_scene import Beat
 from sketch2life.domain.layer_stage import light_of, scene_words
 from sketch2life.domain.video_direction import checked_direction
 
-TAIL_AFTER_VOICE_MS = 300
+TAIL_AFTER_VOICE_MS = 80
 NARRATION_ATTEMPTS = 2
 _TOLERATED_AUDIO_PROBLEMS = frozenset({"AUDIO_SPEECH_RATE_OUT_OF_BAND", "AUDIO_EDGE_SILENCE"})
-LINE_GAP_MS = 300
-SENTENCE_PAUSE_MS = 800
+LINE_GAP_MS = 100
+SENTENCE_PAUSE_MS = 60
 # FEAT-098: a learning scene is rendered as long as its voice, up to this; beyond it the last frame
 # is held.
 MAX_MOTION_SCENE_SECONDS = 12
 MAX_LABEL_CHARS = 24
 # FEAT-099: a renderer that makes any length ends a scene this long after its voice (time for the
 # movement to finish), and no scene is shorter than this.
-SCENE_TAIL_MS = 1_500
-MIN_FITTED_SECONDS = 6
+SCENE_TAIL_MS = 80
+MIN_FITTED_SECONDS = 3
 FRAME_WAIT_SECONDS = 90  # a cold checking model is not worth more waiting than this
 # FEAT-094 phase 5 (FR-AI-06): a scene the check rejects is rendered again with a new seed at most
 # this often.
@@ -714,6 +715,10 @@ class VideoPipeline:
                 cursor = start + sum(line_slots) + LINE_GAP_MS
         cues = build_cues(placements, speaker_labels=labels, max_cps=profile.caption_max_cps)
         cues = extend_short_cues(cues, duration_ms=plan.total_ms, max_cps=profile.caption_max_cps)
+        if not cues or not cue_words_match_script(
+            [placement.line for placement in placements], cues, speaker_labels=labels
+        ):
+            raise VideoPipelineError("VIDEO_CAPTIONS_INCOMPLETE")
         problems = lint_cues(cues, duration_ms=plan.total_ms, max_cps=profile.caption_max_cps)
         if problems:
             raise VideoPipelineError(f"VIDEO_CAPTIONS_{problems[0]}")

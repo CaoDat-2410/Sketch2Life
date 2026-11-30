@@ -146,8 +146,8 @@ def _standing(
     placed: list[Placed] = []
     targets: dict[str, tuple[float, float]] = {}
     free = ["right", "left", "middle"]
-    for prop in props[: len(free)]:
-        side = prop.side if prop.side in free else free[0]
+    for index, prop in enumerate(props[: len(free)]):
+        side = "right" if index == 0 else (prop.side if prop.side in free else free[0])
         free.remove(side)
         tall = max(8, round(height * _PROP_HEIGHT[prop.size] * _THING_VIEW[stage.view]))
         wide = max(1, round(prop.picture.width * tall / prop.picture.height))

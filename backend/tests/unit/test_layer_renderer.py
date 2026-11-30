@@ -109,7 +109,7 @@ def test_every_effect_renders(effect: str) -> None:
     assert len(list(_renderer().frames(_scene(effect=effect, duration=500)))) == 6
 
 
-def test_a_movement_event_moves_the_drawing_and_a_fact_holds_it_still() -> None:
+def test_a_movement_event_moves_the_drawing_and_a_fact_keeps_it_gently_bobbing() -> None:
     renderer = _renderer()
     scene = _scene(
         _event("part", 0, 3_000, label="tai", boxes=EARS),
@@ -121,7 +121,10 @@ def test_a_movement_event_moves_the_drawing_and_a_fact_holds_it_still() -> None:
     list(renderer.frames(scene))
     boxes = renderer.report.subject_boxes
 
-    assert len(set(boxes[6:30])) == 1  # still while the part is shown
+    held = boxes[6:30]
+    assert len(set(held)) > 1  # the intact drawing gently bobs during the fact
+    assert max(box[0] for box in held) == min(box[0] for box in held)
+    assert 0 < max(box[1] for box in held) - min(box[1] for box in held) <= 3
     assert len(set(boxes[42:66])) > 5  # moving while the voice says it runs
 
 
@@ -145,8 +148,14 @@ def test_every_template_draws_and_no_label_covers_what_is_taught(event: Event) -
 
     shown = list(renderer.frames(_scene(event)))
 
-    assert shown[-8].tobytes() != plain[-8].tobytes()
-    assert renderer.report.labels > 0 and renderer.report.label_over_taught == 0
+    if event.template == "name":
+        assert shown[12].tobytes() != plain[12].tobytes()  # the name ring is visible
+        assert shown[-8].tobytes() == plain[-8].tobytes()  # ring has gone; no name label
+        assert renderer.report.rings > 0 and renderer.report.labels == 0
+    else:
+        assert shown[-8].tobytes() != plain[-8].tobytes()
+        assert renderer.report.labels > 0
+    assert renderer.report.label_over_taught == 0
 
 
 @pytest.mark.parametrize(
@@ -184,6 +193,26 @@ def test_a_part_with_several_strokes_gets_one_ring() -> None:
     assert renderer.report.rings == renderer.report.frames
 
 
+def test_a_taught_part_keeps_its_halo_ring_and_label(monkeypatch) -> None:
+    event = _event("part", label="tai", boxes=EARS, end=1_500)
+    scene = _scene(event, duration=1_500)
+    renderer = _renderer()
+    without_halo = _renderer()
+    glow = without_halo._glow
+
+    def transparent_glow(box):
+        halo, pad = glow(box)
+        return Image.new("RGBA", halo.size), pad
+
+    monkeypatch.setattr(without_halo, "_glow", transparent_glow)
+    shown = list(renderer.frames(scene))
+    plain = list(without_halo.frames(scene))
+
+    assert ImageChops.difference(shown[12], plain[12]).getbbox() is not None
+    assert renderer.report.rings == renderer.report.frames
+    assert renderer.report.labels == renderer.report.frames
+
+
 @pytest.mark.parametrize(
     "event",
     [_event("name", end=8_000), _event("part", label="chân", boxes=LEGS, end=8_000)],
@@ -202,7 +231,8 @@ def test_a_picture_that_could_not_be_shown_draws_no_ring_around_the_whole_subjec
 
     list(renderer.frames(_scene(_event("name", wanted="use"))))
 
-    assert renderer.report.rings == 0 and renderer.report.labels > 0
+    assert renderer.report.rings == 0 and renderer.report.labels == 0
+    assert renderer.report.frames == 36 and renderer.report.outside_frame == 0
 
 
 @pytest.mark.parametrize("box", [LEGS[0], LEGS[3], EARS[0]], ids=["left", "right", "top"])

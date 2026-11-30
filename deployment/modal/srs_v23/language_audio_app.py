@@ -5655,6 +5655,7 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
     started = time.perf_counter()
     processor = AutoProcessor.from_pretrained(TEXT_MODEL_DIR, local_files_only=True, trust_remote_code=False)
     generation_config = GenerationConfig.from_pretrained(TEXT_MODEL_DIR, local_files_only=True)
+    processor_seconds = time.perf_counter() - started
     options = qwen_vllm.engine_options(min_pixels=224 * 224, max_pixels=_drawing_worker.MAX_PROCESSOR_PIXELS)
     llm = LLM(model=TEXT_MODEL_DIR, **options)
     worker_runtime_verified(
@@ -5666,6 +5667,8 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
             {
                 "event": "qwen_vllm_engine_loaded",
                 "load_seconds": round(time.perf_counter() - started, 1),
+                "processor_seconds": round(processor_seconds, 1),
+                "engine_seconds": round(time.perf_counter() - started - processor_seconds, 1),
                 "max_model_len": options["max_model_len"],
                 "speculative_method": options["speculative_config"]["method"],
                 **quantization,

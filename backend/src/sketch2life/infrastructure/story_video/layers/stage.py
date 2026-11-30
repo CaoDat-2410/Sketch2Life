@@ -36,7 +36,7 @@ def draw_effect(
 ) -> None:
     """One frame of an effect. ``strength`` (0 to 1) thins it while a fact is being shown."""
 
-    if effect == "none" or strength <= 0:
+    if effect in ("none", "dust") or strength <= 0:
         return
     width, height = size
     unit = height / 720
@@ -60,11 +60,6 @@ def draw_effect(
             draw.ellipse(
                 (x - r, y - r, x + r, y + r), outline=(90, 160, 215), width=max(1, round(2 * unit))
             )
-        elif effect == "dust":
-            x, y = (x0 * width - seconds * 90 * unit) % width, height * (0.77 - 0.07 * age)
-            r = (4 + 14 * age) * unit
-            shade = round(188 + 40 * age)
-            draw.ellipse((x - r, y - r, x + r, y + r), fill=(shade + 12, shade, shade - 24))
         elif effect == "clouds":
             if index >= 5:
                 break

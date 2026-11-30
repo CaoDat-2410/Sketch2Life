@@ -42,10 +42,10 @@ def test_nothing_stays_running_and_nothing_is_retried(function: str) -> None:
     assert declared["retries"] == "0"
 
 
-def test_the_measurement_runs_on_the_cheaper_card_and_cannot_write_the_weights() -> None:
+def test_the_measurement_prefers_l4_with_fallbacks_and_cannot_write_the_weights() -> None:
     declared = keywords("cut_parts")
 
-    assert declared["gpu"] == "'L4'"
+    assert ast.literal_eval(declared["gpu"]) == ["L4", "L40S", "A10"]
     assert "read_only=True" in declared["volumes"]
     assert int(declared["timeout"].replace("_", "")) <= 1_200
 

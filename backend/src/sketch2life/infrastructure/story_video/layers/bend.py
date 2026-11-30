@@ -226,10 +226,21 @@ class BendingRig:
                 still = abs(across) < 1e-3 and lift == 0.0
                 pose = _leg(piece, across, lift * self.stride, forward)
                 poses.append(None if still else pose)
+            elif piece.kind == "tail":
+                active = 0 < seconds < walk.moving_seconds
+                poses.append(_swing(piece, _TAIL, 2 * math.pi * seconds / _TAIL_SECONDS, _WAVE_LAG) if active else None)
             else:  # the head nods once a step while the body moves
                 nodding = 0 < seconds < walk.moving_seconds
                 phase = 4 * math.pi * seconds / STEP_SECONDS
                 poses.append(_swing(piece, _NOD, phase, 0.0) if nodding else None)
+        return self._compose(poses)
+
+    def wagging(self, seconds: float, amount: float) -> Image.Image:
+        poses = [
+            _swing(piece, _TAIL * amount, 2 * math.pi * seconds / _TAIL_SECONDS, _WAVE_LAG)
+            if piece.kind == "tail" else None
+            for piece in self.pieces
+        ]
         return self._compose(poses)
 
     def rolling(self, distance: float) -> Image.Image:
@@ -413,7 +424,7 @@ def _gait(masks: Sequence[Image.Image]) -> tuple[int, ...]:
         else:
             groups.append([index])
     if [len(group) for group in groups] == [2, 2]:
-        return (0, 0, 1, 1)
+        return (0, 0, 2, 2)
     return tuple(group[0] for group in groups for _leg_of in group)
 
 
@@ -450,6 +461,13 @@ def _breaks(rig: BendingRig, subject: Image.Image, paper: Colour) -> bool:
                 furthest[index][choice] if index in furthest else None
                 for index in range(len(rig.pieces))
             ]
+            if _loose(rig._compose(poses), paper, least) > rest:
+                return True
+    for index, piece in enumerate(rig.pieces):
+        if piece.kind != "tail":
+            continue
+        for pose in _furthest(piece, forward):
+            poses = [pose if i == index else None for i in range(len(rig.pieces))]
             if _loose(rig._compose(poses), paper, least) > rest:
                 return True
     return False
@@ -579,6 +597,17 @@ def build_bending_rig(
     if not pieces or (family in ("legs", "wings") and failures):
         return None, failures[0]
     if family == "legs":
+        for part in cleaned:
+            if part.concept != "tail":
+                continue
+            others = ImageChops.subtract(still, part.mask)
+            contact = ImageChops.darker(_wider(part.mask, _NEAR), others)
+            if contact.getbbox() is None:
+                continue
+            tail = _shaped(subject, "tail", part.mask, contact, centre)
+            if not _comes_off(tail, contact, forward):
+                pieces.append(tail)
+                removed = ImageChops.lighter(removed, part.mask)
         for part in cleaned:
             if part.concept != "head":
                 continue

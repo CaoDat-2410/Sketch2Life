@@ -209,7 +209,7 @@ def asked_routes(payload: Any) -> tuple[str, ...]:
 @app.function(
     name="cut-drawing-parts",
     image=_cut_image,
-    gpu="L4",
+    gpu=["L4", "L40S", "A10"],
     cpu=4.0,
     memory=24_576,
     volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
@@ -220,7 +220,7 @@ def asked_routes(payload: Any) -> tuple[str, ...]:
     retries=0,
 )
 @observed_worker(
-    workload="video.parts.measure", model_id=SAM3_ID, model_revision=SAM3_REVISION, gpu_class="L4"
+    workload="video.parts.measure", model_id=SAM3_ID, model_revision=SAM3_REVISION, gpu_class="L4|L40S|A10"
 )
 def cut_parts(payload: dict[str, Any]) -> dict[str, Any]:
     """Run the asked routes over ``payload["drawings"]``; see ``sam3_parts.measure``. A request of

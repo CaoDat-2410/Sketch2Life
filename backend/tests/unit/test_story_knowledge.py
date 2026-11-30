@@ -38,7 +38,8 @@ def checked(count: int) -> CheckedCard:
         CheckedFact(
             id=f"f{n}", band="36-71", kind=kind, part=f"bộ phận {n}" if kind == "PART" else None,
             text=f"Cá sấu có điều số {n}.", key_terms=("cá sấu",), quote=f"trích dẫn số {n}",
-            source_title="Cá sấu", source_url="https://vi.wikipedia.org/wiki/x", source_revision="9",
+            source_title="Cá sấu", source_url="https://vi.wikipedia.org/wiki/x",
+            source_revision="9",
         )
         for n, kind in enumerate(kinds, start=1)
     )
@@ -81,9 +82,9 @@ def test_without_a_card_the_story_teaches_what_is_in_the_drawing(cards) -> None:
     assert block["fact_source"] == "OBSERVATION" and enriched.sources == {}
     assert block["fact_count"] == len(block["facts"]) == 3
     assert [fact["text"] for fact in block["facts"]] == [
-        "Đây là con cá sấu.",
-        "Tranh của con có cái đuôi dài.",
-        "Tranh của con có hàm răng.",
+        "Bức vẽ có hình con cá sấu.",
+        "Bức vẽ cho thấy cái đuôi dài.",
+        "Bức vẽ cho thấy hàm răng.",
     ]
 
 
@@ -124,6 +125,16 @@ def test_no_more_sentences_than_the_age_asks_for() -> None:
     facts = observation_facts("con ong", [f"đốm {n}" for n in range(9)], count=5)
 
     assert len(facts) == 5
+
+
+def test_observation_parts_use_varied_picture_based_sentences() -> None:
+    features = ["thân dài", "bốn chân", "tai cụp", "đuôi cong"]
+    facts = observation_facts("chó", features, count=5)
+
+    assert [fact["part"] for fact in facts[1:]] == features
+    assert [fact["text"] for fact in facts[1:]] == [
+        f"Bức vẽ cho thấy {part}." for part in features
+    ]
 
 
 @pytest.mark.parametrize(
@@ -186,3 +197,19 @@ def test_looking_up_ahead_never_fails() -> None:
             raise RuntimeError("down")
 
     StoryKnowledge(Down()).warm("con cá sấu")
+
+
+def test_every_observation_sentence_obeys_the_narration_statement_rule() -> None:
+    facts = observation_facts("con ong", [f"part {n}" for n in range(8)], count=9)
+    facts += observation_facts("con ong", [], count=5)
+
+    assert all(fact["text"].endswith((".", "!")) and "?" not in fact["text"] for fact in facts)
+
+
+def test_observations_handle_descriptions_and_do_not_repeat_questions() -> None:
+    features = ["đầu có hai tai cụp và mũi đen", "bốn chân đứng thẳng", "đây là gì?"]
+    facts = observation_facts("chó", features, count=5)
+    assert facts[0]["text"] == "Bức vẽ có hình chó."
+    assert facts[1]["text"] == "Bức vẽ cho thấy đầu có hai tai cụp và mũi đen."
+    assert facts[2]["text"] == "Bức vẽ cho thấy bốn chân đứng thẳng."
+    assert all("?" not in fact["text"] for fact in facts)

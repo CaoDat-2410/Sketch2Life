@@ -165,7 +165,10 @@ def test_parts_are_taught_before_the_subject_sets_off(action: str) -> None:
 
     assert renderer.report.numbers_shown == [1, 2, 3, 4]
     assert labelled[-1] == labelled[half + 3]  # nothing is pointed at on the way
-    assert len(set(boxes[: half - 1])) == 1  # and the subject waits where it is
+    waiting = boxes[: half - 1]
+    assert len(set(waiting)) > 1  # a gentle idle bob while waiting
+    assert max(box[0] for box in waiting) == min(box[0] for box in waiting)
+    assert 0 < max(box[1] for box in waiting) - min(box[1] for box in waiting) <= 3
     assert boxes[-1] != boxes[0]
 
 
@@ -255,7 +258,8 @@ def test_what_belongs_to_the_movement_or_weather_is_still_drawn_on_a_painting(ef
     plain = _on_painting(Stage("garden"))[2]
     shown = _on_painting(Stage("garden"), effect=effect)[2]
 
-    assert ImageChops.difference(plain[-1], shown[-1]).getbbox() is not None
+    difference = ImageChops.difference(plain[-1], shown[-1]).getbbox()
+    assert (difference is None) == (effect == "dust")
 
 
 # A subject crossing close up leaves no single place free; see the test of one move below.
@@ -266,7 +270,9 @@ def test_what_belongs_to_the_movement_or_weather_is_still_drawn_on_a_painting(ef
 def test_a_label_keeps_one_place_while_its_subject_moves(action: str, view: str) -> None:
     renderer = LayerRenderer(_art(), size=SIZE, fps=12)
     setting = setting_for(Stage("garden", view=view, action=action), 1, SIZE, key="drawing")
-    scene = _scene(_event("name", end=5_000), duration=5_000, motion="float")
+    scene = _scene(
+        _event("move", label="bay", motion="float", end=5_000), duration=5_000, motion="float"
+    )
 
     list(renderer.frames(scene, setting))
     spots = renderer.report.label_spots
@@ -290,12 +296,13 @@ def test_a_label_moves_once_at_most_and_only_to_stay_off_the_subject(
     )
 
     list(renderer.frames(
-        _scene(_event("name", end=5_000), duration=5_000, motion="float"), setting
+        _scene(_event("move", label="bay", motion="float", end=5_000),
+               duration=5_000, motion="float"), setting
     ))
     spots = renderer.report.label_spots
     changes = sum(a != b for a, b in zip(spots, spots[1:], strict=False))
 
-    assert changes <= 1
+    assert spots and changes <= 1
     assert renderer.report.label_over_subject == 0
 
 
@@ -310,8 +317,9 @@ def test_a_label_stays_beside_a_subject_flying_high(action: str) -> None:
     setting.backdrop = replace(setting.backdrop, ground_y=0.6)  # nothing free above it
 
     list(renderer.frames(
-        _scene(_event("name", end=5_000), duration=5_000, motion="float"), setting
+        _scene(_event("move", label="bay", motion="float", end=5_000),
+               duration=5_000, motion="float"), setting
     ))
     near = {0, 1, 2, 3, 4, 5, 11}
 
-    assert set(renderer.report.label_spots) <= near
+    assert renderer.report.label_spots and set(renderer.report.label_spots) <= near

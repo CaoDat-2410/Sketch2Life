@@ -20,6 +20,21 @@ from sketch2life.application.video_pipeline.timeline_planner import assign_timin
 from sketch2life.application.video_pipeline.video_plan import apply_stretches, build_video_plan
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
 
+TEST_FONT = Path(__file__).resolve().parents[3] / ".claude/plugins/anthropic-skills/skills/canvas-design/canvas-fonts/BricolageGrotesque-Regular.ttf"
+
+
+@pytest.fixture(autouse=True)
+def subtitle_font(monkeypatch, tmp_path):
+    font = tmp_path / "subtitle.ttf"
+    font.write_bytes(b"font")
+    original = FfmpegAssembler.__init__
+
+    def init(self, **kwargs):
+        kwargs.setdefault("subtitle_font", str(font))
+        original(self, **kwargs)
+
+    monkeypatch.setattr(FfmpegAssembler, "__init__", init)
+
 
 def _plan():
     profile = profile_for_age_months(48)
@@ -103,7 +118,7 @@ def test_the_narration_is_trimmed_placed_normalised_and_faststart() -> None:
     assert "atrim=start=0.040:duration=2.000" in graph and "adelay=500:all=1" in graph
     assert "loudnorm=I=-16" in graph and f"whole_dur={plan.total_frames / 24:.3f}" in graph
     assert mux[mux.index("-movflags") + 1] == "+faststart" and mux[mux.index("-t") + 1] == f"{plan.total_frames / 24:.3f}"
-    assert "copy" in mux and "aac" in mux
+    assert "libx264" in mux and "aac" in mux and "[vout]" in mux
 
 
 def test_missing_clips_missing_narration_and_ffmpeg_failures_are_reported() -> None:
@@ -138,7 +153,7 @@ def _labelled(labels: dict[int, str], font: Path) -> tuple[list[str], dict[str, 
     FfmpegAssembler(runner=runner, label_font=str(font)).assemble(
         AssembleJob(plan=plan, clips=job.clips, chunks=job.chunks, cues=job.cues, part_labels=labels)
     )
-    scenes = [c for c in runner.commands if "-vf" in c]
+    scenes = sorted((c for c in runner.commands if "-vf" in c), key=lambda c: c[-1])
     return [c[c.index("-vf") + 1] for c in scenes], written
 
 
@@ -161,3 +176,26 @@ def test_a_missing_font_leaves_the_video_without_labels(tmp_path: Path) -> None:
     filters, _written = _labelled({2: "Mỏ"}, tmp_path / "absent.ttf")
 
     assert all("drawtext" not in item for item in filters)
+
+
+def test_subtitles_are_burned_at_cue_times_and_missing_input_fails(tmp_path):
+    plan = _plan()
+    job = _job(plan)
+    runner = _Runner()
+    FfmpegAssembler(runner=runner).assemble(job)
+    graph = runner.commands[-1][runner.commands[-1].index("-filter_complex") + 1]
+    assert "drawtext=" in graph and "gte(t,0.000)*lt(t,1.000)" in graph
+    assert "boxcolor=black@0.75" in graph and "y=h-text_h-48" in graph
+    for assembler, bad, code in (
+        (FfmpegAssembler(runner=_Runner(), subtitle_font=str(tmp_path / "missing.ttf")), job,
+         "VIDEO_ASSEMBLE_SUBTITLE_FONT_MISSING"),
+        (FfmpegAssembler(runner=_Runner()), AssembleJob(plan, job.clips, job.chunks, []),
+         "VIDEO_ASSEMBLE_CUES_MISSING"),
+        (FfmpegAssembler(runner=_Runner()), AssembleJob(plan, job.clips, job.chunks,
+         [Cue(0, 100, "word", "narration")]), "VIDEO_ASSEMBLE_CUES_MISSING"),
+        (FfmpegAssembler(runner=_Runner()), AssembleJob(plan, job.clips, job.chunks,
+         [Cue(0, 1000, "", "narration")]), "VIDEO_ASSEMBLE_CUES_INVALID"),
+    ):
+        with pytest.raises(VideoPipelineError) as error:
+            assembler.assemble(bad)
+        assert error.value.code == code

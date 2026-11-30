@@ -220,9 +220,7 @@ class LayerRenderer:
         seconds, unit = ms / 1000, self.size[0] / 1280
         dx = dy = angle = 0.0
         stretch = 1.0
-        if motion == "rest":
-            stretch = 1 + 0.012 * amount * math.sin(2 * math.pi * seconds / 3)
-        elif motion == "travel":
+        if motion == "travel":
             dx = 120 * unit * amount * math.sin(2 * math.pi * seconds / 6)
             dy = -8 * unit * amount * abs(math.sin(2 * math.pi * 1.5 * seconds))
         elif motion == "float":
@@ -239,6 +237,9 @@ class LayerRenderer:
             angle = 4 * amount * math.sin(2 * math.pi * seconds / 2.5)
         elif motion == "spin":
             angle = -360 * seconds / 6 * amount
+        if motion == "rest" or amount < 0.1:
+            # Move the intact drawing gently even while an explanation holds the pose.
+            dy -= 2 * unit * (1 - math.cos(2 * math.pi * seconds / 3))
         if setting is not None:
             if motion == "travel":
                 dx = 0.0  # the way through the scene is the movement over the ground
@@ -271,6 +272,14 @@ class LayerRenderer:
             centre_x = way[0] * self.size[0] + dx
             feet = way[1] * self.size[1] - self._lift
             rolled = ((way[0] - self._way(scene, 0)[0]) * self.size[0] + dx) / size
+        stage_action = None if setting is None else setting.stage.action
+        travelling = walking is not None and 0 < walking[1] < walking[0].moving_seconds
+        if way is not None and not travelling and stage_action in ("enter", "cross", "go_to"):
+            before = self._way(scene, max(0, ms - 30))[0]
+            after = self._way(scene, min(scene.duration_ms, ms + 30))[0]
+            travelling = abs(after - before) > 1e-5
+        if travelling or stage_action in ("bob", "wag"):
+            dy -= 8 * unit * amount * abs(math.sin(2 * math.pi * seconds / 1.1))
         layer = self._parts(walking, motion, amount, seconds, rolled)
         wide, tall = self._subject.width * size, self._subject.height * size
         height = max(1, round(tall * stretch))
@@ -416,7 +425,11 @@ class LayerRenderer:
         if rig is None:
             return self._subject
         if rig.family == "legs":
-            return rig.walking(*walking) if walking else rig.walking(None, 0.0)
+            if walking:
+                return rig.walking(*walking)
+            if self._setting is not None and self._setting.stage.action == "wag" and hasattr(rig, "wagging"):
+                return rig.wagging(seconds, amount)
+            return rig.walking(None, 0.0)
         if rig.family == "wheels":
             return rig.rolling(dx)
         return rig.waving(seconds, amount if motion == "float" else 0.0)
@@ -966,6 +979,9 @@ class LayerRenderer:
                 max(taught[2], max(across) + radius),
                 max(taught[3], max(levels) + radius),
             )
+        # The spoken subject name is already captioned; keep labels for taught parts.
+        if event.template == "name":
+            return
         # Counted pieces carry their numbers; a line to their middle would end on the body.
         spot = None if self._setting is None else self._spot(scene, event, ms)
         self._label(

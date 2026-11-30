@@ -18,11 +18,11 @@ from sketch2life.domain.layer_scene import Box
 
 STEP_SECONDS: Final = 1.2  # one stride of one leg
 STANDING_SHARE: Final = 0.72  # the share of a stride a foot is on the ground
-SWING: Final = math.radians(12)  # how far a leg leans each way at walking speed
+SWING: Final = math.radians(14.4)  # how far a leg leans each way at walking speed
 SWING_LIMIT: Final = math.radians(24)  # no leg ever leans further than this
 _RAMP_SECONDS: Final = 0.8  # the body speeds up and slows down this long
 _SHORTEST_WALK: Final = 12.0  # pixels; less than this reads as a shake
-_PHASES: Final = {2: (0.0, 0.5), 4: (0.0, 0.5, 0.25, 0.75)}  # legs from left to right
+_PHASES: Final = {2: (0.0, 0.5), 4: (0.0, 0.0, 0.5, 0.5)}  # legs from left to right
 _BODY_NAMES: Final = frozenset({"thân", "bụng", "lưng", "mai", "ngực", "đầu", "thân xe", "váy"})
 _SAME_PIECE: Final = 0.3  # boxes sharing this much of the smaller one are strokes of one piece
 _WITHIN: Final = 0.9  # a box this far inside a piece is a mark on it

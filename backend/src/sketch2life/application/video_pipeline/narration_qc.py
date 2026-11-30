@@ -119,12 +119,12 @@ def analyse_wav(data: bytes) -> AudioReport:
     clipped = sum(1 for value in samples if abs(value) >= CLIP_LEVEL)
 
     def silent_run(sequence: array) -> int:
-        count = 0
-        for value in sequence:
-            if abs(value) >= SILENCE_THRESHOLD:
-                break
-            count += 1
-        return count
+        # Ignore isolated clicks in padded audio, but keep a small margin around speech.
+        window = max(1, rate // 100)
+        for start in range(0, len(sequence), window):
+            if sum(abs(value) >= SILENCE_THRESHOLD for value in sequence[start:start + window]) >= 3:
+                return max(0, start - rate // 20)
+        return len(sequence)
 
     lead = silent_run(samples)
     reversed_samples = array("h", reversed(samples))
