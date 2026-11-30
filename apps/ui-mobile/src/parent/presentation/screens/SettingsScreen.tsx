@@ -11,9 +11,8 @@ type Props = {
 
 export function SettingsScreen(props: Props): React.JSX.Element {
   return (
-    <ScreenFrame title="Cài đặt" onBack={props.onBack} safeAreaEdges={['top', 'right', 'left']}>
+    <ScreenFrame title="Trong buổi vẽ" onBack={props.onBack} safeAreaEdges={['top', 'right', 'left']}>
       <View style={styles.group}>
-        <Text style={styles.groupTitle}>Trong buổi vẽ</Text>
         <Card style={styles.settingCard}>
           <View style={styles.preferenceRow}>
             <View style={[styles.rowIcon, styles.guideIcon]}><Ionicons name="color-wand-outline" size={19} color="#7435D5" accessible={false} /></View>
@@ -41,7 +40,6 @@ export function SettingsScreen(props: Props): React.JSX.Element {
 
 const styles = StyleSheet.create({
   group: { gap: 7 },
-  groupTitle: { paddingHorizontal: 3, color: '#766781', fontSize: 13, lineHeight: 18, fontWeight: '800' },
   settingCard: { gap: 13, backgroundColor: '#FFFEFF', borderColor: '#E8DDF1', borderWidth: 1.2, borderRadius: 20 },
   preferenceRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1E7FF' },

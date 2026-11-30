@@ -261,13 +261,20 @@ export function IconButton({ icon, label, onPress, disabled = false, selected }:
   );
 }
 
-export function SecondaryButton({ label, onPress, disabled = false, icon }: { label: string; onPress: () => void; disabled?: boolean; icon?: IconName }): React.JSX.Element {
+export function SecondaryButton({ label, onPress, disabled = false, icon, spoken }: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  icon?: IconName;
+  /** What a screen reader says, when it should say more than the button shows. */
+  spoken?: string;
+}): React.JSX.Element {
   const [focused, setFocused] = useState(false);
 
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={spoken ?? label}
       accessibilityState={{ disabled }}
       onPress={onPress}
       onFocus={() => setFocused(true)}

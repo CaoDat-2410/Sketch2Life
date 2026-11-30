@@ -16,7 +16,6 @@ type Props = {
   onSelectProfile?: (profile: ParentProfileViewV1) => void;
   onOpenNotifications?: () => void;
   onOpenLessons: () => void;
-  onOpenDrawingGuide?: () => void;
   onResumeRun: () => void;
 };
 
@@ -33,7 +32,6 @@ export function HomeScreen({
   onSelectProfile,
   onOpenNotifications = () => undefined,
   onOpenLessons,
-  onOpenDrawingGuide = onStart,
   onResumeRun,
 }: Props): React.JSX.Element {
   const [profilePickerVisible, setProfilePickerVisible] = useState(false);
@@ -106,10 +104,7 @@ export function HomeScreen({
           />
         ) : null}
 
-        <View style={styles.tiles}>
-          <ExploreTile icon="book-outline" title="Bài học" subtitle="Khám phá nội dung được chia sẻ cho gia đình" onPress={onOpenLessons} />
-          <ExploreTile icon="pencil-outline" title="Tập vẽ" subtitle="Cùng bé bắt đầu từ những nét đơn giản" onPress={onOpenDrawingGuide} />
-        </View>
+        <ExploreTile icon="search" title="Kho giáo án" subtitle="Tìm giáo án và hoạt động cùng bé" onPress={onOpenLessons} />
       </ScreenScrollView>
 
       <ProfilePickerModal
@@ -186,6 +181,7 @@ function ExploreTile({
     >
       <Ionicons name={icon} size={26} color={palette.violet} accessible={false} />
       <Text style={styles.tileTitle}>{title}</Text>
+      <Ionicons name="chevron-forward" size={20} color={palette.violet} accessible={false} />
     </Pressable>
   );
 }
@@ -316,9 +312,8 @@ const styles = StyleSheet.create({
   continueMeta: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   runStateText: { color: palette.violet, fontSize: 13, lineHeight: 18, fontWeight: '800' },
   play: { width: 44, height: 44, borderRadius: radius.full, backgroundColor: palette.violet, alignItems: 'center', justifyContent: 'center' },
-  tiles: { flexDirection: 'row', gap: 12 },
-  tile: { flex: 1, minWidth: 0, minHeight: 72, paddingHorizontal: 12, borderRadius: radius.m, backgroundColor: palette.lavender, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  tileTitle: { flexShrink: 1, color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  tile: { minHeight: 72, paddingHorizontal: 16, borderRadius: radius.m, backgroundColor: palette.lavender, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  tileTitle: { flex: 1, minWidth: 0, color: palette.ink, fontSize: 15, lineHeight: 20, fontWeight: '800' },
   pressed: { opacity: 0.82 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   modalScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(40,20,81,0.34)' },

@@ -204,7 +204,7 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(settingsScreenSource).toContain('Chỉ cho buổi này, chưa lưu vào tài khoản.');
     expect(settingsScreenSource).toContain('Bật gợi ý nét vẽ trong phiên hiện tại');
     expect(settingsScreenSource).not.toContain('line-sketch');
-    expect(settingsScreenSource).toContain('title="Cài đặt" onBack={props.onBack}');
+    expect(settingsScreenSource).toContain('title="Trong buổi vẽ" onBack={props.onBack}');
   });
 
   it('keeps each L1 surface on its named paper-card composition', () => {
@@ -280,12 +280,12 @@ describe('L1 Vietnamese copy and paper presentation contracts', () => {
     expect(parentExpoAppSource).toContain("if (tab === 'activity') return openHistory('home');");
     expect(parentExpoAppSource).toContain('onStart={startOrResume}');
     expect(parentExpoAppSource).toContain("mainSection('activity', <StoryHistoryScreen");
-    expect(bottomBarSource).toContain("{ id: 'profiles', label: 'Gia đình'");
-    expect(profileScreenSource).toContain('title="Gia đình"');
+    expect(bottomBarSource).toContain("{ id: 'profiles', label: 'Cài đặt'");
+    expect(profileScreenSource).toContain('title="Cài đặt"');
     expect(profileScreenSource).toContain('Tài khoản và bảo mật');
-    expect(profileScreenSource).toContain('Cài đặt');
+    expect(profileScreenSource).toContain('Trong buổi vẽ');
     expect(profileScreenSource).toContain('Thông báo');
-    expect(profileScreenSource).toContain('Lượt tạo video');
+    expect(profileScreenSource).toContain('<QuotaSummaryCard');
     expect(profileScreenSource).toContain('Lịch sử hoạt động');
     expect(profileScreenSource).toContain('Bài giáo viên đã dạy');
     expect(profileScreenSource).toContain('Chia sẻ hồ sơ với giáo viên');
@@ -530,8 +530,8 @@ describe('R2 backend route boundary', () => {
     expect(previewHarnessSource).toContain('style={styles.tabStrip}');
     expect(previewHarnessSource).toContain('tabStrip: { height: 56, maxHeight: 56, flexGrow: 0, flexShrink: 0 }');
     expect(previewHarnessSource).toContain('tab: { minHeight: 44');
-    expect(previewHarnessSource).toContain("{ id: 'profiles', label: 'Gia đình' }");
-    expect(previewHarnessSource).toContain("{ id: 'family-unselected', label: 'Gia đình · chưa chọn' }");
+    expect(previewHarnessSource).toContain("{ id: 'profiles', label: 'Cài đặt' }");
+    expect(previewHarnessSource).toContain("{ id: 'family-unselected', label: 'Cài đặt · chưa chọn' }");
     expect(previewHarnessSource).toContain("{ id: 'home-new', label: 'Trang chủ · buổi mới' }");
     expect(previewHarnessSource).toContain('profiles={[]}\n      selectedProfile={null}\n      activeRun={previewContextRun}');
     expect(previewHarnessSource).toContain('selectedProfileId=""');

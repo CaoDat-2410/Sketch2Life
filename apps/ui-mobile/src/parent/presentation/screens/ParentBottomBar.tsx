@@ -15,9 +15,9 @@ type Props = {
 
 const tabs: { id: ParentMainTab; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { id: 'home', label: 'Trang chủ', icon: 'home-outline' },
-  { id: 'lessons', label: 'Khám phá', icon: 'compass-outline' },
+  { id: 'lessons', label: 'Giáo án', icon: 'library-outline' },
   { id: 'activity', label: 'Truyện', icon: 'book-outline' },
-  { id: 'profiles', label: 'Gia đình', icon: 'person-outline' },
+  { id: 'profiles', label: 'Cài đặt', icon: 'settings-outline' },
 ];
 
 const barHeight = 64;

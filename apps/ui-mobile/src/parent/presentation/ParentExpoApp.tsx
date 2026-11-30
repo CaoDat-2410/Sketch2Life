@@ -47,6 +47,8 @@ import { TopicScreen } from './screens/TopicScreen';
 import { UnderstandingScreen } from './screens/UnderstandingScreen';
 import { Notice, palette, ScreenFrame } from './components/ui';
 import { useAppBack } from './components/useHardwareBack';
+import { useRunContents } from './navigation/useRunContents';
+import type { QuotaCardState } from '../application/parentQuotaCard';
 import type { ParentVideoQuota } from '../domain/types';
 
 type Props = { application: ParentApplicationModule };
@@ -67,13 +69,13 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
   // The inbox and the run list belong to one account: they are cleared on sign-out and on another sign-in.
   const accountSubject = parent.currentUser?.subject ?? null;
   React.useEffect(() => { platform.resetAccountData(); }, [accountSubject]);
+  const runContents = useRunContents(application, platform.runs, parent.step === 'history', accountSubject);
   const [historyReturnStep, setHistoryReturnStep] = React.useState<'home' | 'profile'>('profile');
   const [pendingCaptureSource, setPendingCaptureSource] = React.useState<'camera' | 'gallery' | null>(null);
   // FEAT-104: where "Lượt tạo video" goes back to, and the balance shown when the video step runs out.
   const [quotaReturnStep, setQuotaReturnStep] = React.useState<'profile' | 'video'>('profile');
   const [videoQuotaSummaryLoaded, setVideoQuotaSummaryLoaded] = React.useState(false);
   const quotaExceededSummaryRequest = React.useRef(0);
-  const [drawingGuideEntryRequested, setDrawingGuideEntryRequested] = React.useState(false);
   useAppBack(parent.step, () => parent.setStep('home'));
 
   // The history screen is reached from the tab bar, the profile, the story and the video screens: load it on arrival.
@@ -103,11 +105,19 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     if (parent.step !== 'quota') platform.clearQuotaScreenState();
   }, [parent.step]);
 
+  // FEAT-105: the settings screen opens with the units left, so they are read on every arrival.
+  const [settingsQuota, setSettingsQuota] = React.useState<QuotaCardState>('loading');
+  const [settingsQuotaAttempt, setSettingsQuotaAttempt] = React.useState(0);
   React.useEffect(() => {
-    if (!drawingGuideEntryRequested || parent.step !== 'topic') return;
-    parent.setGuideEnabled(true);
-    setDrawingGuideEntryRequested(false);
-  }, [drawingGuideEntryRequested, parent.step, parent.setGuideEnabled]);
+    if (parent.step !== 'profile') return undefined;
+    let current = true;
+    setSettingsQuota('loading');
+    void platform.loadQuotaSummary().then((result) => {
+      if (!current) return;
+      setSettingsQuota(result.state === 'confirmed' ? 'ready' : result.state === 'unavailable' ? 'unavailable' : 'failed');
+    });
+    return () => { current = false; };
+  }, [parent.step, accountSubject, settingsQuotaAttempt]);
 
   function openHistory(returnStep: 'home' | 'profile' = 'profile'): void {
     setHistoryReturnStep(returnStep);
@@ -172,17 +182,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     startCaptureFlow('camera');
   }
 
-  function openDrawingGuide(): void {
-    parent.clearError();
-    if (parent.activeRun) {
-      void parent.resumeActiveRun();
-      return;
-    }
-    setDrawingGuideEntryRequested(true);
-    if (selectedProfile) parent.continueWithProfile(selectedProfile);
-    else parent.setStep('profile');
-  }
-
   function mainSection(activeTab: ParentMainTab, content: React.ReactNode): React.JSX.Element {
     return <View style={{ flex: 1 }}>{content}<ParentBottomBar
       activeTab={activeTab}
@@ -238,6 +237,9 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onOpenSettings={() => parent.setStep('settings')}
       onOpenNotifications={openNotifications}
       onOpenQuota={openQuota}
+      quota={platform.quota}
+      quotaState={settingsQuota}
+      onRetryQuota={() => setSettingsQuotaAttempt((value) => value + 1)}
       onOpenHistory={openHistory}
       onOpenSharing={openSharing}
       onOpenDeliveredLessons={openDeliveredLessons}
@@ -257,7 +259,6 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
       onSelectProfile={parent.selectProfile}
       onOpenNotifications={openNotifications}
       onOpenLessons={() => void parent.openLessons('gallery')}
-      onOpenDrawingGuide={openDrawingGuide}
       onResumeRun={parent.resumeActiveRun}
     />);
   }
@@ -356,6 +357,8 @@ function ParentExpoAppContent({ application }: Props): React.JSX.Element {
     loading={platform.runsBusy}
     error={platform.runsError}
     hasMore={Boolean(platform.runsCursor)}
+    contents={runContents.contents}
+    onRetryContents={runContents.retry}
     onLoad={() => void platform.loadRuns(parent.profile?.profile_id)}
     onLoadMore={() => void platform.loadRuns(parent.profile?.profile_id, platform.runsCursor)}
     onCancel={(id) => void platform.cancelRun(id)}

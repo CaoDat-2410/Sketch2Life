@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { LessonDetail, LessonInvitation, LessonSummary, ParentGroupInvitation } from '../../domain/types';
-import { Card, Notice, ScreenFrame, SecondaryButton, TextButton, palette } from '../components/ui';
+import { LessonSearchField } from '../components/LessonSearchField';
+import { Card, Notice, ScreenFrame, SecondaryButton, SectionTitle, TextButton, palette } from '../components/ui';
 import { ALL_LESSONS_TOPIC, buildLessonCatalogViewModel } from './catalogViewModel';
 
 type Props = {
@@ -23,8 +24,6 @@ type Props = {
   onRetry?: () => void;
   mode?: 'gallery' | 'picker';
 };
-
-type Section = 'lessons' | 'lesson-invitations' | 'groups';
 
 function lessonInvitationStateLabel(state: string): string {
   switch (state.toUpperCase()) {
@@ -152,45 +151,21 @@ function DetailSection({
   );
 }
 
-/** A large row that opens one part of the library; its number is what still waits for an answer. */
-function Door({ icon, label, open, waiting = 0, onPress }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  open: boolean;
-  waiting?: number;
-  onPress: () => void;
-}): React.JSX.Element {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={waiting > 0 ? `${label}, ${waiting} đang chờ phản hồi` : label}
-      accessibilityState={{ expanded: open }}
-      onPress={onPress}
-      style={({ pressed }) => [styles.door, pressed && styles.lessonRowPressed]}
-    >
-      <View style={styles.doorIcon}>
-        <Ionicons name={icon} size={30} color={colors.purple} accessible={false} />
-      </View>
-      <Text style={styles.doorLabel}>{label}</Text>
-      {waiting > 0 ? <View style={styles.doorCount}><Text style={styles.doorCountText}>{waiting}</Text></View> : null}
-      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedPurple} accessible={false} />
-    </Pressable>
-  );
-}
-
 export function LessonGalleryScreen(props: Props): React.JSX.Element {
   const isPicker = props.mode === 'picker';
   const [selectedTopic, setSelectedTopic] = useState(ALL_LESSONS_TOPIC);
-  const catalog = buildLessonCatalogViewModel(props.lessons, selectedTopic);
+  const [query, setQuery] = useState('');
+  const [inbox, setInbox] = useState(false);
+  const catalog = buildLessonCatalogViewModel(props.lessons, selectedTopic, query);
   const showTopicFilters = !isPicker && catalog.topics.length > 1;
   const selectedVersion = props.selectedLesson
     ? props.selectedPresetVersionId === props.selectedLesson.version_id
     : false;
-  const [openSection, setOpenSection] = useState<Section | null>(props.selectedLesson ? 'lessons' : null);
-  const toggle = (section: Section): void => setOpenSection((current) => current === section ? null : section);
-  const lessonsShown = isPicker || openSection === 'lessons';
   const waitingLessons = props.lessonInvitations.filter((item) => ['PENDING', 'INVITED'].includes(item.state.toUpperCase())).length;
   const waitingGroups = props.groupInvitations.filter((item) => item.state === 'INVITED').length;
+  const waiting = waitingLessons + waitingGroups;
+  const errorNotice = props.error ? <Notice text={props.error} tone="error" actionLabel="Thử lại" onAction={props.onRetry} /> : null;
+  const showAll = (): void => { setQuery(''); setSelectedTopic(ALL_LESSONS_TOPIC); };
 
   const detail = props.selectedLesson ? (
     <Card style={styles.detailCard}>
@@ -264,17 +239,99 @@ export function LessonGalleryScreen(props: Props): React.JSX.Element {
   const openRowShown = catalog.visibleLessons.some((lesson) => props.selectedLesson?.lesson_id === lesson.lesson_id
     && props.selectedLesson.version_id === lesson.version_id);
 
+  if (inbox && !isPicker) {
+    return (
+      <ScreenFrame title="Lời mời" onBack={() => setInbox(false)} safeAreaEdges={['top', 'right', 'left']}>
+        {errorNotice}
+
+        <SectionTitle>Lời mời bài học</SectionTitle>
+        <Card style={styles.invitationCard}>
+          {!props.loading && !props.error && props.lessonInvitations.length === 0 ? (
+            <Text style={styles.stateBody}>Chưa có lời mời bài học nào.</Text>
+          ) : null}
+          {props.lessonInvitations.map((item, index) => {
+            const canRespond = ['PENDING', 'INVITED'].includes(item.state.toUpperCase());
+            const actionBusy = props.loadingId === item.access_grant_id;
+            const expires = expiryLabel(item.expires_at);
+            return (
+              <View key={item.access_grant_id} style={[styles.invitationItem, index > 0 && styles.invitationDivider]}>
+                <View style={styles.invitationItemTitleRow}>
+                  <Text style={styles.invitationTitle}>Bài học được chia sẻ</Text>
+                  <StatusPill label={lessonInvitationStateLabel(item.state)} selected={canRespond} />
+                </View>
+                {expires ? <Text style={styles.activityMeta}>{expires}</Text> : null}
+                {canRespond ? (
+                  <View style={styles.invitationActions}>
+                    <PrimaryLessonButton
+                      label={actionBusy ? 'Đang xử lý…' : 'Chấp nhận'}
+                      busy={actionBusy}
+                      disabled={Boolean(props.loadingId)}
+                      onPress={() => props.onAcceptLessonInvitation(item.access_grant_id)}
+                    />
+                    <TextButton
+                      label="Từ chối"
+                      disabled={Boolean(props.loadingId)}
+                      onPress={() => props.onDeclineLessonInvitation(item.access_grant_id)}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </Card>
+
+        <SectionTitle>Nhóm phụ huynh</SectionTitle>
+        <Card style={styles.invitationCard}>
+          {!props.loading && !props.error && props.groupInvitations.length === 0 ? (
+            <Text style={styles.stateBody}>Chưa có lời mời nhóm nào.</Text>
+          ) : null}
+          {props.groupInvitations.map((item, index) => {
+            const actionBusy = props.loadingId === item.membership_id;
+            return (
+              <View key={item.membership_id} style={[styles.invitationItem, index > 0 && styles.invitationDivider]}>
+                <View style={styles.invitationItemTitleRow}>
+                  <Text style={styles.invitationTitle}>Nhóm phụ huynh</Text>
+                  <StatusPill label={parentGroupInvitationStateLabel(item.state)} selected={item.state === 'INVITED'} />
+                </View>
+                {item.state === 'INVITED' ? (
+                  <SecondaryButton
+                    label={actionBusy ? 'Đang xử lý…' : 'Chấp nhận lời mời'}
+                    disabled={Boolean(props.loadingId)}
+                    onPress={() => props.onAcceptGroupInvitation(item.membership_id)}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+        </Card>
+      </ScreenFrame>
+    );
+  }
+
   return (
     <ScreenFrame
-      title={isPicker ? 'Chọn bài học' : 'Khám phá'}
+      title={isPicker ? 'Chọn bài học' : 'Kho giáo án'}
       onBack={isPicker ? props.onBack : undefined}
       safeAreaEdges={isPicker ? ['top', 'right', 'bottom', 'left'] : ['top', 'right', 'left']}
     >
-      {props.error ? <Notice text={props.error} tone="error" actionLabel="Thử lại" onAction={props.onRetry} /> : null}
+      {errorNotice}
 
-      {isPicker ? null : <Door icon="book-outline" label="Bài học" open={lessonsShown} onPress={() => toggle('lessons')} />}
+      <View style={styles.searchRow}>
+        <LessonSearchField value={query} onChange={setQuery} />
+        {isPicker ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={waiting > 0 ? `Lời mời và nhóm phụ huynh, ${waiting} đang chờ phản hồi` : 'Lời mời và nhóm phụ huynh'}
+            onPress={() => setInbox(true)}
+            style={({ pressed }) => [styles.inboxButton, pressed && styles.lessonRowPressed]}
+          >
+            <Ionicons name="mail-outline" size={23} color={colors.purple} accessible={false} />
+            {waiting > 0 ? <View style={styles.inboxCount}><Text style={styles.inboxCountText}>{waiting}</Text></View> : null}
+          </Pressable>
+        )}
+      </View>
 
-      {lessonsShown && (props.lessons.length > 0 || props.loading || !props.error) ? <View style={styles.catalogCard}>
+      {props.lessons.length > 0 || props.loading || !props.error ? <View style={styles.catalogCard}>
         {showTopicFilters ? (
           <ScrollView
             horizontal
@@ -301,6 +358,10 @@ export function LessonGalleryScreen(props: Props): React.JSX.Element {
           </ScrollView>
         ) : null}
 
+        {catalog.visibleLessons.length > 0 ? (
+          <Text accessibilityLiveRegion="polite" style={styles.resultCount}>{catalog.visibleLessons.length} giáo án</Text>
+        ) : null}
+
         {props.loading && props.lessons.length === 0 ? (
           <View style={styles.loadingState}>
             <ActivityIndicator color={colors.purple} />
@@ -314,6 +375,16 @@ export function LessonGalleryScreen(props: Props): React.JSX.Element {
               <Ionicons name="book-outline" size={29} color={colors.purple} accessible={false} />
             </View>
             <Text style={styles.emptyTitle}>Chưa có bài học</Text>
+          </View>
+        ) : null}
+
+        {catalog.emptyState === 'no-match' ? (
+          <View style={styles.emptyState}>
+            <View style={styles.emptyIconTile}>
+              <Ionicons name="search" size={29} color={colors.purple} accessible={false} />
+            </View>
+            <Text style={styles.emptyTitle}>Không tìm thấy giáo án</Text>
+            <TextButton label="Xóa tìm kiếm" onPress={showAll} />
           </View>
         ) : null}
 
@@ -335,79 +406,15 @@ export function LessonGalleryScreen(props: Props): React.JSX.Element {
         })}
       </View> : null}
 
-      {lessonsShown && props.loadingId && props.selectedLesson === null && props.lessons.length > 0 ? (
+      {props.loadingId && props.selectedLesson === null && props.lessons.length > 0 ? (
         <View style={styles.inlineLoading}>
           <ActivityIndicator size="small" color={colors.purple} />
           <Text style={styles.stateBody}>Đang mở chi tiết bài học…</Text>
         </View>
       ) : null}
 
-      {lessonsShown && !openRowShown ? detail : null}
-
-      {!isPicker ? (
-        <>
-          <Door icon="mail-outline" label="Lời mời bài học" open={openSection === 'lesson-invitations'} waiting={waitingLessons} onPress={() => toggle('lesson-invitations')} />
-          {openSection === 'lesson-invitations' ? <Card style={styles.invitationCard}>
-            {!props.loading && !props.error && props.lessonInvitations.length === 0 ? (
-              <Text style={styles.stateBody}>Chưa có lời mời bài học nào.</Text>
-            ) : null}
-            {props.lessonInvitations.map((item) => {
-              const canRespond = ['PENDING', 'INVITED'].includes(item.state.toUpperCase());
-              const actionBusy = props.loadingId === item.access_grant_id;
-              const expires = expiryLabel(item.expires_at);
-              return (
-                <View key={item.access_grant_id} style={styles.invitationItem}>
-                  <View style={styles.invitationItemTitleRow}>
-                    <Text style={styles.invitationTitle}>Bài học được chia sẻ</Text>
-                    <StatusPill label={lessonInvitationStateLabel(item.state)} selected={canRespond} />
-                  </View>
-                  {expires ? <Text style={styles.activityMeta}>{expires}</Text> : null}
-                  {canRespond ? (
-                    <View style={styles.invitationActions}>
-                      <PrimaryLessonButton
-                        label={actionBusy ? 'Đang xử lý…' : 'Chấp nhận'}
-                        busy={actionBusy}
-                        disabled={Boolean(props.loadingId)}
-                        onPress={() => props.onAcceptLessonInvitation(item.access_grant_id)}
-                      />
-                      <TextButton
-                        label="Từ chối"
-                        disabled={Boolean(props.loadingId)}
-                        onPress={() => props.onDeclineLessonInvitation(item.access_grant_id)}
-                      />
-                    </View>
-                  ) : null}
-                </View>
-              );
-            })}
-          </Card> : null}
-
-          <Door icon="people-outline" label="Nhóm phụ huynh" open={openSection === 'groups'} waiting={waitingGroups} onPress={() => toggle('groups')} />
-          {openSection === 'groups' ? <Card style={styles.invitationCard}>
-            {!props.loading && !props.error && props.groupInvitations.length === 0 ? (
-              <Text style={styles.stateBody}>Chưa có lời mời nhóm nào.</Text>
-            ) : null}
-            {props.groupInvitations.map((item) => {
-              const actionBusy = props.loadingId === item.membership_id;
-              return (
-                <View key={item.membership_id} style={styles.invitationItem}>
-                  <View style={styles.invitationItemTitleRow}>
-                    <Text style={styles.invitationTitle}>Nhóm phụ huynh</Text>
-                    <StatusPill label={parentGroupInvitationStateLabel(item.state)} selected={item.state === 'INVITED'} />
-                  </View>
-                  {item.state === 'INVITED' ? (
-                    <SecondaryButton
-                      label={actionBusy ? 'Đang xử lý…' : 'Chấp nhận lời mời'}
-                      disabled={Boolean(props.loadingId)}
-                      onPress={() => props.onAcceptGroupInvitation(item.membership_id)}
-                    />
-                  ) : null}
-                </View>
-              );
-            })}
-          </Card> : null}
-        </>
-      ) : null}
+      {/* A lesson opened elsewhere and not in the list still shows; a search that hides it hides it. */}
+      {openRowShown || query.trim() ? null : detail}
     </ScreenFrame>
   );
 }
@@ -423,11 +430,11 @@ const colors = {
 };
 
 const styles = StyleSheet.create({
-  door: { minHeight: 96, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 16 },
-  doorIcon: { width: 60, height: 60, borderRadius: 12, backgroundColor: colors.lavender, alignItems: 'center', justifyContent: 'center' },
-  doorLabel: { flex: 1, minWidth: 0, color: colors.deepPurple, fontSize: 18, lineHeight: 24, fontWeight: '800' },
-  doorCount: { minWidth: 26, height: 26, paddingHorizontal: 8, borderRadius: 999, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
-  doorCountText: { color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  inboxButton: { minWidth: 52, minHeight: 52, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.lavender, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  inboxCount: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 999, backgroundColor: colors.purple, alignItems: 'center', justifyContent: 'center' },
+  inboxCountText: { color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '800' },
+  resultCount: { color: palette.muted, fontSize: 13, lineHeight: 18 },
   catalogCard: { gap: 12, minWidth: 0 },
   topicFilters: { alignItems: 'center', gap: 8, paddingRight: 4 },
   topicChip: {
@@ -533,7 +540,8 @@ const styles = StyleSheet.create({
     padding: 15,
     minWidth: 0,
   },
-  invitationItem: { borderTopColor: '#EEE5F6', borderTopWidth: 1, gap: 9, paddingTop: 12 },
+  invitationItem: { gap: 9 },
+  invitationDivider: { borderTopColor: '#EEE5F6', borderTopWidth: 1, paddingTop: 12 },
   invitationItemTitleRow: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
   invitationTitle: { color: colors.deepPurple, flex: 1, fontSize: 14, fontWeight: '800', lineHeight: 19, minWidth: 0 },
   invitationActions: { gap: 4 },

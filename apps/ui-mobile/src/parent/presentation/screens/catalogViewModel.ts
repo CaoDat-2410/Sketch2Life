@@ -2,7 +2,7 @@ import type { LessonSummary, ParentProfile } from '../../domain/types';
 
 export const ALL_LESSONS_TOPIC = 'Tất cả';
 
-export type LessonCatalogEmptyState = 'no-lessons' | null;
+export type LessonCatalogEmptyState = 'no-lessons' | 'no-match' | null;
 
 export type LessonCatalogViewModel = {
   topics: string[];
@@ -31,9 +31,24 @@ export function buildHomeProfileSummary(profiles: readonly ParentProfile[]): Hom
   };
 }
 
+/** Lower case without Vietnamese marks, so "con buom" finds "Con bướm". */
+function searchForm(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd');
+}
+
+/** Lessons whose title and topic together hold every word that was typed. */
+export function searchLessons(lessons: readonly LessonSummary[], query: string): LessonSummary[] {
+  const words = searchForm(query).split(/\s+/).filter(Boolean);
+  return lessons.filter((lesson) => {
+    const text = searchForm(`${lesson.title} ${lesson.topic}`);
+    return words.every((word) => text.includes(word));
+  });
+}
+
 export function buildLessonCatalogViewModel(
   lessons: readonly LessonSummary[],
   requestedTopic: string = ALL_LESSONS_TOPIC,
+  query: string = '',
 ): LessonCatalogViewModel {
   const topicNames = [...new Set(
     lessons
@@ -45,7 +60,7 @@ export function buildLessonCatalogViewModel(
   const matchingLessons = selectedTopic === ALL_LESSONS_TOPIC
     ? [...lessons]
     : lessons.filter((lesson) => lesson.topic.trim() === selectedTopic);
-  const visibleLessons = matchingLessons.sort((left, right) => (
+  const visibleLessons = searchLessons(matchingLessons, query).sort((left, right) => (
     compareVietnameseText(left.title, right.title)
     || left.lesson_id.localeCompare(right.lesson_id)
     || left.version_id.localeCompare(right.version_id)
@@ -55,6 +70,6 @@ export function buildLessonCatalogViewModel(
     topics,
     selectedTopic,
     visibleLessons,
-    emptyState: lessons.length === 0 ? 'no-lessons' : null,
+    emptyState: lessons.length === 0 ? 'no-lessons' : visibleLessons.length === 0 ? 'no-match' : null,
   };
 }

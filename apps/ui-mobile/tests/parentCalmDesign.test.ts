@@ -71,7 +71,7 @@ describe('FEAT-102 calm parent design', () => {
   it('names the tabs as the mockup does and keeps the camera button readable to a screen reader', () => {
     const bar = source('screens/ParentBottomBar.tsx');
     expect(bar).toContain("label: 'Truyện'");
-    expect(bar).toContain("label: 'Gia đình'");
+    expect(bar).toContain("label: 'Cài đặt'");
     expect(bar).not.toContain('Sáng tạo</Text>');
     expect(bar).toContain("'Tiếp tục buổi sáng tạo đang mở' : 'Mở luồng sáng tạo'");
     expect(bar).toContain('const totalBarHeight = barHeight + bottom;');

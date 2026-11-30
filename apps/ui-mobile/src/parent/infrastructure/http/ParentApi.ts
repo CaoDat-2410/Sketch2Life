@@ -550,10 +550,19 @@ export class ParentApi implements ParentApiPort {
     }
   }
 
-  listLessons() {
-    return this.request<{ contract: string; items: LessonSummary[]; next_cursor: string | null }>(
-      '/api/lesson-library/v1/me/lessons?source=ALL&limit=50', 'GET', undefined, 30_000,
+  /** The search works on the phone, so every page is read (at most ten of fifty). */
+  async listLessons() {
+    const path = '/api/lesson-library/v1/me/lessons?source=ALL&limit=50';
+    const readPage = (cursor: string | null) => this.request<{ contract: string; items: LessonSummary[]; next_cursor: string | null }>(
+      cursor ? `${path}&cursor=${encodeURIComponent(cursor)}` : path, 'GET', undefined, 30_000,
     );
+    let page = await readPage(null);
+    const items = [...(page.items ?? [])];
+    for (let pages = 1; page.next_cursor && pages < 10; pages += 1) {
+      page = await readPage(page.next_cursor);
+      items.push(...(page.items ?? []));
+    }
+    return { ...page, items };
   }
 
   listLessonInvitations() {

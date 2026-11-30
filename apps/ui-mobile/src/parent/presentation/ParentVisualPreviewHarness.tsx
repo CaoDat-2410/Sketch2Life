@@ -15,6 +15,7 @@ import type {
   ParentQuotaProduct,
   ParentVideoQuota,
   ParentProfileViewV1,
+  ParentStoryRunSummary,
   ParentStoryRunV1,
   ParentActivitySuggestionSetV1,
   ParentTopicCardV1,
@@ -22,8 +23,10 @@ import type {
   StoryDraft,
 } from '../domain/types';
 import type { ParentCapabilityState } from '../application/ports/ParentCapabilityPorts';
+import type { RunContent } from '../application/parentRunContent';
 import { createUnavailableParentConsentState } from './navigation/workflowTypes';
 import { Card, Notice, PrimaryButton, ScreenFrame, ScreenScrollView, SecondaryButton, palette } from './components/ui';
+import { useAppBack } from './components/useHardwareBack';
 import { AccountScreen } from './screens/AccountScreen';
 import { ActivityScreen } from './screens/ActivityScreen';
 import { AuthScreen } from './screens/AuthScreen';
@@ -60,11 +63,11 @@ import {
 const previewTabs = [
   { id: 'auth', label: 'Đăng nhập' },
   { id: 'account', label: 'Tài khoản' },
-  { id: 'settings', label: 'Cài đặt' },
+  { id: 'settings', label: 'Trong buổi vẽ' },
   { id: 'home', label: 'Trang chủ' },
   { id: 'home-new', label: 'Trang chủ · buổi mới' },
-  { id: 'profiles', label: 'Gia đình' },
-  { id: 'family-unselected', label: 'Gia đình · chưa chọn' },
+  { id: 'profiles', label: 'Cài đặt' },
+  { id: 'family-unselected', label: 'Cài đặt · chưa chọn' },
   { id: 'profile-create', label: 'Tạo hồ sơ' },
   { id: 'profile-edit', label: 'Sửa hồ sơ' },
   { id: 'sharing', label: 'Chia sẻ' },
@@ -85,6 +88,7 @@ const previewTabs = [
   { id: 'handoff', label: 'Trạng thái' },
   { id: 'history', label: 'Lịch sử buổi' },
   { id: 'lesson-history', label: 'Bài đã học' },
+  { id: 'history-data', label: 'Lịch sử · dữ liệu' },
   { id: 'quota', label: 'Lượt dùng' },
   { id: 'quota-data', label: 'Lượt dùng · dữ liệu' },
   { id: 'video-quota', label: 'Video · hết lượt' },
@@ -163,6 +167,14 @@ const previewLessons: LessonSummary[] = [
     lesson_id: 'preview-lesson-02',
     version_id: 'Mô phỏng · phiên bản 02',
     title: 'Mô phỏng · chăm sóc hạt giống',
+  },
+  {
+    ...previewLessonSummary,
+    lesson_id: 'preview-lesson-03',
+    version_id: 'Mô phỏng · phiên bản 03',
+    title: 'Mô phỏng · vòng đời con bướm',
+    topic: 'Côn trùng',
+    access_source: 'PUBLIC',
   },
 ];
 
@@ -312,6 +324,18 @@ const previewStory: StoryDraft = {
 };
 
 const previewTranscript: ParentRunTranscriptV1 | null = null;
+
+// Made-up history: one session with an activity, one without, one whose content could not be read.
+const previewRuns: ParentStoryRunSummary[] = [
+  { run_id: 'preview-run-open', parent_profile_id: 'preview', run_state: 'VIDEO_READY', revision: 1, deleting: false, can_cancel: true, can_delete: false, created_at: '2026-11-27T08:00:00Z', updated_at: '2026-11-27T08:00:00Z' },
+  { run_id: 'preview-run-done', parent_profile_id: 'preview', run_state: 'COMPLETED', revision: 1, deleting: false, can_cancel: false, can_delete: true, created_at: '2026-11-26T08:00:00Z', updated_at: '2026-11-26T08:00:00Z' },
+  { run_id: 'preview-run-unread', parent_profile_id: 'preview', run_state: 'FAILED', revision: 1, deleting: false, can_cancel: false, can_delete: true, created_at: '2026-11-20T08:00:00Z', updated_at: '2026-11-20T08:00:00Z' },
+];
+const previewRunContents: Record<string, RunContent | null> = {
+  'preview-run-open': { activity: null, story: { ...previewStory, title: 'Mô phỏng · hươu nâu và cánh đồng' }, subject: null },
+  'preview-run-done': { activity: { ...previewActivity, activity_ref: null, source: 'AI_GENERATED_DRAFT', lesson_title: null, lesson_topic: null }, story: previewStory, subject: null },
+  'preview-run-unread': null,
+};
 
 function previewNotificationDate(daysAgo: number, hour: number): string {
   const date = new Date();
@@ -483,6 +507,8 @@ function UnderstandingPreview(): React.JSX.Element {
 
 export function ParentVisualPreviewHarness(): React.JSX.Element {
   const [activePreview, setActivePreview] = useState<PreviewId>('auth');
+  // Android Back answers the screen's own arrow here too, as in the app.
+  useAppBack('home', ignoreAction);
   const previewScreens: Record<PreviewId, React.JSX.Element> = {
     auth: <AuthScreen
       busy={false}
@@ -521,6 +547,8 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onResumeRun={ignoreAction}
     />,
     profiles: <ProfileScreen
+      quota={previewQuota}
+      quotaState="ready"
       profiles={[previewProfile]}
       pendingDeletions={[]}
       selectedProfileId={previewProfile.profile_id}
@@ -664,8 +692,9 @@ export function ParentVisualPreviewHarness(): React.JSX.Element {
       onBack={ignoreAction}
     />,
     handoff: <HandoffScreen storyTitle="Mô phỏng · kịch bản đã xác nhận" events={[]} videoCapability={unavailable('video')} jobStage={{ state: 'unavailable', stage: 'unavailable' }} onResumeActiveRun={ignoreAction} />,
-    history: <StoryHistoryScreen capability={unavailable('run-history')} runs={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
+    history: <StoryHistoryScreen capability={unavailable('run-history')} runs={[]} loading={false} error="" hasMore={false} contents={{}} onRetryContents={ignoreAction} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
     'lesson-history': <LessonHistoryScreen capability={unavailable('lesson-history')} deliveries={[]} loading={false} error="" hasMore={false} onLoad={ignoreAction} onLoadMore={ignoreAction} onSubmitFeedback={pendingPreviewAsync} onBack={ignoreAction} />,
+    'history-data': <StoryHistoryScreen capability={available('run-history')} runs={previewRuns} loading={false} error="" hasMore={false} contents={previewRunContents} onRetryContents={ignoreAction} onLoad={ignoreAction} onLoadMore={ignoreAction} onCancel={ignoreAction} onDelete={ignoreAction} onWatch={ignoreAction} onBack={ignoreAction} />,
     quota: <QuotaScreen
       capability={unavailable('quota')}
       quota={null}

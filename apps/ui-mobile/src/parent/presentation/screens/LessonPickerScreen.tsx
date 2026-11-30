@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { LessonSummary } from '../../domain/types';
+import { LessonSearchField } from '../components/LessonSearchField';
 import { Card, Notice, ScreenFrame, TextButton, palette } from '../components/ui';
+import { searchLessons } from './catalogViewModel';
 
 type Props = {
   lessons: LessonSummary[];
@@ -17,6 +19,8 @@ type Props = {
 
 export function LessonPickerScreen(props: Props): React.JSX.Element {
   const selection = props.lessons.find((lesson) => lesson.lesson_id === props.selectedId);
+  const [query, setQuery] = useState('');
+  const found = searchLessons(props.lessons, query);
 
   return (
     <ScreenFrame
@@ -25,6 +29,15 @@ export function LessonPickerScreen(props: Props): React.JSX.Element {
       footer={selection ? <TextButton label="Không dùng bài học" onPress={props.onClear} /> : undefined}
     >
       {props.error ? <Notice text={props.error} tone="error" /> : null}
+
+      {props.lessons.length > 0 ? <View style={styles.searchRow}><LessonSearchField value={query} onChange={setQuery} /></View> : null}
+
+      {props.lessons.length > 0 && found.length === 0 ? (
+        <Card style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Không tìm thấy giáo án</Text>
+          <TextButton label="Xóa tìm kiếm" onPress={() => setQuery('')} />
+        </Card>
+      ) : null}
 
       {props.loading && props.lessons.length === 0 ? (
         <Card style={styles.stateCard}>
@@ -42,7 +55,7 @@ export function LessonPickerScreen(props: Props): React.JSX.Element {
         </Card>
       ) : null}
 
-      {props.lessons.map((lesson) => {
+      {found.map((lesson) => {
         const selected = props.selectedId === lesson.lesson_id;
         const busy = props.loadingId === lesson.lesson_id;
         return (
@@ -97,6 +110,7 @@ const colors = {
 };
 
 const styles = StyleSheet.create({
+  searchRow: { flexDirection: 'row' },
   stateCard: { alignItems: 'center', backgroundColor: '#FFFEFC', borderColor: colors.border, borderRadius: 20, flexDirection: 'row', gap: 11, minWidth: 0 },
   stateText: { color: palette.muted, fontSize: 13, lineHeight: 19, flexShrink: 1, textAlign: 'center' },
   emptyCard: { alignItems: 'center', backgroundColor: '#FFFEFC', borderColor: colors.border, borderRadius: 20, gap: 9, padding: 22, minWidth: 0 },
