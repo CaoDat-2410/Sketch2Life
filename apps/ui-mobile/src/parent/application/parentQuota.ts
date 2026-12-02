@@ -14,7 +14,7 @@ export const INVOICE_POLL_INTERVAL_MS = 2_000;
 export const INVOICE_POLL_MAX_ATTEMPTS = 30;
 export const CHECKOUT_URL_MISSING_COPY = 'Cổng thanh toán chưa trả về liên kết checkout.';
 
-export type ParentPaymentProvider = 'MOMO' | 'VNPAY';
+export type ParentPaymentProvider = 'VNPAY';
 export type ParentPaymentMessage = { kind: 'pending' | 'success' | 'failure'; text: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -181,16 +181,12 @@ export function readParentQuotaInvoices(value: unknown): ParentQuotaInvoicePage 
 export function readParentQuotaPaymentSettings(value: unknown): ParentQuotaPaymentSettings | null {
   if (!isRecord(value)
     || !isBoolean(value.real_payments_enabled)
-    || !isBoolean(value.momo_checkout_enabled)
     || !isBoolean(value.vnpay_checkout_enabled)
-    || !isBoolean(value.momo_sandbox_enabled)
     || !isBoolean(value.vnpay_sandbox_enabled)
     || !isBoolean(value.monthly_auto_renew_enabled)) return null;
   return {
     real_payments_enabled: value.real_payments_enabled,
-    momo_checkout_enabled: value.momo_checkout_enabled,
     vnpay_checkout_enabled: value.vnpay_checkout_enabled,
-    momo_sandbox_enabled: value.momo_sandbox_enabled,
     vnpay_sandbox_enabled: value.vnpay_sandbox_enabled,
     monthly_auto_renew_enabled: value.monthly_auto_renew_enabled,
   };
@@ -217,7 +213,6 @@ export function readParentQuotaCancelResult(value: unknown): ParentQuotaCancelRe
 
 export function enabledQuotaProviders(settings: ParentQuotaPaymentSettings): { provider: ParentPaymentProvider; sandbox: boolean }[] {
   return [
-    ...(settings.momo_checkout_enabled ? [{ provider: 'MOMO' as const, sandbox: settings.momo_sandbox_enabled }] : []),
     ...(settings.vnpay_checkout_enabled ? [{ provider: 'VNPAY' as const, sandbox: settings.vnpay_sandbox_enabled }] : []),
   ];
 }
@@ -232,7 +227,8 @@ export function isCheckoutUrlOpenable(value: string | null): value is string {
 }
 
 export function invoicePaymentAttempt(invoice: ParentQuotaInvoice) {
-  if (invoice.state !== 'PENDING') return undefined;
+  // Invoices of a retired provider are history only: nothing to open, resume or check.
+  if (invoice.provider !== 'VNPAY' || invoice.state !== 'PENDING') return undefined;
   return invoice.attempts.find((attempt) => ['REQUESTING', 'OPEN', 'UNKNOWN'].includes(attempt.state));
 }
 
@@ -333,21 +329,21 @@ export async function pollParentInvoice(options: {
 export function terminalInvoiceMessage(invoice: ParentQuotaInvoice): ParentPaymentMessage | null {
   if (invoice.state === 'PAID') return { kind: 'success', text: 'Thanh toán đã được xác nhận; quota đã được cộng vào số dư gia đình.' };
   if (invoice.state === 'FAILED') return { kind: 'failure', text: 'Cổng xác nhận giao dịch đã hết hạn hoặc thất bại. Bạn có thể tạo đơn thanh toán mới.' };
-  if (invoice.state === 'CANCELED') return { kind: 'failure', text: 'Hóa đơn VNPay đã được hủy. Bạn có thể chọn phương thức thanh toán khác.' };
+  if (invoice.state === 'CANCELED') return { kind: 'failure', text: 'Hóa đơn VNPay đã được hủy. Bạn có thể tạo đơn thanh toán mới.' };
   return null;
 }
 
 export function reconcileResultMessage(result: ParentQuotaReconcileResult): ParentPaymentMessage {
   if (result.state === 'PAID') return { kind: 'success', text: 'Thanh toán đã được xác nhận; quota đã được cộng vào số dư gia đình.' };
   if (result.state === 'FAILED') return { kind: 'failure', text: 'Cổng xác nhận giao dịch đã hết hạn hoặc thất bại. Bạn có thể tạo đơn thanh toán mới.' };
-  if (result.state === 'CANCELED') return { kind: 'success', text: 'Hóa đơn đã được hủy. Bạn có thể chọn phương thức thanh toán khác.' };
+  if (result.state === 'CANCELED') return { kind: 'success', text: 'Hóa đơn đã được hủy. Bạn có thể tạo đơn thanh toán mới.' };
   return { kind: 'pending', text: 'Cổng chưa có kết quả cuối. Hóa đơn vẫn được giữ; mở lại liên kết còn hạn hoặc kiểm tra lại sau.' };
 }
 
 export function cancelResultMessage(result: ParentQuotaCancelResult): ParentPaymentMessage {
   if (result.state === 'PAID') return { kind: 'success', text: 'VNPay xác nhận đã thanh toán; quota đã được cộng vào số dư gia đình.' };
-  if (result.state === 'FAILED') return { kind: 'failure', text: 'VNPay xác nhận giao dịch thất bại. Bạn có thể tạo đơn mới hoặc chọn cổng khác.' };
-  if (result.state === 'CANCELED') return { kind: 'success', text: 'Đã hủy hóa đơn hết hạn. Bạn có thể chọn lại VNPay hoặc MoMo để tạo đơn mới.' };
+  if (result.state === 'FAILED') return { kind: 'failure', text: 'VNPay xác nhận giao dịch thất bại. Bạn có thể tạo đơn mới.' };
+  if (result.state === 'CANCELED') return { kind: 'success', text: 'Đã hủy hóa đơn hết hạn. Bạn có thể tạo đơn VNPay mới.' };
   return { kind: 'pending', text: 'VNPay chưa xác nhận giao dịch đã đóng. Hóa đơn vẫn được giữ an toàn; kiểm tra lại sau.' };
 }
 
@@ -365,7 +361,6 @@ export function quotaPaymentErrorMessage(failure: unknown): string {
   if (code === 'VNPAY_QUERY_GATEWAY_ERROR') return 'Cổng đối soát VNPay đang trả lỗi hệ thống. Hóa đơn chưa được xác minh và quota chưa thay đổi. Hãy thử kiểm tra lại sau.';
   if (code === 'VNPAY_QUERY_RESPONSE_MISMATCH' || code === 'VNPAY_QUERY_INVALID_RESPONSE') return 'Thông tin đối soát VNPay chưa khớp hóa đơn. Trạng thái và quota không thay đổi; cần đối chiếu giao dịch với VNPay.';
   if (code === 'VNPAY_QUERY_REJECTED') return 'VNPay chưa xác nhận được giao dịch. Hóa đơn vẫn được giữ để đối soát; không tạo thanh toán khác lúc này.';
-  if (code === 'MOMO_AMOUNT_OUT_OF_RANGE') return 'Giá gói nằm ngoài giới hạn giao dịch MoMo. Hãy chọn phương thức khác hoặc thử lại sau.';
   if (code === 'INVOICE_NOT_FOUND') return 'Hóa đơn không còn khả dụng.';
   if (code === 'INVALID_API_RESPONSE') return 'Máy chủ trả về dữ liệu chưa đầy đủ. Hãy tải lại trạng thái.';
   if (code === 'NETWORK_ERROR') return 'Không kết nối được máy chủ.';

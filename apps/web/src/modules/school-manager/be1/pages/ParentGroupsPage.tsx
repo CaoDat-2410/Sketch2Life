@@ -139,6 +139,8 @@ export function ParentGroupsPage() {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [creationError, setCreationError] = useState("");
   const [creationSuccess, setCreationSuccess] = useState("");
@@ -243,7 +245,8 @@ export function ParentGroupsPage() {
   const createGroup = async (event: FormEvent) => {
     event.preventDefault();
     const name = displayName.trim();
-    if (!name || creating) return;
+    if (creating) return;
+    if (!name) { setNameTouched(true); nameRef.current?.focus(); return; }
     const idempotencyKey = retryKey ?? createIdempotencyKey();
     setCreating(true);
     setCreationError("");
@@ -251,6 +254,7 @@ export function ParentGroupsPage() {
     try {
       const created = await managerBusinessService.createParentGroup(name, idempotencyKey);
       setDisplayName("");
+      setNameTouched(false);
       setRetryKey(null);
       setCreationSuccess("Đã tạo nhóm “" + created.display_name + "” theo xác nhận của backend.");
       setLoading(true);
@@ -483,14 +487,17 @@ export function ParentGroupsPage() {
             </div>
             <span className="manager-business-chip">Quản trị trường</span>
           </div>
-          <form className="manager-business-create-form cozy-form-stack" onSubmit={(event) => void createGroup(event)}>
+          <form className="manager-business-create-form cozy-form-stack" noValidate onSubmit={(event) => void createGroup(event)}>
             <FormField
+              error={nameTouched && !displayName.trim() ? "Nhập tên nhóm phụ huynh." : undefined}
               label="Tên nhóm phụ huynh"
               htmlFor="parent-group-name"
               required
               help="Nếu mạng ngắt và kết quả chưa rõ, gửi lại sẽ dùng cùng mã yêu cầu để tránh tạo trùng."
             >
               <input
+                ref={nameRef}
+                onBlur={() => setNameTouched(true)}
                 id="parent-group-name"
                 className="cozy-input"
                 value={displayName}
@@ -504,15 +511,12 @@ export function ParentGroupsPage() {
             </FormField>
             {creationError && <Alert role="alert" tone="danger">{creationError}</Alert>}
             {creationSuccess && <Alert role="status" tone="success">{creationSuccess}</Alert>}
-            {!creating && !displayName.trim() && (
-              <p className="cozy-form-disabled-hint">Nhập tên nhóm phụ huynh để bật nút tạo nhóm.</p>
-            )}
             <div className="cozy-form-actions" style={{ marginTop: 0 }}>
               <Button
                 type="submit"
                 variant="primary"
                 loading={creating}
-                disabled={creating || !displayName.trim()}
+                disabled={creating}
                 iconLeft={<Plus size={16} aria-hidden="true" />}
               >
                 {creating ? "Đang gửi…" : requestOutcomeUnknown ? "Gửi lại cùng yêu cầu" : "Tạo nhóm"}

@@ -236,6 +236,8 @@ export function WebAppShell({
   const [newPassword, setNewPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
+  const [passwordTouched, setPasswordTouched] = useState({ current: false, next: false, confirmation: false });
+  const [wrongPassword, setWrongPassword] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const isPlatformAdmin = portal === "platform";
   const isSchoolManager = portal === "manager";
@@ -300,10 +302,10 @@ export function WebAppShell({
   const changePassword = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPasswordMessage("");
-    if (newPassword.length < 6 || newPassword !== passwordConfirmation) {
-      setPasswordMessage("Mật khẩu mới cần ít nhất 6 ký tự và hai ô phải trùng nhau.");
-      return;
-    }
+    setPasswordTouched({ current: true, next: true, confirmation: true });
+    setWrongPassword(false);
+    const invalidId = !currentPassword ? "s2l-current-password" : newPassword.length < 6 ? "s2l-new-password" : newPassword !== passwordConfirmation ? "s2l-confirm-password" : null;
+    if (invalidId) { document.getElementById(invalidId)?.focus(); return; }
     setPasswordBusy(true);
     try {
       await authService.changePassword(currentPassword, newPassword);
@@ -311,7 +313,13 @@ export function WebAppShell({
       setCurrentPassword("");
       setNewPassword("");
       setPasswordConfirmation("");
-    } catch {
+      setPasswordTouched({ current: false, next: false, confirmation: false });
+    } catch (cause) {
+      const code = (cause as { code?: unknown } | null)?.code;
+      if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
+        setWrongPassword(true);
+        document.getElementById("s2l-current-password")?.focus();
+      }
       setPasswordMessage("Không thể đổi mật khẩu. Kiểm tra mật khẩu hiện tại rồi thử lại.");
     } finally {
       setPasswordBusy(false);
@@ -462,22 +470,22 @@ export function WebAppShell({
         titleIcon={<span className="s2l-password-icon"><KeyRound size={19} aria-hidden="true" /></span>}
         className="s2l-password-dialog"
       >
-        <form className="s2l-password-form cozy-form-stack" onSubmit={(event) => void changePassword(event)} aria-busy={passwordBusy}>
-          <FormField label="Mật khẩu hiện tại" htmlFor="s2l-current-password" required>
+        <form className="s2l-password-form cozy-form-stack" noValidate onSubmit={(event) => void changePassword(event)} aria-busy={passwordBusy}>
+          <FormField label="Mật khẩu hiện tại" htmlFor="s2l-current-password" required error={wrongPassword ? "Mật khẩu hiện tại không đúng." : passwordTouched.current && !currentPassword ? "Nhập mật khẩu hiện tại." : undefined}>
             <div className="s2l-password-control">
-            <input id="s2l-current-password" className="cozy-input" type={visiblePasswords[0] ? "text" : "password"} autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+            <input id="s2l-current-password" className="cozy-input" type={visiblePasswords[0] ? "text" : "password"} autoComplete="current-password" required value={currentPassword} onBlur={() => setPasswordTouched((value) => ({ ...value, current: true }))} onChange={(event) => { setCurrentPassword(event.target.value); setWrongPassword(false); }} />
               <button type="button" className="s2l-password-visibility" aria-label={visiblePasswords[0] ? "\u1ea8n m\u1eadt kh\u1ea9u hi\u1ec7n t\u1ea1i" : "Hi\u1ec7n m\u1eadt kh\u1ea9u hi\u1ec7n t\u1ea1i"} aria-pressed={visiblePasswords[0]} aria-controls="s2l-current-password" onClick={() => setVisiblePasswords((values) => values.map((value, index) => index === 0 ? !value : value))}>{visiblePasswords[0] ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
             </div>
           </FormField>
-          <FormField label="Mật khẩu mới" htmlFor="s2l-new-password" required>
+          <FormField label="Mật khẩu mới" htmlFor="s2l-new-password" required error={passwordTouched.next && newPassword.length < 6 ? "Mật khẩu mới cần ít nhất 6 ký tự." : undefined}>
             <div className="s2l-password-control">
-            <input id="s2l-new-password" className="cozy-input" type={visiblePasswords[1] ? "text" : "password"} autoComplete="new-password" minLength={6} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
+            <input id="s2l-new-password" className="cozy-input" type={visiblePasswords[1] ? "text" : "password"} autoComplete="new-password" minLength={6} required value={newPassword} onBlur={() => setPasswordTouched((value) => ({ ...value, next: true }))} onChange={(event) => setNewPassword(event.target.value)} />
               <button type="button" className="s2l-password-visibility" aria-label={visiblePasswords[1] ? "\u1ea8n m\u1eadt kh\u1ea9u m\u1edbi" : "Hi\u1ec7n m\u1eadt kh\u1ea9u m\u1edbi"} aria-pressed={visiblePasswords[1]} aria-controls="s2l-new-password" onClick={() => setVisiblePasswords((values) => values.map((value, index) => index === 1 ? !value : value))}>{visiblePasswords[1] ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
             </div>
           </FormField>
-          <FormField label="Xác nhận mật khẩu mới" htmlFor="s2l-confirm-password" required>
+          <FormField label="Xác nhận mật khẩu mới" htmlFor="s2l-confirm-password" required error={passwordTouched.confirmation && newPassword !== passwordConfirmation ? "Hai mật khẩu không trùng nhau." : undefined}>
             <div className="s2l-password-control">
-            <input id="s2l-confirm-password" className="cozy-input" type={visiblePasswords[2] ? "text" : "password"} autoComplete="new-password" minLength={6} required value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} />
+            <input id="s2l-confirm-password" className="cozy-input" type={visiblePasswords[2] ? "text" : "password"} autoComplete="new-password" minLength={6} required value={passwordConfirmation} onBlur={() => setPasswordTouched((value) => ({ ...value, confirmation: true }))} onChange={(event) => setPasswordConfirmation(event.target.value)} />
               <button type="button" className="s2l-password-visibility" aria-label={visiblePasswords[2] ? "\u1ea8n m\u1eadt kh\u1ea9u x\u00e1c nh\u1eadn" : "Hi\u1ec7n m\u1eadt kh\u1ea9u x\u00e1c nh\u1eadn"} aria-pressed={visiblePasswords[2]} aria-controls="s2l-confirm-password" onClick={() => setVisiblePasswords((values) => values.map((value, index) => index === 2 ? !value : value))}>{visiblePasswords[2] ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
             </div>
           </FormField>

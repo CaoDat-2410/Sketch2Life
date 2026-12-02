@@ -56,10 +56,6 @@ function providerLabel(provider: string) {
   return provider === "MOMO" ? "MoMo" : provider === "VNPAY" ? "VNPay" : provider === "SANDBOX" ? "Thử nghiệm (quản trị)" : "Cổng thanh toán chưa xác định";
 }
 
-function supportsPurchaseActions(provider: string) {
-  return provider === "MOMO" || provider === "VNPAY";
-}
-
 function subscriptionLabel(state: string) {
   const labels: Record<string, string> = {
     NONE: "Chưa có gói",
@@ -76,7 +72,7 @@ function errorText(cause: unknown) {
     if (cause.code === "DOWNGRADE_SCHEDULED") return "Đã lên lịch hạ sức chứa; chưa thể mua thêm slot trong kỳ này.";
     if (cause.code === "PAYMENT_ATTEMPT_ALREADY_OPEN") return "Đã có đơn mua slot đang chờ; hãy kiểm tra trạng thái đơn đó.";
     if (cause.code === "SUBSCRIPTION_REQUIRED" || cause.code === "SUBSCRIPTION_NOT_ACTIVE") return "Cần có gói đang hoạt động để mua thêm slot.";
-    if (cause.code === "MOMO_AMOUNT_OUT_OF_RANGE" || cause.code === "VNPAY_AMOUNT_OUT_OF_RANGE") return "Số tiền nằm ngoài giới hạn của cổng thanh toán.";
+    if (cause.code === "VNPAY_AMOUNT_OUT_OF_RANGE") return "Số tiền nằm ngoài giới hạn của cổng thanh toán.";
     if (cause.code === "STALE_REVISION") return "Thông tin sức chứa đã thay đổi. Hãy xem lại trước khi xác nhận.";
     if (cause.code === "SUBSCRIPTION_PERIOD_ENDED") return "Kỳ gói đã kết thúc. Hãy tải lại thông tin sức chứa.";
     if (cause.code === "CLASS_SELECTION_REQUIRED") return "Hãy chọn đủ số lớp cần tạm ngưng trước khi xác nhận.";
@@ -111,7 +107,6 @@ export function CapacityPage() {
   const [purchaseQuantity, setPurchaseQuantity] = useState("1");
   const [quote, setQuote] = useState<CapacityQuote | null>(null);
   const [purchases, setPurchases] = useState<CapacityPurchase[]>([]);
-  const [provider, setProvider] = useState<"MOMO" | "VNPAY">("MOMO");
   const actionKeys = useRef(new Map<string, string>());
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -266,16 +261,16 @@ export function CapacityPage() {
     setBusy(true); setCommandError(""); setQuote(null);
     try {
       const result = await capacityService.quote(organization.organization_id, Number(purchaseQuantity));
-      setQuote(result); setProvider(result.momo_checkout_enabled ? "MOMO" : "VNPAY");
+      setQuote(result);
     } catch (cause) { setCommandError(errorText(cause)); } finally { setBusy(false); }
   };
   const buy = async () => {
     if (!organization || !quote || busy) return;
-    const signature = JSON.stringify(["purchase", quote.quantity, provider, quote.price_id, quote.period_end, quote.quoted_at, quote.amount_vnd]);
+    const signature = JSON.stringify(["purchase", quote.quantity, "VNPAY", quote.price_id, quote.period_end, quote.quoted_at, quote.amount_vnd]);
     const key = actionKeys.current.get(signature) ?? createIdempotencyKey();
     actionKeys.current.set(signature, key); setBusy(true); setCommandError("");
     try {
-      const result = await capacityService.checkout(organization.organization_id, quote, provider, key);
+      const result = await capacityService.checkout(organization.organization_id, quote, "VNPAY", key);
       if (result.state !== "PENDING") actionKeys.current.delete(signature);
       if (result.state === "PENDING" && result.checkout_url) window.location.assign(result.checkout_url);
       else {
@@ -289,7 +284,6 @@ export function CapacityPage() {
         try {
           const updated = await capacityService.quote(organization.organization_id, quote.quantity);
           setQuote(updated);
-          setProvider(updated.momo_checkout_enabled ? "MOMO" : "VNPAY");
           setCommandError("Báo giá đã thay đổi. Hãy xem lại số tiền mới và bấm thanh toán để xác nhận lại.");
         } catch (refreshError) { setCommandError(errorText(refreshError)); }
       } else setCommandError(errorText(cause));
@@ -376,14 +370,9 @@ export function CapacityPage() {
               <p>Số lượng × đơn giá × tỷ lệ thời gian còn lại; làm tròn nửa lên đến đồng.</p>
               <strong>Tổng tạm tính: {number(quote.amount_vnd)} ₫</strong>
               <p>Ngày gia hạn không thay đổi: {formatDate(quote.period_end)}</p>
-              {(quote.momo_checkout_enabled || quote.vnpay_checkout_enabled) ? <>
-                <fieldset>
-                  <legend>Chọn cổng thanh toán</legend>
-                  {quote.momo_checkout_enabled && <label><input type="radio" name="capacity-provider" checked={provider === "MOMO"} onChange={() => setProvider("MOMO")} /> MoMo</label>}
-                  {quote.vnpay_checkout_enabled && <label><input type="radio" name="capacity-provider" checked={provider === "VNPAY"} onChange={() => setProvider("VNPAY")} /> VNPay</label>}
-                </fieldset>
-                <Button type="button" variant="primary" disabled={busy} onClick={() => void buy()}>Thanh toán</Button>
-              </> : <p>Chưa có cổng thanh toán khả dụng.</p>}
+              {quote.vnpay_checkout_enabled
+                ? <Button type="button" variant="primary" disabled={busy} onClick={() => void buy()}>Thanh toán VNPay</Button>
+                : <p>Chưa có cổng thanh toán khả dụng.</p>}
             </div>}
           </> : <p>Cần có gói đang hoạt động để mua thêm slot lớp.</p>}
           <h3>Hóa đơn sức chứa</h3>
@@ -398,11 +387,11 @@ export function CapacityPage() {
             {item.created_at && <p>Ngày tạo: {formatDate(item.created_at, true)}</p>}
             {item.attempts.map((attempt, index) => <p key={index}>
               Trạng thái cổng: {attemptLabel(attempt.state)} {attempt.expires_at && <>· Hết hạn: {formatDate(attempt.expires_at, true)}</>}
-              {supportsPurchaseActions(item.provider) && item.state === "PENDING" && (!attempt.expires_at || Date.parse(attempt.expires_at) > Date.now()) && checkoutLink(attempt.checkout_url) && <> · <a href={checkoutLink(attempt.checkout_url) ?? undefined} target="_blank" rel="noreferrer">Mở lại thanh toán</a></>}
+              {item.provider === "VNPAY" && item.state === "PENDING" && (!attempt.expires_at || Date.parse(attempt.expires_at) > Date.now()) && checkoutLink(attempt.checkout_url) && <> · <a href={checkoutLink(attempt.checkout_url) ?? undefined} target="_blank" rel="noreferrer">Mở lại thanh toán</a></>}
             </p>)}
-            {supportsPurchaseActions(item.provider) && item.state === "PENDING" && <>
+            {item.provider === "VNPAY" && item.state === "PENDING" && <>
               <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "reconcile")}>Kiểm tra trạng thái</Button>
-              {item.provider === "VNPAY" && item.attempts.some((attempt) => attempt.expires_at && Date.parse(attempt.expires_at) <= Date.now()) && <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "cancel")}>Hủy đơn đã hết hạn</Button>}
+              {item.attempts.some((attempt) => attempt.expires_at && Date.parse(attempt.expires_at) <= Date.now()) && <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "cancel")}>Hủy đơn đã hết hạn</Button>}
             </>}
           </div>)}
         </section>

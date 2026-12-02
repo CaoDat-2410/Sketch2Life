@@ -333,3 +333,28 @@ describe("inbox navigation badge", () => {
     expect(list).not.toHaveBeenCalled();
   });
 });
+
+it("validates password fields and identifies an incorrect current password", async () => {
+  vi.mocked(authService.changePassword).mockRejectedValueOnce({ code: "auth/wrong-password" });
+  renderPlatformShell();
+  fireEvent.click(screen.getByRole("button", { name: "Đổi mật khẩu" }));
+  const current = screen.getByLabelText("Mật khẩu hiện tại");
+  const next = screen.getByLabelText("Mật khẩu mới");
+  const confirmation = screen.getByLabelText("Xác nhận mật khẩu mới");
+  fireEvent.change(current, { target: { value: "old-secret" } });
+  fireEvent.change(next, { target: { value: "short" } });
+  fireEvent.change(confirmation, { target: { value: "different" } });
+  fireEvent.submit(next.closest("form")!);
+  expect(screen.getByText("Mật khẩu mới cần ít nhất 6 ký tự.")).toBeTruthy();
+  expect(screen.getByText("Hai mật khẩu không trùng nhau.")).toBeTruthy();
+  expect(document.activeElement).toBe(next);
+  fireEvent.change(next, { target: { value: "new-secret" } });
+  fireEvent.change(confirmation, { target: { value: "new-secret" } });
+  expect(screen.queryByText("Hai mật khẩu không trùng nhau.")).toBeNull();
+  fireEvent.submit(next.closest("form")!);
+  expect(await screen.findByText("Mật khẩu hiện tại không đúng.")).toBeTruthy();
+  expect(screen.getByText("Không thể đổi mật khẩu. Kiểm tra mật khẩu hiện tại rồi thử lại.")).toBeTruthy();
+  expect(document.activeElement).toBe(current);
+  fireEvent.change(current, { target: { value: "other-secret" } });
+  expect(screen.queryByText("Mật khẩu hiện tại không đúng.")).toBeNull();
+});

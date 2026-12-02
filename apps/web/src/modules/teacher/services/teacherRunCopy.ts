@@ -12,13 +12,35 @@ export function errorCopy(error: unknown): string {
  if (["PARENT_STORE_UNAVAILABLE", "PARENT_STORY_RUN_STORE_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE"].includes(error.code)) return copy.dependencyUnavailable;
  if (error.status === 503 || error.status >= 500) return copy.dependencyUnavailable;
  if (error.code === "NETWORK_ERROR") return "Không kết nối được dịch vụ. Vui lòng thử lại.";
- const messages: Record<string,string> = { ACTION_NOT_ALLOWED:"Bạn không phải giáo viên phụ trách nên chưa thực hiện được thao tác này.", TEACHER_ACTIVE_RUN_CONFLICT:"Giáo viên này đang có một lượt kể chuyện đang hoạt động.", ACTIVE_RUN_EXISTS:copy.active, SAMPLE_VIDEO_ALREADY_EXISTS:copy.used, LESSON_PLAN_NOT_APPROVED:copy.noPlan, INVALID_STATE_TRANSITION:"Lượt kể chuyện chưa ở trạng thái có thể xác nhận lại.", STALE_REVISION:"Thông tin lượt kể chuyện đã thay đổi. Hãy làm mới trước khi tiếp tục.", INVALID_REQUEST:"Yêu cầu không hợp lệ. Vui lòng kiểm tra lại.", INVALID_IDEMPOTENCY_KEY:"Yêu cầu bị trùng với một yêu cầu khác. Hãy tải lại rồi thử lại.", MULTI_CHILD_NOT_SUPPORTED:"Mỗi lượt kể chuyện chỉ dành cho một trẻ.", TRANSCRIPT_NOT_CONFIRMED:"Vui lòng xác nhận nội dung bản ghi âm trước.", SUBJECT_NOT_CONFIRMED:"Vui lòng xác nhận chủ thể của bức tranh trước.", PROFILE_CONTEXT_NOT_CONFIRMED:"Vui lòng xác nhận thông tin lượt kể chuyện.", STORY_REWRITE_LIMIT_REACHED:"Đã hết số lần viết lại câu chuyện.", VIDEO_QUOTA_EXCEEDED:"Đã hết lượt tạo video của kỳ này.", VIDEO_REGENERATION_LIMIT_REACHED:"Đã hết số lần tạo video của lượt này. Hãy hủy lượt để bắt đầu lượt mới.", VIDEO_TECHNICAL_FAILURE:"Video chưa thể tạo từ kế hoạch hiện tại. Hãy hủy lượt này rồi tạo lượt mới.", SUBSCRIPTION_RESTRICTED:"Gói dịch vụ hiện tại chưa cho phép tạo video.", AUDIO_TOO_LARGE:"Bản ghi âm vượt quá 2 phút hoặc 20 MB. Vui lòng ghi âm ngắn hơn.", IMAGE_DIMENSIONS_EXCEEDED:"Ảnh quá lớn để xử lý. Vui lòng chọn ảnh nhỏ hơn.", MEDIA_TOO_LARGE:"Tệp quá lớn. Vui lòng chọn tệp nhỏ hơn.", UNSUPPORTED_MEDIA_TYPE:"Định dạng nội dung không được hỗ trợ.", UPLOAD_INCOMPLETE:"Tệp tải lên chưa hoàn tất. Vui lòng thử lại.", UPLOAD_CHECKSUM_MISMATCH:"Dữ liệu tải lên không khớp mã kiểm tra. Hãy thử tải lại.", UPLOAD_CONTENT_MISMATCH:"Nội dung tệp không khớp định dạng đã chọn. Hãy chọn tệp khác.", INVALID_TOKEN:"Mã xem video không hợp lệ.", TOKEN_EXPIRED:"Mã xem video đã hết hạn. Đang xin mã mới.", RANGE_NOT_SATISFIABLE:"Phạm vi video được yêu cầu không hợp lệ." };
+ const messages: Record<string,string> = { ACTION_NOT_ALLOWED:"Bạn không phải giáo viên phụ trách nên chưa thực hiện được thao tác này.", TEACHER_ACTIVE_RUN_CONFLICT:"Giáo viên này đang có một lượt kể chuyện đang hoạt động.", ACTIVE_RUN_EXISTS:copy.active, SAMPLE_VIDEO_ALREADY_EXISTS:copy.used, LESSON_PLAN_NOT_APPROVED:copy.noPlan, INVALID_STATE_TRANSITION:"Lượt kể chuyện chưa ở trạng thái có thể xác nhận lại.", STALE_REVISION:"Thông tin lượt kể chuyện đã thay đổi. Hãy làm mới trước khi tiếp tục.", INVALID_REQUEST:"Yêu cầu không hợp lệ. Vui lòng kiểm tra lại.", INVALID_IDEMPOTENCY_KEY:"Yêu cầu bị trùng với một yêu cầu khác. Hãy tải lại rồi thử lại.", MULTI_CHILD_NOT_SUPPORTED:"Mỗi lượt kể chuyện chỉ dành cho một trẻ.", TRANSCRIPT_NOT_CONFIRMED:"Vui lòng xác nhận nội dung bản ghi âm trước.", SUBJECT_NOT_CONFIRMED:"Vui lòng xác nhận chủ thể của bức tranh trước.", PROFILE_CONTEXT_NOT_CONFIRMED:"Vui lòng xác nhận thông tin lượt kể chuyện.", STORY_REWRITE_LIMIT_REACHED:"Đã hết số lần viết lại câu chuyện.", VIDEO_QUOTA_EXCEEDED:"Đã hết lượt tạo video của kỳ này.", VIDEO_REGENERATION_LIMIT_REACHED:"Đã hết số lần tạo video của lượt này. Hãy hủy lượt để bắt đầu lượt mới.", VIDEO_TECHNICAL_FAILURE:"Video chưa thể tạo từ kế hoạch hiện tại. Hãy hủy lượt này rồi tạo lượt mới.", SUBSCRIPTION_RESTRICTED:"Gói dịch vụ hiện tại chưa cho phép tạo video.", AUDIO_TOO_LARGE:"Bản ghi âm vượt quá 2 phút hoặc 20 MB. Vui lòng ghi âm ngắn hơn.", IMAGE_DIMENSIONS_EXCEEDED:"Ảnh quá lớn để xử lý. Vui lòng chọn ảnh nhỏ hơn.", MEDIA_TOO_LARGE:"Tệp quá lớn. Vui lòng chọn tệp nhỏ hơn.", UNSUPPORTED_MEDIA_TYPE:"Định dạng nội dung không được hỗ trợ.", UPLOAD_INCOMPLETE:"Tệp tải lên chưa hoàn tất. Vui lòng thử lại.", UPLOAD_CHECKSUM_MISMATCH:"Dữ liệu tải lên không khớp mã kiểm tra. Hãy thử tải lại.", UPLOAD_CONTENT_MISMATCH:"Nội dung tệp không khớp định dạng đã chọn. Hãy chọn tệp khác.", STORY_INPUT_UNSAFE:"Nội dung vừa nhập có phần không phù hợp với trẻ nên chưa được nhận. Hãy sửa lại bằng nội dung nhẹ nhàng, phù hợp với lứa tuổi rồi gửi lại.", STORY_INPUT_PRIVATE_DATA:"Nội dung vừa nhập có thông tin cá nhân nên chưa được nhận. Hãy bỏ thông tin cá nhân, ví dụ số điện thoại hoặc địa chỉ, rồi gửi lại.", STORY_INPUT_NAME_INVALID:"Tên nhân vật chưa hợp lệ. Hãy dùng tên ngắn, tối đa 3 từ, chỉ gồm chữ cái, rồi gửi lại.", INVALID_TOKEN:"Mã xem video không hợp lệ.", TOKEN_EXPIRED:"Mã xem video đã hết hạn. Đang xin mã mới.", RANGE_NOT_SATISFIABLE:"Phạm vi video được yêu cầu không hợp lệ." };
  const quotaMessages: Record<string,string> = {
   QUOTA_ALLOCATION_NOT_FOUND: "Nhà trường chưa phân bổ lượt tạo video cho tài khoản giáo viên này.",
   TEACHER_QUOTA_INSUFFICIENT: "Giáo viên đã dùng hết số lượt video được phân bổ.",
   SCHOOL_QUOTA_INSUFFICIENT: "Nhà trường đã hết lượt tạo video trong kỳ này.",
  };
  return quotaMessages[error.code] ?? messages[error.code] ?? copy.generic;
+}
+
+// Safety gate G1: why the drawing was refused. The run answer does not say whether the one retake is
+// left, so every message also says what to do when it is not.
+const drawingRefusals: Record<string, string> = {
+  DRAWING_PERSONAL_DATA: "Ảnh có thông tin cá nhân được viết trong tranh. Vui lòng chụp một ảnh khác không có thông tin này.",
+  DRAWING_NOT_A_DRAWING: "Ảnh chưa phải là tranh vẽ. Vui lòng chụp lại bức tranh, không chụp người thật.",
+};
+export function drawingRefusalCopy(code: string | null | undefined): string | null {
+  const reason = drawingRefusals[code ?? ""];
+  return reason ? `${reason} Nếu không tải được ảnh khác, hãy hủy lượt này và tạo lượt mới.` : null;
+}
+
+// A script refused by the safety check is not an HTTP error: the run answer carries the code.
+const storyRefusals: Record<string, string> = {
+  STORY_SAFETY_UNSAFE: "Kịch bản vừa viết không đạt kiểm tra an toàn nên không được dùng.",
+  STORY_SAFETY_UNKNOWN: "Chưa kiểm tra được độ an toàn của kịch bản vừa viết nên kịch bản không được dùng.",
+};
+export function storyRefusalCopy(code: string | null | undefined, canRewrite: boolean): string | null {
+  const reason = storyRefusals[code ?? ""];
+  if (!reason) return null;
+  return `${reason} ${canRewrite ? "Bạn có thể bấm Viết lại và thêm gợi ý nhẹ nhàng hơn." : "Hãy hủy lượt này và tạo lượt mới."}`;
 }
 
 export function deleteErrorCopy(error: unknown): string {

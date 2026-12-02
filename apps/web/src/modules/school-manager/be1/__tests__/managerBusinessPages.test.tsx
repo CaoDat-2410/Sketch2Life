@@ -888,3 +888,33 @@ describe("Parent groups paging and idempotency key retry", () => {
     expect(minted).toBe(3);
   });
 });
+
+it("validates a blank class name and focuses it on submit", async () => {
+  vi.spyOn(classService, "listClasses").mockResolvedValue([]);
+  const create = vi.spyOn(classService, "createClass");
+  render(<MemoryRouter><ClassesPage /></MemoryRouter>);
+  const input = screen.getByLabelText("Tên lớp");
+  fireEvent.change(input, { target: { value: "   " } });
+  fireEvent.click(screen.getByRole("button", { name: "Tạo lớp" }));
+  expect(screen.getByText("Nhập tên lớp.")).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "Lớp Lá" } });
+  expect(screen.queryByText("Nhập tên lớp.")).toBeNull();
+  await screen.findByText("Chưa có lớp nào cho tài khoản này.");
+});
+
+it("validates a blank parent group name and clears the error on input", async () => {
+  vi.spyOn(managerBusinessService, "parentGroups").mockResolvedValue({ contract: "ParentGroupPageV1", items: [], next_cursor: null });
+  const create = vi.spyOn(managerBusinessService, "createParentGroup");
+  render(<MemoryRouter><ParentGroupsPage /></MemoryRouter>);
+  const input = screen.getByLabelText("Tên nhóm phụ huynh");
+  fireEvent.change(input, { target: { value: "   " } });
+  fireEvent.click(screen.getByRole("button", { name: "Tạo nhóm" }));
+  expect(screen.getByText("Nhập tên nhóm phụ huynh.")).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "Nhóm Lá" } });
+  expect(screen.queryByText("Nhập tên nhóm phụ huynh.")).toBeNull();
+  await waitFor(() => expect(managerBusinessService.parentGroups).toHaveBeenCalled());
+});

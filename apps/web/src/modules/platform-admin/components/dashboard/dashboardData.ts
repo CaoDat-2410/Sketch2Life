@@ -194,12 +194,10 @@ export function cappedSourceNote(
 
 export function isTestPaymentMode(settings: {
   real_payments_enabled: boolean;
-  momo_sandbox_enabled?: boolean;
   vnpay_sandbox_enabled?: boolean;
   billing_sandbox_enabled?: boolean;
 }): boolean {
   return !settings.real_payments_enabled
-    || settings.momo_sandbox_enabled === true
     || settings.vnpay_sandbox_enabled === true
     || settings.billing_sandbox_enabled === true;
 }

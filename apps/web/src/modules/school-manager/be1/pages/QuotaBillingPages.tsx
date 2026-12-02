@@ -63,9 +63,7 @@ type Invoice = {
 type Teacher = { teacher_ref: string; label?: string; display_name?: string | null; email_masked?: string | null };
 type PaymentSettings = {
   real_payments_enabled: boolean;
-  momo_checkout_enabled: boolean;
   vnpay_checkout_enabled: boolean;
-  momo_sandbox_enabled: boolean;
   vnpay_sandbox_enabled: boolean;
   monthly_auto_renew_enabled: boolean;
 };
@@ -145,7 +143,6 @@ function errorText(cause: unknown) {
     if (cause.code === "VNPAY_QUERY_GATEWAY_ERROR") return "Cổng đối soát VNPay đang trả lỗi hệ thống. Hóa đơn chưa được xác minh và hạn mức chưa thay đổi. Hãy thử kiểm tra lại sau hoặc đối chiếu giao dịch trên trang merchant VNPay.";
     if (cause.code === "VNPAY_QUERY_RESPONSE_MISMATCH" || cause.code === "VNPAY_QUERY_INVALID_RESPONSE") return "Thông tin đối soát VNPay chưa khớp hóa đơn. Trạng thái và hạn mức không thay đổi; cần đối chiếu giao dịch với VNPay.";
     if (cause.code === "VNPAY_QUERY_REJECTED") return "VNPay chưa xác nhận được giao dịch. Hóa đơn vẫn được giữ để đối soát; không tạo thanh toán khác lúc này.";
-    if (cause.code === "MOMO_AMOUNT_OUT_OF_RANGE") return "Giá gói nằm ngoài giới hạn giao dịch MoMo. Hãy chọn VNPay hoặc liên hệ quản trị viên để kiểm tra giá gói.";
     if (cause.code === "SCHOOL_QUOTA_INSUFFICIENT") return "Số dư hạn mức của trường không đủ cho thao tác này.";
     if (cause.code === "QUOTA_ALLOCATION_IN_USE") return "Không thể thu hồi số lượt đã được dùng.";
     if (cause.status === 403) return "Tài khoản không có quyền thao tác trong trường này.";
@@ -214,7 +211,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
   useEffect(() => {
     const cooldownPending = Object.values(reconcileCooldowns).some((until) => until > reconcileClock);
     const checkoutExpiryPending = data?.invoices.some((invoice) =>
-      invoice.state === "PENDING" && invoice.attempts.some((attempt) =>
+      invoice.provider === "VNPAY" && invoice.state === "PENDING" && invoice.attempts.some((attempt) =>
         ["REQUESTING", "OPEN", "UNKNOWN"].includes(attempt.state)
         && attempt.expires_at
         && Date.parse(attempt.expires_at) > reconcileClock,
@@ -286,19 +283,13 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
 
   const allocationsByTeacher = useMemo(() => new Map((data?.allocations ?? []).map((item) => [item.teacher_ref, item])), [data?.allocations]);
   const labelsByTeacher = useMemo(() => quotaTeacherLabels(data?.teachers ?? []), [data?.teachers]);
-  const activeProviderModes = data ? [
-    ...(data.payments.momo_checkout_enabled ? [data.payments.momo_sandbox_enabled] : []),
-    ...(data.payments.vnpay_checkout_enabled ? [data.payments.vnpay_sandbox_enabled] : []),
-  ] : [];
-  const paymentEnvironmentLabel = activeProviderModes.length === 0
+  const paymentEnvironmentLabel = !data?.payments.vnpay_checkout_enabled
     ? "Cổng thanh toán đang tắt"
-    : activeProviderModes.every(Boolean)
+    : data.payments.vnpay_sandbox_enabled
       ? "Chạy thử · không thu tiền thật"
-      : activeProviderModes.every((isSandbox) => !isSandbox)
-        ? "Cổng production"
-        : "Môi trường hỗn hợp";
+      : "Cổng production";
   const openPaymentInvoice = data?.invoices.find((invoice) =>
-    invoice.state === "PENDING" && invoice.attempts.some((attempt) =>
+    invoice.provider === "VNPAY" && invoice.state === "PENDING" && invoice.attempts.some((attempt) =>
       ["REQUESTING", "OPEN", "UNKNOWN"].includes(attempt.state),
     ),
   );
@@ -337,16 +328,16 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
     finally { setBusy(false); }
   };
 
-  const checkout = async (product: Product, provider: "MOMO" | "VNPAY") => {
+  const checkout = async (product: Product) => {
     if (!organizationPath || busy) return;
-    const keyName = `checkout:${product.product_id}:${provider}`;
+    const keyName = `checkout:${product.product_id}:VNPAY`;
     const key = commandKeys.current.get(keyName) ?? createIdempotencyKey();
     commandKeys.current.set(keyName, key);
     setBusy(true); setCommandError(""); setNotice("");
     try {
       const result = await adminBe1Request<{ invoice_id: string; state: string; checkout_url: string | null }>(
         organizationPath + "/checkout",
-        { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ product_id: product.product_id, provider, payment_mode: "MANUAL" }) },
+        { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ product_id: product.product_id, provider: "VNPAY", payment_mode: "MANUAL" }) },
       );
       if (result.checkout_url) window.location.assign(result.checkout_url);
       else throw new Error("Cổng thanh toán chưa trả về liên kết thanh toán.");
@@ -408,7 +399,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
         setPaymentStatus({ kind: "failure", text: "VNPay xác nhận giao dịch thất bại. Bạn có thể tạo đơn mới hoặc chọn cổng khác." });
       } else if (result.state === "CANCELED") {
         setInvoiceReconcileCooldown(invoiceId, null);
-        setPaymentStatus({ kind: "success", text: "Đã hủy hóa đơn hết hạn. Bạn có thể chọn lại VNPay hoặc MoMo để tạo đơn mới." });
+        setPaymentStatus({ kind: "success", text: "Đã hủy hóa đơn hết hạn. Bạn có thể thanh toán qua VNPay để tạo đơn mới." });
       } else {
         setPaymentStatus({ kind: "pending", text: "VNPay chưa xác nhận giao dịch đã đóng. Hóa đơn vẫn được giữ an toàn; kiểm tra lại sau." });
       }
@@ -486,9 +477,9 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
         </> : <>
           {openPaymentInvoice && <section className="manager-quota-payment-hold" role="alert">
             <AlertTriangle size={19} aria-hidden="true" />
-            <div><strong>{openPaymentHasCheckout ? "Có hóa đơn đang chờ thanh toán" : openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) ? "Liên kết đã hết hạn · chờ xác minh giao dịch" : "Giao dịch đang chờ xác nhận"}</strong><span>Hóa đơn {short(openPaymentInvoice.invoice_id)} · {statusLabel(openPaymentInvoice.provider)}. {openPaymentHasCheckout ? `Có thể thanh toán qua liên kết này đến ${formatPaymentExpiry(openPaymentAttempt?.expires_at ?? null)}. Hạn mức chỉ được cộng sau khi cổng xác nhận.` : openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) ? `Liên kết hết hạn lúc ${formatPaymentExpiry(openPaymentAttempt.expires_at)} nhưng VNPay chưa gửi kết quả cuối. Đừng thanh toán lại khi chưa xác minh; hãy kiểm tra trạng thái hoặc hủy đơn hết hạn trước khi chọn phương thức khác.` : "Đóng trang thanh toán không hủy hóa đơn. Hóa đơn chưa có liên kết thanh toán để mở lại; hãy kiểm tra trạng thái trước khi thử phương thức khác."}</span></div>
+            <div><strong>{openPaymentHasCheckout ? "Có hóa đơn đang chờ thanh toán" : openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) ? "Liên kết đã hết hạn · chờ xác minh giao dịch" : "Giao dịch đang chờ xác nhận"}</strong><span>Hóa đơn {short(openPaymentInvoice.invoice_id)} · {statusLabel(openPaymentInvoice.provider)}. {openPaymentHasCheckout ? `Có thể thanh toán qua liên kết này đến ${formatPaymentExpiry(openPaymentAttempt?.expires_at ?? null)}. Hạn mức chỉ được cộng sau khi cổng xác nhận.` : openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) ? `Liên kết hết hạn lúc ${formatPaymentExpiry(openPaymentAttempt.expires_at)} nhưng VNPay chưa gửi kết quả cuối. Đừng thanh toán lại khi chưa xác minh; hãy kiểm tra trạng thái hoặc hủy đơn hết hạn trước khi tạo đơn mới.` : "Đóng trang thanh toán không hủy hóa đơn. Hóa đơn chưa có liên kết thanh toán để mở lại; hãy kiểm tra trạng thái trước khi tạo đơn mới."}</span></div>
             <div className="manager-quota-hold-actions">
-              {openPaymentInvoice.provider === "VNPAY" && openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) && <button type="button" className="manager-quota-cancel" disabled={Boolean(reconcilingInvoiceId)} onClick={() => void cancelExpiredInvoice(openPaymentInvoice.invoice_id)}><X size={14} />{reconcilingInvoiceId === openPaymentInvoice.invoice_id ? "Đang xử lý…" : "Hủy đơn đã hết hạn"}</button>}
+              {openPaymentAttempt?.expires_at && attemptExpired(openPaymentAttempt.expires_at) && <button type="button" className="manager-quota-cancel" disabled={Boolean(reconcilingInvoiceId)} onClick={() => void cancelExpiredInvoice(openPaymentInvoice.invoice_id)}><X size={14} />{reconcilingInvoiceId === openPaymentInvoice.invoice_id ? "Đang xử lý…" : "Hủy đơn đã hết hạn"}</button>}
               <button type="button" className="manager-quota-reconcile" disabled={Boolean(reconcilingInvoiceId) || reconcileSecondsRemaining(openPaymentInvoice.invoice_id) > 0} title={reconcileSecondsRemaining(openPaymentInvoice.invoice_id) > 0 ? "VNPay giới hạn truy vấn trùng; chờ hết thời gian đếm ngược." : undefined} onClick={() => void reconcileInvoice(openPaymentInvoice.invoice_id)}><RefreshCw size={14} className={reconcilingInvoiceId === openPaymentInvoice.invoice_id ? "is-spinning" : undefined} />{reconcileLabel(openPaymentInvoice.invoice_id, "Kiểm tra với cổng")}</button>
             </div>
           </section>}
@@ -500,8 +491,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
               <strong className="manager-quota-product-price">{money(product.amount_vnd)}</strong>
               <p>{product.offer_kind === "MONTHLY" ? "Hạn mức theo tháng dương lịch; thanh toán thủ công mỗi kỳ." : "Hạn mức mua thêm không hết hạn cho đến khi được sử dụng."}</p>
               <div className="manager-quota-checkout-actions">
-                {data.payments.momo_checkout_enabled && <button type="button" disabled={busy || Boolean(openPaymentInvoice)} title={openPaymentInvoice ? "Cần xử lý hóa đơn đang chờ trước" : undefined} onClick={() => void checkout(product, "MOMO")}>Thanh toán MoMo</button>}
-                {data.payments.vnpay_checkout_enabled && <button type="button" disabled={busy || Boolean(openPaymentInvoice)} title={openPaymentInvoice ? "Cần xử lý hóa đơn đang chờ trước" : undefined} onClick={() => void checkout(product, "VNPAY")}>Thanh toán VNPay</button>}
+                {data.payments.vnpay_checkout_enabled && <button type="button" disabled={busy || Boolean(openPaymentInvoice)} title={openPaymentInvoice ? "Cần xử lý hóa đơn đang chờ trước" : undefined} onClick={() => void checkout(product)}>Thanh toán VNPay</button>}
                 {!data.payments.real_payments_enabled && <button type="button" disabled title="Cổng thanh toán thật chưa được cấu hình">Thanh toán chưa khả dụng</button>}
               </div>
             </article>)}</div>}
@@ -511,15 +501,16 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
             <div className="manager-business-card-heading"><div><p className="manager-business-eyebrow">Lịch sử trường</p><h2>Hóa đơn gần đây</h2></div><span className="manager-business-chip">{data.invoices.length} hóa đơn</span></div>
             {!data.invoices.length ? <div className="manager-quota-empty">Chưa có giao dịch. Hóa đơn sẽ xuất hiện sau khi tạo thanh toán.</div> : <div className="manager-quota-table-wrap"><table className="manager-quota-table"><thead><tr><th>Hóa đơn</th><th>Hạn mức</th><th>Cổng</th><th>Trạng thái</th><th>Số tiền</th><th>Thao tác</th></tr></thead><tbody>{data.invoices.map((invoice) => {
               const paymentAttempt = invoice.attempts.find((attempt) => ["REQUESTING", "OPEN", "UNKNOWN"].includes(attempt.state));
-              const canResumePayment = invoice.state === "PENDING" && paymentAttempt?.checkout_url && !attemptExpired(paymentAttempt.expires_at);
+              const hasPaymentActions = invoice.provider === "VNPAY" && invoice.state === "PENDING";
+              const canResumePayment = hasPaymentActions && paymentAttempt?.checkout_url && !attemptExpired(paymentAttempt.expires_at);
               const invoiceStateLabel = invoice.state !== "PENDING" ? statusLabel(invoice.state) : paymentAttempt?.state === "UNKNOWN" ? "Đang đối soát" : paymentAttempt?.expires_at && attemptExpired(paymentAttempt.expires_at) ? "Chờ xác minh" : "Chờ thanh toán";
               const reconcileSeconds = reconcileSecondsRemaining(invoice.invoice_id);
               return <tr key={invoice.invoice_id}><td data-label="Hóa đơn"><strong>{short(invoice.invoice_id)}</strong><small>{invoice.created_at ? new Date(invoice.created_at).toLocaleString("vi-VN") : "—"}</small></td><td data-label="Hạn mức">{number(invoice.units)} lượt</td><td data-label="Cổng">{statusLabel(invoice.provider)}</td><td data-label="Trạng thái"><span className={`manager-quota-status is-${invoice.state.toLowerCase()}`}>{invoiceStateLabel}</span></td><td data-label="Số tiền">{money(invoice.amount_vnd)}</td><td data-label="Thao tác"><div className="manager-quota-invoice-actions">
                 {canResumePayment && <><a className="manager-quota-continue" href={paymentAttempt.checkout_url ?? undefined} target="_blank" rel="noreferrer">Mở lại thanh toán <ArrowUpRight size={14} /></a>{paymentAttempt.expires_at && <small>Có hiệu lực đến {formatPaymentExpiry(paymentAttempt.expires_at)}</small>}</>}
-                {invoice.state === "PENDING" && <>
+                {hasPaymentActions && <>
                   <button type="button" className="manager-quota-reconcile" disabled={Boolean(reconcilingInvoiceId) || reconcileSeconds > 0} title={reconcileSeconds > 0 ? "VNPay giới hạn truy vấn trùng; chờ hết thời gian đếm ngược." : undefined} onClick={() => void reconcileInvoice(invoice.invoice_id)}><RefreshCw size={13} className={reconcilingInvoiceId === invoice.invoice_id ? "is-spinning" : undefined} />{reconcileLabel(invoice.invoice_id, "Kiểm tra trạng thái")}</button>{!canResumePayment && <small className="manager-quota-no-checkout">{paymentAttempt?.expires_at && attemptExpired(paymentAttempt.expires_at) ? `Liên kết hết hạn lúc ${formatPaymentExpiry(paymentAttempt.expires_at)}` : "Chờ cổng xác nhận"}</small>}
                 </>}
-                {invoice.state !== "PENDING" && "—"}
+                {!hasPaymentActions && "—"}
               </div></td></tr>;
             })}</tbody></table></div>}
             <p className="manager-quota-policy">Đóng trang thanh toán không tự hủy hóa đơn. Với VNPay, khi liên kết hết hạn, chọn “Hủy đơn hết hạn”; hệ thống xác minh với cổng trước khi cho tạo đơn mới.</p>

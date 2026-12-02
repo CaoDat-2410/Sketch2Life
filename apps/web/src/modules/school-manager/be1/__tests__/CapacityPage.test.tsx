@@ -239,40 +239,40 @@ describe("CapacityPage", () => {
 
 describe("Capacity purchases", () => {
   it("refreshes a changed quote and requires a new confirmation", async () => {
-    const original = { price_id: "price", cycle_months: 1 as const, base_amount_vnd: 100000, slot_amount_vnd: 10000, quantity: 1, current_addon_slots: 10, resulting_capacity: 21, period_start: "2026-01-01", period_end: "2026-12-31", remaining_time_ratio: "0.5", amount_vnd: 5000, formula: "half-up", quoted_at: "2026-06-01", momo_checkout_enabled: true, vnpay_checkout_enabled: true, synthetic_sandbox_price: true as const };
+    const original = { price_id: "price", cycle_months: 1 as const, base_amount_vnd: 100000, slot_amount_vnd: 10000, quantity: 1, current_addon_slots: 10, resulting_capacity: 21, period_start: "2026-01-01", period_end: "2026-12-31", remaining_time_ratio: "0.5", amount_vnd: 5000, formula: "half-up", quoted_at: "2026-06-01", vnpay_checkout_enabled: true, synthetic_sandbox_price: true as const };
     const quote = vi.spyOn(capacityService, "quote").mockResolvedValueOnce(original).mockResolvedValueOnce({ ...original, amount_vnd: 6000, quoted_at: "2026-06-02" });
     const checkout = vi.spyOn(capacityService, "checkout").mockRejectedValueOnce(new CapacityServiceError("changed", 409, "CAPACITY_QUOTE_CHANGED")).mockResolvedValueOnce({ state: "PENDING", checkout_url: null });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Xem báo giá" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Thanh toán" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Thanh toán VNPay" }));
     expect(await screen.findByText(/Tổng tạm tính: 6.000/)).toBeTruthy();
     expect(screen.getByText("Báo giá đã thay đổi. Hãy xem lại số tiền mới và bấm thanh toán để xác nhận lại.")).toBeTruthy();
     expect(quote).toHaveBeenCalledTimes(2);
     expect(checkout).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Thanh toán" }));
+    expect(checkout.mock.calls[0][2]).toBe("VNPAY");
+    fireEvent.click(screen.getByRole("button", { name: "Thanh toán VNPay" }));
     await waitFor(() => expect(checkout).toHaveBeenCalledTimes(2));
     expect(checkout.mock.calls[0][3]).not.toBe(checkout.mock.calls[1][3]);
   });
 
-  it("shows a synthetic quote and only enabled providers", async () => {
+  it("shows a synthetic quote with VNPay as the only checkout option", async () => {
     vi.spyOn(capacityService, "quote").mockResolvedValue({ price_id: "price", cycle_months: 1,
       base_amount_vnd: 100000, slot_amount_vnd: 10000, quantity: 1, current_addon_slots: 10,
       resulting_capacity: 21, period_start: "2026-01-01", period_end: "2026-12-31",
       remaining_time_ratio: "0.5", amount_vnd: 5000, formula: "half-up", quoted_at: "2026-06-01",
-      momo_checkout_enabled: false, vnpay_checkout_enabled: true, synthetic_sandbox_price: true });
+      vnpay_checkout_enabled: true, synthetic_sandbox_price: true });
     renderPage();
     expect(await screen.findByText("Giá thử nghiệm giả lập (sandbox), chưa phải giá thương mại chính thức.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Xem báo giá" }));
     expect(await screen.findByText(/Tổng tạm tính: 5.000/)).toBeTruthy();
-    expect(screen.getByText("VNPay")).toBeTruthy();
     expect(screen.queryByText("MoMo")).toBeNull();
     expect(screen.getByText(/Ngày gia hạn không thay đổi/)).toBeTruthy();
     expect(screen.getByText(/Phí gói cơ bản cho 10 slot: 100.000/)).toBeTruthy();
     expect(screen.getByText("Chu kỳ gói: 1 tháng")).toBeTruthy();
     expect(screen.getByText("Sức chứa sau khi mua: 21 lớp")).toBeTruthy();
     expect(screen.getByText(/Tỷ lệ thời gian còn lại: 50/)).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Chọn cổng thanh toán" })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "VNPay" }).getAttribute("name")).toBe("capacity-provider");
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toBeTruthy();
   });
 
   it("does not claim a paid purchase was activated when the server says otherwise", async () => {
@@ -310,17 +310,17 @@ describe("Capacity purchases", () => {
     ["finished", null, false],
     ["pending", null, true],
   ])("handles purchase retry keys after %s", async (kind, error, reused) => {
-    vi.spyOn(capacityService, "quote").mockResolvedValue({ price_id: "price", cycle_months: 1, base_amount_vnd: 100000, slot_amount_vnd: 10000, quantity: 1, current_addon_slots: 10, resulting_capacity: 21, period_start: "2026-01-01", period_end: "2026-12-31", remaining_time_ratio: "0.5", amount_vnd: 5000, formula: "half-up", quoted_at: "2026-06-01", momo_checkout_enabled: true, vnpay_checkout_enabled: true, synthetic_sandbox_price: true });
+    vi.spyOn(capacityService, "quote").mockResolvedValue({ price_id: "price", cycle_months: 1, base_amount_vnd: 100000, slot_amount_vnd: 10000, quantity: 1, current_addon_slots: 10, resulting_capacity: 21, period_start: "2026-01-01", period_end: "2026-12-31", remaining_time_ratio: "0.5", amount_vnd: 5000, formula: "half-up", quoted_at: "2026-06-01", vnpay_checkout_enabled: true, synthetic_sandbox_price: true });
     const checkout = vi.spyOn(capacityService, "checkout");
     if (error) checkout.mockRejectedValueOnce(error);
     else checkout.mockResolvedValueOnce({ state: kind === "pending" ? "PENDING" : "PAID", checkout_url: null });
     checkout.mockResolvedValue({ state: "PENDING", checkout_url: null });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Xem báo giá" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Thanh toán" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Thanh toán VNPay" }));
     await waitFor(() => expect(checkout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Thanh toán" })).not.toHaveProperty("disabled", true));
-    fireEvent.click(screen.getByRole("button", { name: "Thanh toán" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).not.toHaveProperty("disabled", true));
+    fireEvent.click(screen.getByRole("button", { name: "Thanh toán VNPay" }));
     await waitFor(() => expect(checkout).toHaveBeenCalledTimes(2));
     expect(checkout.mock.calls[0][3] === checkout.mock.calls[1][3]).toBe(reused);
   });

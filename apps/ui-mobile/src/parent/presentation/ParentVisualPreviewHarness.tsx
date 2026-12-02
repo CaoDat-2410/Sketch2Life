@@ -356,12 +356,12 @@ const previewQuotaProducts: ParentQuotaProduct[] = [
   { product_id: 'preview-product', offer_id: 'preview-offer', version: 1, display_name: 'Gói 5 lượt', offer_kind: 'TOP_UP', cycle_months: null, units: 5, amount_vnd: 249000, active: true },
 ];
 const previewQuotaInvoices: ParentQuotaInvoice[] = [
-  { invoice_id: 'preview-invoice-pending', units: 5, amount_vnd: 249000, state: 'PENDING', provider: 'MOMO', payment_mode: 'MANUAL', created_at: '2026-11-29T02:00:00Z', attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: 'https://sandbox.invalid/pay', expires_at: '2099-01-01T00:00:00Z' }] },
+  { invoice_id: 'preview-invoice-pending', units: 5, amount_vnd: 249000, state: 'PENDING', provider: 'VNPAY', payment_mode: 'MANUAL', created_at: '2026-11-29T02:00:00Z', attempts: [{ provider: 'VNPAY', state: 'OPEN', checkout_url: 'https://sandbox.invalid/pay', expires_at: '2099-01-01T00:00:00Z' }] },
   { invoice_id: 'preview-invoice-paid', units: 5, amount_vnd: 249000, state: 'PAID', provider: 'VNPAY', payment_mode: 'MANUAL', created_at: '2026-11-12T02:00:00Z', attempts: [] },
 ];
 const previewPaymentSettings: ParentQuotaPaymentSettings = {
-  real_payments_enabled: true, momo_checkout_enabled: true, vnpay_checkout_enabled: true,
-  momo_sandbox_enabled: true, vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false,
+  real_payments_enabled: true, vnpay_checkout_enabled: true,
+  vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false,
 };
 const previewVideoWithoutUnits: VideoPanel = {
   headline: 'Sẵn sàng tạo video', detail: null, tone: 'info', inFlight: false, canRequest: true, requiresReason: false,

@@ -169,9 +169,6 @@ function RealBillingMonitor() {
         </div>
         <LoadBoundary {...settings}>
           {settings.data && <div className="flex flex-wrap gap-2 text-sm">
-            <StatusBadge tone={settings.data.momo_checkout_enabled ? (settings.data.momo_sandbox_enabled ? "warn" : "success") : "neutral"} size="sm" dot>
-              MoMo: {settings.data.momo_checkout_enabled ? settings.data.momo_sandbox_enabled ? "Chạy thử sẵn sàng" : "Production sẵn sàng" : "Chưa cấu hình / đang tắt"}
-            </StatusBadge>
             <StatusBadge tone={settings.data.vnpay_checkout_enabled ? (settings.data.vnpay_sandbox_enabled ? "warn" : "success") : "neutral"} size="sm" dot>
               VNPay: {settings.data.vnpay_checkout_enabled ? settings.data.vnpay_sandbox_enabled ? "Chạy thử sẵn sàng" : "Production sẵn sàng" : "Chưa cấu hình / đang tắt"}
             </StatusBadge>
@@ -203,7 +200,7 @@ function RealBillingMonitor() {
               { title: "Hạn mức", render: (row) => <>{row.units.toLocaleString("vi-VN")} lượt<small>{row.payment_mode === "AUTO_RENEW" ? "Gia hạn tự động" : "Thanh toán thủ công"}</small></> },
               { title: "Thanh toán", render: (row) => <><Status value={row.state} /><small>{row.provider}</small></> },
               { title: "Số tiền", render: (row) => money(row.amount_vnd) },
-              { title: "Đối soát", render: (row) => row.state === "PENDING"
+              { title: "Đối soát", render: (row) => row.provider === "VNPAY" && row.state === "PENDING"
                 ? <Button disabled={reconcile.busy} onClick={() => void reconcile.run(
                     () => reconcile.send<{ state: string; reconciled: boolean }>(`/billing/quota-invoices/${encodeURIComponent(row.invoice_id)}/reconcile`),
                     (result) => {
@@ -225,7 +222,7 @@ function RealBillingMonitor() {
             items={events.data?.items ?? []}
             rowKey={(row) => row.event_id}
             emptyText="Chưa nhận phản hồi từ cổng thanh toán"
-            emptyDetail="MoMo và VNPay sẽ ghi sự kiện sau khi máy chủ xác minh chữ ký phản hồi từ cổng thanh toán."
+            emptyDetail="Sự kiện VNPay xuất hiện sau khi máy chủ xác minh chữ ký phản hồi."
             columns={[
               { title: "Cổng", render: (row) => <Status value={row.provider} /> },
               { title: "Hóa đơn", render: (row) => short(row.invoice_id) },

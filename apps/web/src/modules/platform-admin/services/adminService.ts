@@ -35,9 +35,7 @@ export type AdminSession = { account_id: string; items: Grant[] };
 export type Settings = {
   environment: string;
   real_payments_enabled: boolean;
-  momo_checkout_enabled?: boolean;
   vnpay_checkout_enabled?: boolean;
-  momo_sandbox_enabled?: boolean;
   vnpay_sandbox_enabled?: boolean;
   monthly_auto_renew_enabled?: boolean;
   billing_sandbox_enabled: boolean;

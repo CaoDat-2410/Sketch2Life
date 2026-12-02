@@ -9,6 +9,7 @@ import { Heading } from '../components/AdminUI'
 import { useAdminQuery } from '../components/adminHooks'
 import { AdminSearchInput } from '../components/AdminSearchInput'
 import { AccessibleDialog } from '../../../shared/components/ui'
+import { FormField } from '../../../shared/ui'
 
 import { readAllPages, commandClient, type Organization } from '../services/adminService'
 import { keyForSignature, userService, type AccountRole, type AccountState, type ManagedAccount } from '../services/userService'
@@ -68,6 +69,7 @@ export function UsersPage() {
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null)
   const [creating, setCreating] = useState(false)
+  const [touched, setTouched] = useState({ email: false, name: false, school: false })
   const [email, setEmail] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [newRole, setNewRole] = useState<AccountRole>('school_manager')
@@ -131,9 +133,19 @@ export function UsersPage() {
     void loadAccounts([null], { search: '', role: '', state: '' })
   }
 
+  const emailValid = email.trim().length >= 3 && email.trim().length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const nameValid = Boolean(displayName.trim()) && displayName.length <= 200
+  const schoolValid = newRole !== 'school_manager' || Boolean(organizationId.trim())
+
   const createAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (mutating || loadState !== 'ready' || !hasFirebaseAuthBridge()) return
+    if (!emailValid || !nameValid || !schoolValid) {
+      setTouched({ email: true, name: true, school: true })
+      const id = !emailValid ? 'create-account-email' : !nameValid ? 'create-account-name' : 'create-account-school'
+      document.getElementById(id)?.focus()
+      return
+    }
     const submittedEmail = email.trim()
     setMutating(true); setActionError(''); setNotice('')
     const payload = { email: submittedEmail, display_name: displayName.trim(), role: newRole, ...(newRole === 'school_manager' ? { organization_id: organizationId.trim() } : {}) }
@@ -141,7 +153,7 @@ export function UsersPage() {
     try {
       await userService.createAccount(payload, keyForSignature(mutationKeys.current, signature))
       mutationKeys.current.delete(signature)
-      setEmail(''); setDisplayName(''); setOrganizationId(''); setCreating(false)
+      setEmail(''); setDisplayName(''); setOrganizationId(''); setTouched({ email: false, name: false, school: false }); setCreating(false)
       setNotice('Đã tạo tài khoản. Email thiết lập mật khẩu đã được đưa vào hàng đợi gửi.')
       setSearch(''); setRoleFilter(''); setStateFilter(''); setHasAppliedFilters(false)
       await loadAccounts([null], { search: '', role: '', state: '' })
@@ -218,13 +230,13 @@ export function UsersPage() {
 
       {noActiveSchools && <p className='accounts-form-hint' role='status'>Hiện không có trường nào ở trạng thái đang hoạt động. Chỉ trường đang hoạt động mới có thể được chọn để gán vai trò Quản lý trường.</p>}
 
-      {creating && loadState === 'ready' && <form className='accounts-panel accounts-create-form' onSubmit={(event) => void createAccount(event)} aria-busy={mutating}>
+      {creating && loadState === 'ready' && <form className='accounts-panel accounts-create-form' noValidate onSubmit={(event) => void createAccount(event)} aria-busy={mutating}>
         <div className='accounts-panel-heading'><div><p className='accounts-eyebrow'>Danh tính mới</p><h2>Tạo tài khoản</h2></div><span className='accounts-panel-mark' aria-hidden='true'><MgIcon name='userplus' size={21} /></span></div>
         <div className='accounts-form-grid'>
-          <label className='accounts-field'><span>Email tài khoản</span><input required type='email' autoComplete='email' value={email} onChange={(event) => setEmail(event.target.value)} disabled={mutating} /></label>
-          <label className='accounts-field'><span>Tên hiển thị</span><input required maxLength={200} autoComplete='name' value={displayName} onChange={(event) => setDisplayName(event.target.value)} disabled={mutating} /></label>
+          <FormField className='accounts-field' label='Email tài khoản' htmlFor='create-account-email' required error={touched.email && !emailValid ? 'Nhập email hợp lệ, từ 3 đến 254 ký tự.' : undefined}><input id='create-account-email' required type='email' maxLength={254} autoComplete='email' value={email} onBlur={() => setTouched((current) => ({ ...current, email: true }))} onChange={(event) => setEmail(event.target.value)} disabled={mutating} /></FormField>
+          <FormField className='accounts-field' label='Tên hiển thị' htmlFor='create-account-name' required error={touched.name && !nameValid ? 'Nhập tên hiển thị, tối đa 200 ký tự.' : undefined}><input id='create-account-name' required maxLength={200} autoComplete='name' value={displayName} onBlur={() => setTouched((current) => ({ ...current, name: true }))} onChange={(event) => setDisplayName(event.target.value)} disabled={mutating} /></FormField>
           <label className='accounts-field'><span>Vai trò sản phẩm</span><AdminSelect aria-label='Vai trò sản phẩm' value={newRole} onChange={(event) => setNewRole(event.target.value as AccountRole)} disabled={mutating}>{CREATE_ROLE_OPTIONS.map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}</AdminSelect></label>
-          {newRole === 'school_manager' && <label className='accounts-field'><span>Trường học</span><AdminSelect required aria-label='Trường học cho tài khoản mới' value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} disabled={mutating || schools.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map(o => <option key={o.organization_id} value={o.organization_id}>{o.display_name}</option>)}</AdminSelect></label>}
+          {newRole === 'school_manager' && <FormField className='accounts-field' label='Trường học' htmlFor='create-account-school' required error={touched.school && !schoolValid ? 'Chọn trường học.' : undefined}><div onBlur={() => setTouched((current) => ({ ...current, school: true }))}><AdminSelect id='create-account-school' required aria-label='Trường học cho tài khoản mới' value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} disabled={mutating || schools.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map(o => <option key={o.organization_id} value={o.organization_id}>{o.display_name}</option>)}</AdminSelect></div></FormField>}
         </div>
         <p className='accounts-form-hint'>Người nhận được gửi email hướng dẫn đặt mật khẩu. Tài khoản giáo viên do Quản lý trường mời.</p>
         <div className='accounts-form-actions'><button type='button' className='accounts-button accounts-button-secondary' onClick={() => setCreating(false)} disabled={mutating}>Hủy</button><button type='submit' className='accounts-button accounts-button-primary' disabled={mutating || (newRole === 'school_manager' && (schools.loading || activeSchools.length === 0))}><MgIcon name={mutating ? 'refresh' : 'plus'} size={18} />{mutating ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}</button></div>

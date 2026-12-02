@@ -50,6 +50,8 @@ export function ClassesPage() {
     assignedOrganizationScope(),
   );
   const { displayName, retryName, actionKeys } = createDraft;
+  const [nameTouched, setNameTouched] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [capacityReached, setCapacityReached] = useState(false);
   const [stateError, setStateError] = useState("");
@@ -85,7 +87,8 @@ export function ClassesPage() {
 
   const createClass = async () => {
     const name = displayName.trim();
-    if (!name || creating) return;
+    if (creating) return;
+    if (!name) { setNameTouched(true); nameRef.current?.focus(); return; }
     // One key per user action: a retry of the same name reuses it, a changed name is a new action.
     const key = actionKeys[name] ?? createIdempotencyKey();
     if (!actionKeys[name]) {
@@ -95,6 +98,7 @@ export function ClassesPage() {
     try {
       const created = await classService.createClass(name, key);
       clearCreateDraft();
+      setNameTouched(false);
       setNotice(`Đã tạo lớp “${created.display_name}”.`);
       setClasses((items) => [created, ...items.filter((item) => item.class_id !== created.class_id)]);
       setSelectedId(created.class_id);
@@ -165,7 +169,7 @@ export function ClassesPage() {
           <h2 id="create-class-heading">Tạo lớp</h2>
           <p className="manager-business-subtle">Nhập tên lớp. Nếu kết quả gửi chưa rõ, hãy gửi lại cùng yêu cầu để tránh tạo trùng.</p>
         </div>
-        <form className="cozy-form-stack" onSubmit={(event) => { event.preventDefault(); void createClass(); }}>
+        <form className="cozy-form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void createClass(); }}>
           {capacityReached && <Alert role="alert" tone="danger">
             Tổ chức đã đạt giới hạn số lớp hiện tại. <Link to="/school/capacity">Xem sức chứa</Link>
           </Alert>}
@@ -174,20 +178,18 @@ export function ClassesPage() {
             <FormField
               className="cozy-span-4"
               label="Tên lớp"
+              error={nameTouched && !displayName.trim() ? "Nhập tên lớp." : undefined}
               htmlFor="manager-class-name"
               required
             >
-              <input id="manager-class-name" className="cozy-input" value={displayName} onChange={(event) => setCreateDraft((current) => ({ ...current, displayName: event.target.value }))} maxLength={200} required disabled={creating} />
+              <input ref={nameRef} onBlur={() => setNameTouched(true)} id="manager-class-name" className="cozy-input" value={displayName} onChange={(event) => setCreateDraft((current) => ({ ...current, displayName: event.target.value }))} maxLength={200} required disabled={creating} />
             </FormField>
             <div className="cozy-form-actions cozy-span-2 cozy-form-inline-action" style={{ marginTop: 0 }}>
-              <Button type="submit" variant="primary" loading={creating} disabled={creating || !displayName.trim()}>
+              <Button type="submit" variant="primary" loading={creating} disabled={creating}>
                 {creating ? "Đang tạo…" : retryName !== null && retryName === displayName.trim() ? "Gửi lại cùng yêu cầu" : "Tạo lớp"}
               </Button>
             </div>
           </div>
-          {!creating && !displayName.trim() && (
-            <p className="cozy-form-disabled-hint">Nhập tên lớp để bật nút tạo lớp.</p>
-          )}
         </form>
       </section>
       {notice && <div role="status" className="manager-business-subtle">{notice}</div>}

@@ -8,7 +8,7 @@ vi.mock("../../services/adminService", async (importOriginal) => {
   return { ...actual, read: readMock };
 });
 
-import { QuotaPage } from "../AdminBillingPages";
+import { BillingPage, QuotaPage } from "../AdminBillingPages";
 
 const product = {
   product_id: "product-1",
@@ -33,7 +33,7 @@ beforeEach(() => {
     if (path.includes("/billing/sandbox/quota")) return Promise.resolve({ available_units: 42, granted_units: 50, used_units: 8, grants: [] });
     if (path.includes("/billing/quota")) return Promise.resolve({ available_units: 42, granted_units: 50, used_units: 8, grants: [] });
     if (path.includes("/billing/quota-invoices")) return Promise.resolve({ items: [], total: 0 });
-    if (path === "/settings") return Promise.resolve({ billing_sandbox_enabled: true, real_payments_enabled: false, momo_checkout_enabled: false, vnpay_checkout_enabled: false });
+    if (path === "/settings") return Promise.resolve({ billing_sandbox_enabled: true, real_payments_enabled: false, vnpay_checkout_enabled: false });
     if (path.includes("/organizations")) return Promise.resolve({ items: [{ organization_id: "org-1", display_name: "Trường Một", state: "active" }], total: 1, next_cursor: null });
     return Promise.resolve(null);
   });
@@ -49,6 +49,30 @@ async function openHistory() {
   fireEvent.click(await screen.findByRole("button", { name: "Lịch sử" }));
   return screen.findByRole("dialog", { name: "Lịch sử hạn mức" });
 }
+
+it("keeps historical MoMo invoices and events visible in admin billing", async () => {
+  readMock.mockImplementation((path: string) => {
+    if (path.startsWith("/billing/quota-invoices")) return Promise.resolve({ items: [{
+      invoice_id: "legacy-invoice", owner_kind: "ORGANIZATION", owner_ref: "org-1",
+      provider: "MOMO", state: "PENDING", units: 100, amount_vnd: 100000,
+    }], total: 1 });
+    if (path.startsWith("/billing/quota-payment-events")) return Promise.resolve({ items: [{
+      event_id: "legacy-event", invoice_id: "legacy-invoice", provider: "MOMO",
+      outcome: "FAILED", amount_vnd: 100000, provider_transaction_ref: "legacy-txn",
+    }], total: 1 });
+    if (path === "/settings") return Promise.resolve({
+      billing_sandbox_enabled: false, real_payments_enabled: true, vnpay_checkout_enabled: true,
+    });
+    return Promise.resolve({ items: [], total: 0 });
+  });
+
+  render(<MemoryRouter><BillingPage /></MemoryRouter>);
+
+  expect(await screen.findByText(/^VNPay:/)).toBeTruthy();
+  expect(screen.queryByText(/^MoMo:/)).toBeNull();
+  expect(await screen.findAllByText(/^MOMO$/i)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /Kiểm tra với cổng/ })).toBeNull();
+});
 
 describe("quota product event drawer", () => {
   it("uses Vietnamese copy in the sandbox quota grant form", async () => {

@@ -23,10 +23,10 @@ function pendingInvoice(overrides: Record<string, unknown> = {}) {
     units: 100,
     amount_vnd: 100000,
     state: "PENDING",
-    provider: "MOMO",
+    provider: "VNPAY",
     payment_mode: "MANUAL",
     created_at: null,
-    attempts: [{ provider: "MOMO", state: "UNKNOWN", checkout_url: null, expires_at: null }],
+    attempts: [{ provider: "VNPAY", state: "UNKNOWN", checkout_url: null, expires_at: null }],
     ...overrides,
   };
 }
@@ -43,7 +43,7 @@ function mockInitialLoad(
     .mockResolvedValueOnce({ items: invoices, total: invoices.length } as never)
     .mockResolvedValueOnce({ items: allocations, total: allocations.length } as never)
     .mockResolvedValueOnce({ items: teachers } as never)
-    .mockResolvedValueOnce({ real_payments_enabled: true, momo_checkout_enabled: true, vnpay_checkout_enabled: false, momo_sandbox_enabled: true, vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false } as never);
+    .mockResolvedValueOnce({ real_payments_enabled: true, vnpay_checkout_enabled: true, vnpay_sandbox_enabled: true, monthly_auto_renew_enabled: false } as never);
 }
 
 function mockOrganization() {
@@ -58,6 +58,23 @@ afterEach(() => {
 });
 
 describe("School billing payment lifecycle", () => {
+  it("shows historical MoMo invoices without offering MoMo checkout", async () => {
+    mockOrganization();
+    const request = vi.mocked(adminBe1Request);
+    mockInitialLoad(request, [pendingInvoice({
+      provider: "MOMO",
+      attempts: [{ provider: "MOMO", state: "OPEN", checkout_url: "https://example.test/legacy", expires_at: null }],
+    })]);
+
+    render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
+
+    const history = await screen.findByRole("cell", { name: "MoMo" });
+    expect(history.closest("tr")?.textContent).toContain("Chờ thanh toán");
+    expect(screen.queryByRole("button", { name: /MoMo|Kiểm tra trạng thái/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Mở lại thanh toán/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", false);
+  });
+
   it("explains scheduled renewal without exposing the English billing term", async () => {
     mockOrganization();
     const request = vi.mocked(adminBe1Request);
@@ -98,7 +115,7 @@ describe("School billing payment lifecycle", () => {
 
     expect(await screen.findByText("Chờ cổng xác nhận", { selector: "small" })).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toContain("Đóng trang thanh toán không hủy hóa đơn");
-    expect(screen.getByRole("button", { name: "Thanh toán MoMo" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Kiểm tra với cổng" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Mở lại thanh toán/ })).toBeNull();
   });
@@ -106,20 +123,20 @@ describe("School billing payment lifecycle", () => {
   it("offers the original checkout link again while it is still valid", async () => {
     mockOrganization();
     const request = vi.mocked(adminBe1Request);
-    mockInitialLoad(request, [pendingInvoice({ attempts: [{ provider: "MOMO", state: "OPEN", checkout_url: "https://test-payment.momo.vn/checkout/one", expires_at: new Date(Date.now() + 5 * 60_000).toISOString() }] })]);
+    mockInitialLoad(request, [pendingInvoice({ attempts: [{ provider: "VNPAY", state: "OPEN", checkout_url: "https://sandbox.vnpayment.vn/checkout/one", expires_at: new Date(Date.now() + 5 * 60_000).toISOString() }] })]);
 
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
 
     const resume = await screen.findByRole("link", { name: /Mở lại thanh toán/ });
-    expect(resume.getAttribute("href")).toBe("https://test-payment.momo.vn/checkout/one");
+    expect(resume.getAttribute("href")).toBe("https://sandbox.vnpayment.vn/checkout/one");
     expect(resume.getAttribute("target")).toBe("_blank");
-    expect(screen.getByRole("button", { name: "Thanh toán MoMo" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
   });
 
   it("reconciles the invoice with the provider and tells the manager when a fresh order is safe", async () => {
     mockOrganization();
     const request = vi.mocked(adminBe1Request);
-    mockInitialLoad(request, [pendingInvoice({ attempts: [{ provider: "MOMO", state: "OPEN", checkout_url: null, expires_at: new Date(Date.now() - 1000).toISOString() }] })]);
+    mockInitialLoad(request, [pendingInvoice({ attempts: [{ provider: "VNPAY", state: "OPEN", checkout_url: null, expires_at: new Date(Date.now() - 1000).toISOString() }] })]);
     request.mockResolvedValueOnce({ invoice_id: "invoice-pending-1", state: "FAILED", reconciled: true } as never);
     mockInitialLoad(request, [pendingInvoice({ state: "FAILED" })]);
 
@@ -131,7 +148,7 @@ describe("School billing payment lifecycle", () => {
       "/organizations/org-qa/video-quota/invoices/invoice-pending-1/reconcile",
       { method: "POST" },
     ));
-    expect(screen.getByRole("button", { name: "Thanh toán MoMo" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", false);
   });
 
   it("keeps an expired invoice unverified and explains a failed VNPay signature check without implying failure", async () => {
@@ -150,10 +167,10 @@ describe("School billing payment lifecycle", () => {
     expect(await screen.findByText(/VNPay chưa trả phản hồi đối soát có chữ ký hợp lệ/)).toBeTruthy();
     expect(await screen.findByText(/Hóa đơn chưa chuyển trạng thái và hạn mức chưa thay đổi/)).toBeTruthy();
     await waitFor(() => expect(reconcile).toHaveProperty("disabled", true));
-    expect(screen.getByRole("button", { name: "Thanh toán MoMo" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
   });
 
-  it("lets the manager cancel an expired VNPay invoice and choose another provider", async () => {
+  it("lets the manager cancel an expired VNPay invoice and start a new one", async () => {
     mockOrganization();
     const request = vi.mocked(adminBe1Request);
     mockInitialLoad(request, [pendingInvoice({
@@ -170,12 +187,12 @@ describe("School billing payment lifecycle", () => {
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Hủy đơn đã hết hạn" }));
 
-    expect(await screen.findByText("Đã hủy hóa đơn hết hạn. Bạn có thể chọn lại VNPay hoặc MoMo để tạo đơn mới.")).toBeTruthy();
+    expect(await screen.findByText("Đã hủy hóa đơn hết hạn. Bạn có thể thanh toán qua VNPay để tạo đơn mới.")).toBeTruthy();
     await waitFor(() => expect(request).toHaveBeenCalledWith(
       "/organizations/org-qa/video-quota/invoices/invoice-pending-1/cancel",
       { method: "POST" },
     ));
-    expect(screen.getByRole("button", { name: "Thanh toán MoMo" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", false);
   });
 
   it("checks the returned invoice until a verified success appears after payment", async () => {
@@ -183,7 +200,7 @@ describe("School billing payment lifecycle", () => {
     const request = vi.mocked(adminBe1Request);
     window.history.replaceState({}, "", "/school/billing?invoice=invoice-pending-1");
     mockInitialLoad(request, [pendingInvoice()]);
-    request.mockResolvedValueOnce({ items: [pendingInvoice({ state: "PAID", attempts: [{ provider: "MOMO", state: "PAID", checkout_url: null, expires_at: null }] })], total: 1 } as never);
+    request.mockResolvedValueOnce({ items: [pendingInvoice({ state: "PAID", attempts: [{ provider: "VNPAY", state: "PAID", checkout_url: null, expires_at: null }] })], total: 1 } as never);
 
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
 
@@ -202,7 +219,7 @@ it("routes a capacity return to the capacity page with its invoice", async () =>
   mockInitialLoad(request, []);
   request.mockResolvedValue({ items: [], total: 0 } as never);
   vi.spyOn(capacityService, "purchases").mockResolvedValue([{ invoice_id: "capacity-invoice",
-    kind: "ADDON", state: "PENDING", provider: "MOMO", units: 1, amount_vnd: 5000, activated: false, attempts: [] }]);
+    kind: "ADDON", state: "PENDING", provider: "VNPAY", units: 1, amount_vnd: 5000, activated: false, attempts: [] }]);
   function Location() { const location = useLocation(); return <div data-testid="route">{location.pathname + location.search}</div>; }
   render(<MemoryRouter initialEntries={["/school/billing?invoice=capacity-invoice"]}><SchoolBillingPage /><Location /></MemoryRouter>);
   await waitFor(() => expect(screen.getByTestId("route").textContent).toBe("/school/capacity?invoice=capacity-invoice"));

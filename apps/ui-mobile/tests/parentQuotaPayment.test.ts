@@ -6,6 +6,7 @@ import {
   CHECKOUT_URL_MISSING_COPY,
   CheckoutIdentityMap,
   enabledQuotaProviders,
+  getOpenParentInvoice,
   invoicePaymentAttempt,
   pollParentInvoice,
   quotaPaymentErrorMessage,
@@ -46,16 +47,14 @@ const invoice: ParentQuotaInvoice = {
   units: 5,
   amount_vnd: 249000,
   state: 'PENDING',
-  provider: 'MOMO',
+  provider: 'VNPAY',
   payment_mode: 'MANUAL',
   created_at: null,
-  attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: 'https://sandbox.momo.test/pay', expires_at: '2026-12-01T00:00:00Z' }],
+  attempts: [{ provider: 'VNPAY', state: 'OPEN', checkout_url: 'https://sandbox.vnpay.test/pay', expires_at: '2026-12-01T00:00:00Z' }],
 };
 const paymentSettings: ParentQuotaPaymentSettings = {
   real_payments_enabled: true,
-  momo_checkout_enabled: true,
-  vnpay_checkout_enabled: false,
-  momo_sandbox_enabled: true,
+  vnpay_checkout_enabled: true,
   vnpay_sandbox_enabled: true,
   monthly_auto_renew_enabled: false,
 };
@@ -71,7 +70,7 @@ describe('Parent quota and payment contracts', () => {
       { items: [product] },
       { items: [invoice], total: 1 },
       paymentSettings,
-      { invoice_id: 'invoice-2', state: 'PENDING', checkout_url: 'https://sandbox.momo.test/checkout' },
+      { invoice_id: 'invoice-2', state: 'PENDING', checkout_url: 'https://sandbox.vnpay.test/checkout' },
       { invoice_id: 'invoice-1', state: 'PAID', reconciled: true },
       { invoice_id: 'invoice-1', state: 'CANCELED', canceled: true, reconciled: true },
     ];
@@ -88,7 +87,7 @@ describe('Parent quota and payment contracts', () => {
     await api.getQuotaProducts();
     await api.getQuotaInvoices(50);
     await api.getQuotaPaymentSettings();
-    await api.checkoutQuotaProduct('product-1', 'MOMO', 'checkout-key-1');
+    await api.checkoutQuotaProduct('product-1', 'VNPAY', 'checkout-key-1');
     await api.reconcileQuotaInvoice('invoice/1');
     await api.cancelQuotaInvoice('invoice/1');
 
@@ -103,7 +102,7 @@ describe('Parent quota and payment contracts', () => {
     ]);
     expect(new Headers(requests[0].init?.headers).get('Authorization')).toBe('Bearer verified-parent-token');
     expect(new Headers(requests[4].init?.headers).get('Idempotency-Key')).toBe('checkout-key-1');
-    expect(JSON.parse(String(requests[4].init?.body))).toEqual({ product_id: 'product-1', provider: 'MOMO', payment_mode: 'MANUAL' });
+    expect(JSON.parse(String(requests[4].init?.body))).toEqual({ product_id: 'product-1', provider: 'VNPAY', payment_mode: 'MANUAL' });
     expect(requests[5].init?.body).toBeUndefined();
     expect(requests[6].init?.body).toBeUndefined();
   });
@@ -111,8 +110,8 @@ describe('Parent quota and payment contracts', () => {
   it('reads invoice fields from the web contract and hides checkout links after expiry', () => {
     const page = readParentQuotaInvoices({ items: [invoice], total: 1 });
     expect(page?.items[0]).toMatchObject({
-      invoice_id: 'invoice-1', state: 'PENDING', provider: 'MOMO', payment_mode: 'MANUAL',
-      attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: invoice.attempts[0].checkout_url }],
+      invoice_id: 'invoice-1', state: 'PENDING', provider: 'VNPAY', payment_mode: 'MANUAL',
+      attempts: [{ provider: 'VNPAY', state: 'OPEN', checkout_url: invoice.attempts[0].checkout_url }],
     });
     expect(canResumeInvoicePayment(invoice, Date.parse('2026-11-30T00:00:00Z'))).toBe(true);
     expect(canResumeInvoicePayment(invoice, Date.parse('2026-12-02T00:00:00Z'))).toBe(false);
@@ -120,25 +119,35 @@ describe('Parent quota and payment contracts', () => {
     expect(readParentQuotaPaymentSettings(paymentSettings)).toEqual(paymentSettings);
   });
 
-  it('gates provider buttons by settings and labels enabled sandbox providers', () => {
-    expect(enabledQuotaProviders(paymentSettings)).toEqual([{ provider: 'MOMO', sandbox: true }]);
-    expect(enabledQuotaProviders({ ...paymentSettings, vnpay_checkout_enabled: true })).toEqual([
-      { provider: 'MOMO', sandbox: true },
-      { provider: 'VNPAY', sandbox: true },
-    ]);
-    expect(enabledQuotaProviders({ ...paymentSettings, momo_checkout_enabled: false })).toEqual([]);
+  it('gates the VNPay button by settings and ignores retired fields from an older server', () => {
+    expect(enabledQuotaProviders(paymentSettings)).toEqual([{ provider: 'VNPAY', sandbox: true }]);
+    expect(enabledQuotaProviders({ ...paymentSettings, vnpay_checkout_enabled: false })).toEqual([]);
+    expect(readParentQuotaPaymentSettings({ ...paymentSettings, momo_checkout_enabled: true, momo_sandbox_enabled: true })).toEqual(paymentSettings);
+  });
+
+  it('keeps an old MoMo invoice readable as history without any payment action', () => {
+    const old: ParentQuotaInvoice = {
+      ...invoice,
+      provider: 'MOMO',
+      attempts: [{ provider: 'MOMO', state: 'OPEN', checkout_url: 'https://sandbox.momo.test/pay', expires_at: '2026-12-01T00:00:00Z' }],
+    };
+    expect(readParentQuotaInvoices({ items: [old], total: 1 })?.items[0]).toEqual(old);
+    expect(invoicePaymentAttempt(old)).toBeUndefined();
+    expect(canResumeInvoicePayment(old, Date.parse('2026-11-30T00:00:00Z'))).toBe(false);
+    expect(getOpenParentInvoice([old])).toBeUndefined();
+    expect(getOpenParentInvoice([old, invoice])).toEqual(invoice);
   });
 
   it('reuses a checkout key on retry and clears it after success or an input change', () => {
     const keys = new CheckoutIdentityMap();
     let next = 0;
     const create = () => `test-key-${++next}`;
-    expect(keys.get('product-1', 'MOMO', create)).toBe('test-key-1');
-    expect(keys.get('product-1', 'MOMO', create)).toBe('test-key-1');
-    keys.complete('product-1', 'MOMO');
-    expect(keys.get('product-1', 'MOMO', create)).toBe('test-key-2');
+    expect(keys.get('product-1', 'VNPAY', create)).toBe('test-key-1');
+    expect(keys.get('product-1', 'VNPAY', create)).toBe('test-key-1');
+    keys.complete('product-1', 'VNPAY');
+    expect(keys.get('product-1', 'VNPAY', create)).toBe('test-key-2');
     expect(keys.get('product-2', 'VNPAY', create)).toBe('test-key-3');
-    expect(keys.get('product-1', 'MOMO', create)).toBe('test-key-4');
+    expect(keys.get('product-1', 'VNPAY', create)).toBe('test-key-4');
   });
 
   it.each(['PAID', 'FAILED', 'CANCELED'] as const)('polls until invoice state is %s', async (terminalState) => {

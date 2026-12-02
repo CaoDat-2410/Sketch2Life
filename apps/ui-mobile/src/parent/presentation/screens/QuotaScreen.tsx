@@ -157,7 +157,7 @@ export function QuotaScreen(props: Props): React.JSX.Element {
             const attempt = invoicePaymentAttempt(invoice);
             const remaining = reconcileSecondsRemaining(invoice.invoice_id);
             // The open invoice has its actions in the card above.
-            const checkable = invoice.state === 'PENDING' && invoice.invoice_id !== openInvoice?.invoice_id;
+            const checkable = invoice.provider === 'VNPAY' && invoice.state === 'PENDING' && invoice.invoice_id !== openInvoice?.invoice_id;
             return (
               <View key={`${invoice.invoice_id}-${index}`} style={styles.invoice}>
                 <View style={styles.row}>
@@ -204,6 +204,7 @@ function invoiceStateLabel(invoice: ParentQuotaInvoice, attempt: ParentQuotaInvo
   if (invoice.state === 'PAID') return 'Đã thanh toán';
   if (invoice.state === 'FAILED') return 'Thất bại';
   if (invoice.state === 'CANCELED') return 'Đã hủy';
+  if (invoice.provider !== 'VNPAY') return 'Không còn hỗ trợ';
   if (attempt?.state === 'UNKNOWN') return 'Đang đối soát';
   if (attempt?.expires_at && paymentAttemptExpired(attempt.expires_at, now)) return 'Chờ xác minh';
   return 'Chờ thanh toán';
@@ -215,7 +216,6 @@ function reconcileLabel(seconds: number): string {
 }
 
 function providerName(provider: string): string {
-  if (provider === 'MOMO') return 'MoMo';
   if (provider === 'VNPAY') return 'VNPay';
   return 'cổng thanh toán';
 }

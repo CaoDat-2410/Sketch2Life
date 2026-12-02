@@ -311,9 +311,7 @@ export type ParentQuotaInvoicePage = { items: ParentQuotaInvoice[]; total: numbe
 
 export type ParentQuotaPaymentSettings = {
   real_payments_enabled: boolean;
-  momo_checkout_enabled: boolean;
   vnpay_checkout_enabled: boolean;
-  momo_sandbox_enabled: boolean;
   vnpay_sandbox_enabled: boolean;
   monthly_auto_renew_enabled: boolean;
 };
@@ -878,22 +876,6 @@ export type ParentVideoGenerationStateV1 =
   | 'FAILED'
   | 'REJECTED_BY_ADULT'
   | 'SUPERSEDED';
-
-/** Compatibility read model for the retained candidate-progress presentation component. */
-export type ParentVideoCandidateV1 = Readonly<{
-  candidate_id: string;
-  state:
-    | 'STAGING'
-    | 'DISPATCHING'
-    | 'QUEUED'
-    | 'GENERATING'
-    | 'CANDIDATE_READY'
-    | 'FAILED'
-    | 'AWAITING_RECONCILIATION';
-  safe_failure_code?: string | null;
-  preview_available: boolean;
-  metadata?: Readonly<{ duration_seconds: number }> | null;
-}>;
 
 export type ParentVideoRequestV1 = {
   expected_revision: number;

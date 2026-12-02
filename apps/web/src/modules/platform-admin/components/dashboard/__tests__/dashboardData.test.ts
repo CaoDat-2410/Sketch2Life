@@ -90,7 +90,7 @@ describe("platform overview data helpers", () => {
 
   it("marks payment data as experimental whenever real collection is off or any sandbox is on", () => {
     expect(isTestPaymentMode({ real_payments_enabled: false, billing_sandbox_enabled: false })).toBe(true);
-    expect(isTestPaymentMode({ real_payments_enabled: true, momo_sandbox_enabled: true })).toBe(true);
+    expect(isTestPaymentMode({ real_payments_enabled: true, vnpay_sandbox_enabled: true })).toBe(true);
     expect(isTestPaymentMode({ real_payments_enabled: true, billing_sandbox_enabled: false })).toBe(false);
   });
 });

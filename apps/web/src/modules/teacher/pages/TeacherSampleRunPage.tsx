@@ -15,7 +15,7 @@ import { teacherQuotaApi } from "../../../shared/api/teacherQuotaApi";
 import { ActionKeys } from "../services/actionKeys";
 import { recalledSampleRun, rememberSampleRun } from "../services/lastSampleRun";
 import { ageLabel, copy, deleteErrorCopy, errorCopy, stateLabel, storyVideoCopy } from "../services/teacherRunCopy";
-import { availableActions, shouldPoll, waitingForFirstStory } from "../services/teacherRunLogic";
+import { drawingRefusal, storyRefusal, availableActions, shouldPoll, waitingForFirstStory } from "../services/teacherRunLogic";
 
 type PendingRunAction = {
   kind: "cancel" | "delete";
@@ -407,6 +407,9 @@ function SampleRunForOccurrence({ id }: { id: string }) {
               <button type="button" className="s2l-button" onClick={() => { if (isOwnRun) void refreshRun(run.run_id); else void active().catch(fail); void loadOccurrence().catch(fail); }}>{copy.refresh}</button>
             </FormActionBar>
           </section>
+
+          {isOwnRun && drawingRefusal(run) && <p className="s2l-note" role="alert">{drawingRefusal(run)}</p>}
+          {isOwnRun && storyRefusal(run) && <p className="s2l-note" role="alert">{storyRefusal(run)}</p>}
 
           {isOwnRun && <><TeacherRunInputs key={run.run_id} run={run} refresh={async () => { await refreshRun(run.run_id); }} fail={fail} lifecycle={applyRun} />
           <TeacherRunStory key={`story-${run.run_id}`} run={run} execute={storyVideoCommand} planFenced={planFenceRunId === run.run_id} />

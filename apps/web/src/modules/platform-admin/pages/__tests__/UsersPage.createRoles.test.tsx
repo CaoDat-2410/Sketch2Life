@@ -88,3 +88,33 @@ describe("Platform Admin account creation roles (SRS UC-13)", () => {
     expect((screen.getByRole("combobox", { name: "Trường học cho tài khoản mới" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+it("shows account field errors, focuses the first, and clears valid fields", async () => {
+  vi.spyOn(backendApi, "listPlatformAccounts").mockResolvedValue({ items: [], total: 0, limit: 25, next_cursor: null });
+  vi.spyOn(adminService, "readAllPages").mockResolvedValue({ items: [{ organization_id: "s", display_name: "Trường", state: "active", revision: 1 }], total: 1 });
+  const create = vi.spyOn(backendApi, "createPlatformAccount");
+  render(<MemoryRouter><PortalSessionProvider><UsersPage /></PortalSessionProvider></MemoryRouter>);
+  await screen.findByText("Chưa có tài khoản");
+  fireEvent.click(screen.getByRole("button", { name: "Tạo tài khoản" }));
+  const school = screen.getByRole("combobox", { name: "Trường học cho tài khoản mới" });
+  await waitFor(() => expect(school.hasAttribute("disabled")).toBe(false));
+  const email = screen.getByLabelText("Email tài khoản");
+  const name = screen.getByLabelText("Tên hiển thị");
+  fireEvent.change(email, { target: { value: "bad" } });
+  fireEvent.change(name, { target: { value: "   " } });
+  fireEvent.submit(email.closest("form")!);
+  expect(document.activeElement).toBe(email);
+  expect(screen.getByText("Nhập email hợp lệ, từ 3 đến 254 ký tự.")).toBeTruthy();
+  expect(screen.getByText("Nhập tên hiển thị, tối đa 200 ký tự.")).toBeTruthy();
+  expect(screen.getByText("Chọn trường học.")).toBeTruthy();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(email, { target: { value: "user@example.test" } });
+  fireEvent.change(name, { target: { value: "Người dùng" } });
+  expect(screen.queryByText("Nhập email hợp lệ, từ 3 đến 254 ký tự.")).toBeNull();
+  expect(screen.queryByText("Nhập tên hiển thị, tối đa 200 ký tự.")).toBeNull();
+  fireEvent.submit(email.closest("form")!);
+  expect(document.activeElement).toBe(school);
+  fireEvent.click(school);
+  fireEvent.click(screen.getByRole("option", { name: "Trường" }));
+  expect(screen.queryByText("Chọn trường học.")).toBeNull();
+});

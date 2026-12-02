@@ -62,7 +62,7 @@ function fixtureFetch(options: { failEvents?: boolean; failOperations?: boolean;
     if (path.endsWith("/operations")) return options.failOperations ? response({ code: "UNAVAILABLE" }, 503) : response(operations);
     if (path.endsWith("/billing/quota-invoices")) return response({ items: invoices, total: 101 });
     if (path.endsWith("/billing/quota-payment-events")) return options.failEvents ? response({ code: "UNAVAILABLE" }, 503) : response({ items: paymentEvents, total: 501 });
-    if (path.endsWith("/settings")) return response({ environment: "test", real_payments_enabled: false, momo_sandbox_enabled: true, vnpay_sandbox_enabled: false, billing_sandbox_enabled: true, smtp_configured: false, preferences: { locale: "vi-VN", email_notifications: true, revision: 1 } });
+    if (path.endsWith("/settings")) return response({ environment: "test", real_payments_enabled: false, vnpay_sandbox_enabled: false, billing_sandbox_enabled: true, smtp_configured: false, preferences: { locale: "vi-VN", email_notifications: true, revision: 1 } });
     return response({ items: [], total: 0, unread_count: 0 });
   });
 }

@@ -173,7 +173,7 @@ export interface CapacityQuote {
   price_id: string; cycle_months: number; base_amount_vnd: number; slot_amount_vnd: number;
   quantity: number; current_addon_slots: number; resulting_capacity: number; period_start: string;
   period_end: string; remaining_time_ratio: string; amount_vnd: number; formula: string;
-  quoted_at: string; momo_checkout_enabled: boolean; vnpay_checkout_enabled: boolean; synthetic_sandbox_price: true;
+  quoted_at: string; vnpay_checkout_enabled: boolean; synthetic_sandbox_price: true;
 }
 export interface CapacityPurchase {
   invoice_id: string; kind: "START" | "RENEW" | "ADDON"; state: string; provider: string; units: number; amount_vnd: number;
@@ -187,7 +187,7 @@ function parseQuote(value: unknown): CapacityQuote {
   const v = record(value);
   if (!["price_id", "period_start", "period_end", "remaining_time_ratio", "formula", "quoted_at"].every(k => typeof v[k] === "string")
     || !["cycle_months", "base_amount_vnd", "slot_amount_vnd", "quantity", "current_addon_slots", "resulting_capacity", "amount_vnd"].every(k => isCount(v[k]))
-    || typeof v.momo_checkout_enabled !== "boolean" || typeof v.vnpay_checkout_enabled !== "boolean" || v.synthetic_sandbox_price !== true) throw new Error("Invalid capacity quote");
+    || typeof v.vnpay_checkout_enabled !== "boolean" || v.synthetic_sandbox_price !== true) throw new Error("Invalid capacity quote");
   return v as unknown as CapacityQuote;
 }
 function parsePurchase(value: unknown): CapacityPurchase {
@@ -219,7 +219,7 @@ export const capacityService = {
     if (!Array.isArray(v.items) || !isCount(v.total)) throw new Error("Invalid capacity purchases");
     return v.items.map(parsePurchase);
   },
-  checkout: async (organizationId: string, quote: CapacityQuote, provider: "MOMO" | "VNPAY", key: string): Promise<{ state: string; checkout_url: string | null }> => {
+  checkout: async (organizationId: string, quote: CapacityQuote, provider: "VNPAY", key: string): Promise<{ state: string; checkout_url: string | null }> => {
     const quantity = quote.quantity;
     if (!isCount(quantity, 1000) || quantity < 1 || !/^[\x21-\x7E]{1,128}$/.test(key)) throw new CapacityServiceError("Invalid checkout", 400, "INVALID_REQUEST");
     const { data } = await requestCapacity<unknown>(organizationPath(organizationId) + "/checkout", {
