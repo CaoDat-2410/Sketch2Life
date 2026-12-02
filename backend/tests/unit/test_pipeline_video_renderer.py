@@ -64,6 +64,20 @@ def test_failures_and_cancel_become_safe_codes_without_content() -> None:
         assert answer.failure_code == code and answer.content == b"" and not answer.technical_passed
 
 
+def test_g3_block_maps_to_safety_without_video_bytes() -> None:
+    renderer = PipelineVideoRenderer(
+        pipeline=_Pipeline(VideoPipelineError("G3_UNKNOWN")),  # type: ignore[arg-type]
+        reader=_Reader(),
+    )
+
+    blocked = renderer.render(REQUEST)
+
+    assert not blocked.content
+    assert blocked.failure_code is None
+    assert not blocked.safety_passed
+    assert blocked.safety_finding_codes == ("G3_UNKNOWN",)
+
+
 def test_missing_source_and_failed_checks_are_reported() -> None:
     missing = PipelineVideoRenderer(pipeline=_Pipeline(_result()), reader=_Reader(None)).render(REQUEST)  # type: ignore[arg-type]
     assert missing.failure_code == "VIDEO_SOURCE_UNAVAILABLE"

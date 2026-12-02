@@ -177,19 +177,18 @@ def schedule_first_story(
         )
         extra = job_actor(actor) if actor is not None else ()
         background_tasks.add_task(runner.run, principal, reservation, *extra)
-        _prepare_video_ahead(state, background_tasks, actor, reservation)
+        _prepare_video_ahead(state, background_tasks, reservation)
 
 
 def _prepare_video_ahead(
     state: Any,
     background_tasks: BackgroundTasks,
-    actor: RunActor | None,
     reservation: ParentStoryRevisionReservation,
 ) -> None:
-    """FEAT-098: prepare the video of a written story while the Parent reads it (best effort)."""
+    """Prepare the stored revision while the adult reads it, if enabled."""
 
     ahead = getattr(state, "video_prepare_ahead", None)
-    if ahead is None or (actor is not None and actor.is_teacher):
+    if ahead is None:
         return
     background_tasks.add_task(ahead.request, reservation.run_id, reservation.story_revision_id)
 
@@ -667,7 +666,7 @@ def rewrite_parent_run_story(
             runtime.session_factory, generator, **_knowledge_of(state)
         )
         background_tasks.add_task(runner.run, principal, outcome.reservation, *job_actor(actor))
-        _prepare_video_ahead(state, background_tasks, actor, outcome.reservation)
+        _prepare_video_ahead(state, background_tasks, outcome.reservation)
     return _rewrite_accepted(run_id, outcome)
 
 

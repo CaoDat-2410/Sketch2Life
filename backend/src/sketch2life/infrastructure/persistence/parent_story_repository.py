@@ -5,13 +5,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any, cast
 from uuid import UUID, uuid4, uuid5
 
-from sqlalchemy import Table, and_, delete, func, insert, null, or_, select, text, update
+from sqlalchemy import Integer, Table, and_, delete, func, insert, null, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult, RowMapping
@@ -83,6 +85,11 @@ from sketch2life.application.ports.story_task_reaper import (
     REWRITE_ATTEMPTS_PER_SLOT,
 )
 from sketch2life.application.ports.story_video import RunVideoRows
+from sketch2life.application.services.story_input_safety import (
+    require_story_context_safe,
+    require_story_text_safe,
+    require_worker_story_input_safe,
+)
 from sketch2life.application.services.story_review_rules import (
     MAX_REVIEW_EPOCH,
     next_review_epoch,
@@ -93,6 +100,7 @@ from sketch2life.application.services.story_review_rules import (
 from sketch2life.application.services.story_run_detail import compose_timeline, compose_video
 from sketch2life.application.story_staging import pack_story_content, unpack_sections
 from sketch2life.contracts.schemas.modal_ai import PARENT_ACTIVITY_DETAIL_TEXT_MAX_LENGTH
+from sketch2life.domain.drawing_input_safety import DRAWING_REFUSAL_CODES
 from sketch2life.domain.learning_script import learning_view
 from sketch2life.domain.parent_profile_context import (
     SNAPSHOT_MAX_BYTES,
@@ -134,6 +142,8 @@ _PURGE_STATE_VALUES = tuple(sorted(PURGE_STATES))
 _AGGREGATES = cast(Table, CoreAggregateRevisionModel.__table__)
 _OUTBOX = cast(Table, CoreOutboxEventModel.__table__)
 _AUDIT = cast(Table, CoreAuditEntryModel.__table__)
+_SAFETY_REWRITE_AUDIT = "STORY_REWRITE_SAFETY_BLOCKED"
+_STORY_SAFETY_ERRORS = frozenset({"STORY_SAFETY_UNSAFE", "STORY_SAFETY_UNKNOWN"})
 _ASSET_METADATA = cast(Table, CoreAssetMetadataModel.__table__)
 _ATTACH_ASSET_OPERATION = "ATTACH_ASSET"
 # T-2b: columns of ``story.run_inputs`` that a new drawing revision sets itself; every other
@@ -418,6 +428,7 @@ class SqlParentStoryRunRepository:
         }
         if intended_drawing_subject is not None:
             context["intended_drawing_subject"] = intended_drawing_subject
+        require_story_context_safe(context)
         context_hash = _sha256_json(context)
         if len(_canonical_json(context).encode("utf-8")) > _PARENT_CONTEXT_MAX_BYTES:
             raise ParentStoryRunError(422, "INVALID_REQUEST")
@@ -1090,11 +1101,13 @@ class SqlParentStoryRunRepository:
         except ParentStoryRunError:
             self._session.rollback()
             raise
-        except IntegrityError:
+        except IntegrityError as exc:
             self._session.rollback()
+            _log_lifecycle_store_failure(exc)
             raise ParentStoryRunError(400, "INVALID_IDEMPOTENCY_KEY") from None
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
             self._session.rollback()
+            _log_lifecycle_store_failure(exc)
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
 
     def _upsert_run_aggregate(
@@ -1321,6 +1334,11 @@ class SqlParentStoryRunRepository:
         }:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
 
+        try:
+            require_story_context_safe(input_row["context_snapshot"])
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
         now = datetime.now(UTC)
         new_version = int(run["version"])
         if selected_context_entry_ids is not None:
@@ -1352,6 +1370,11 @@ class SqlParentStoryRunRepository:
             except ValueError:
                 self._session.rollback()
                 raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION") from None
+            try:
+                require_story_context_safe(selected_snapshot)
+            except ParentStoryRunError:
+                self._session.rollback()
+                raise
             if jsonb_text_size(selected_snapshot) > SNAPSHOT_MAX_BYTES:
                 self._session.rollback()
                 raise ParentStoryRunError(
@@ -3022,6 +3045,15 @@ class SqlParentStoryRunRepository:
         if not isinstance(candidate, dict):
             raise ParentStoryRunError(409, "PARENT_UNDERSTANDING_UNAVAILABLE")
         suggested = str(candidate.get("candidate_subject") or "").strip()
+        try:
+            # G0: before any write, and before the subject can reach the drawing model as a hint.
+            require_story_text_safe(
+                *(role.get("label") for role in subject_roles or ()),
+                name_fields=(confirmed_subject,),
+            )
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
         now = datetime.now(UTC)
         new_version = int(run["version"]) + 1
         new_revision = int(run["revision"]) + 1
@@ -3516,6 +3548,7 @@ class SqlParentStoryRunRepository:
         )
         if learning_request is not None:
             worker_input["learning"] = learning_request
+        require_worker_story_input_safe(worker_input)
         request_hash = _sha256_json(worker_input)
         revision_no = int(latest_story["revision_no"]) + 1 if latest_story is not None else 1
         now = datetime.now(UTC)
@@ -3753,12 +3786,14 @@ class SqlParentStoryRunRepository:
                 409,
                 "PARENT_STORY_REWRITE_NOT_ALLOWED" if is_failed_run else "INVALID_STATE_TRANSITION",
             )
-        if len(revisions) >= 4 or (
+        last_consumed = self._last_safety_rewrite_number(run_id) + 1
+        revision_no = max(int(latest_story["revision_no"]), last_consumed) + 1
+        if revision_no > 4 or (
             # T-2d-fix D2 (OPEN Q1, reading B): a technically failed attempt gives its slot back,
             # up to three attempts per slot; the fourth is refused with the same code (l.866). The
             # client reads ``retryable false`` plus this code as "confirm or cancel" (l.1728).
             self._rewrite_attempts_used(
-                run, _principal_scope_ref(principal), int(latest_story["revision_no"]) + 1
+                run, _principal_scope_ref(principal), revision_no
             )
             >= REWRITE_ATTEMPTS_PER_SLOT
         ):
@@ -3845,6 +3880,11 @@ class SqlParentStoryRunRepository:
             if active_run is not None:
                 self._session.rollback()
                 raise ParentStoryRunError(409, "ACTIVE_RUN_EXISTS")
+        try:
+            require_story_text_safe(name_fields=(instruction, hint))
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
         worker_input: dict[str, Any]
         if self._is_teacher:
             primary_activity = pinned_story_activity(
@@ -3855,9 +3895,6 @@ class SqlParentStoryRunRepository:
             )
             if primary_activity is None:
                 raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
-            rewrite_parts = [instruction.strip()]
-            if isinstance(hint, str) and hint.strip():
-                rewrite_parts.append(hint.strip())
             lesson_notes = pinned_lesson_notes(self._session, input_row)
             worker_input = {
                 "schema_version": FIRST_STORY_INPUT_SCHEMA,
@@ -3871,7 +3908,8 @@ class SqlParentStoryRunRepository:
                 "child_age_months": int(context["age_months"]),
                 "context_revision": int(input_row["context_revision"]),
                 "adult_confirmed_idea": idea_text,
-                "rewrite_instruction": " ".join(rewrite_parts)[:400],
+                "rewrite_instruction": instruction,
+                "adult_rewrite_hint": hint,
                 "lesson_subject_learning_notes": lesson_notes,
                 "lesson_direction": teacher_lesson_direction_text(context),
                 "primary_activity": primary_activity,
@@ -3923,6 +3961,7 @@ class SqlParentStoryRunRepository:
                 "context_revision": int(input_row["context_revision"]),
                 "adult_confirmed_idea": idea_text,
                 "rewrite_instruction": instruction,
+                "adult_rewrite_hint": hint,
                 "lesson_subject_learning_notes": lesson_notes,
                 "lesson_direction": lesson_direction,
                 "primary_activity": primary_activity,
@@ -3952,8 +3991,13 @@ class SqlParentStoryRunRepository:
                 }
                 for item in approved_secondaries
             ]
+        try:
+            require_story_context_safe(context)
+            require_worker_story_input_safe(worker_input)
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
         request_hash = _sha256_json(worker_input)
-        revision_no = int(latest_story["revision_no"]) + 1
         now = datetime.now(UTC)
         new_version = int(run["version"]) + 1
         new_revision = int(run["revision"]) + 1
@@ -4225,7 +4269,7 @@ class SqlParentStoryRunRepository:
                             .where(
                                 story_tables.story_revisions.c.run_id == reservation.run_id,
                                 story_tables.story_revisions.c.revision_no
-                                == reservation.revision_no - 1,
+                                < reservation.revision_no,
                                 story_tables.story_revisions.c.status.in_(("DRAFT", "CONFIRMED")),
                             )
                             .values(status="SUPERSEDED")
@@ -4463,6 +4507,19 @@ class SqlParentStoryRunRepository:
             if receipt_update.rowcount != 1:
                 raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE")
 
+    def _last_safety_rewrite_number(self, run_id: str) -> int:
+        """The latest consumed rewrite slot, recorded with its code in the run audit."""
+
+        slot = func.split_part(_AUDIT.c.decision, ":", 1).cast(Integer)
+        latest = self._session.scalar(
+            select(func.max(slot)).where(
+                _AUDIT.c.resource_type == AUDIT_RESOURCE_TYPE,
+                _AUDIT.c.resource_id == run_id,
+                _AUDIT.c.action == _SAFETY_REWRITE_AUDIT,
+            )
+        )
+        return int(latest or 0)
+
     def _rewrite_attempts_used(
         self, run: Mapping[Any, Any], parent_scope_ref: str, revision_no: int
     ) -> int:
@@ -4511,13 +4568,14 @@ class SqlParentStoryRunRepository:
         now: datetime,
         actor_ref: str,
     ) -> None:
-        """A rewrite attempt failed technically: back to the previous reviewable story (D1, D3).
+        """Return to the previous reviewable story after a technical or safety failure.
 
         ``run`` is the row read ``FOR UPDATE`` by the caller (the runner path or the reaper); no
         commit here. Every step is a compare-and-set: the failed attempt's own row (``GENERATING``
         or ``AWAITING_RECONCILIATION``, no content, no children) is deleted, the run leaves
         ``SCRIPT_GENERATING``/``SCRIPT_GENERATION_UNKNOWN`` for ``SCRIPT_REVIEW`` with job
-        ``FAILED``, a safe code and ``retryable`` while the slot has attempts left, the Parent lock
+        ``FAILED``, a safe code and ``retryable`` while another attempt is possible. Safety failures
+        consume the slot in the audit. The Parent lock
         is kept and ``updated_at`` starts the adult wait. The previous revision was never touched
         (it is superseded only when a later attempt completes). A missed compare-and-set raises 409
         ``INVALID_STATE_TRANSITION`` and the caller rolls back.
@@ -4547,7 +4605,12 @@ class SqlParentStoryRunRepository:
         )
         if deleted.rowcount != 1:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
-        attempts = self._rewrite_attempts_used(run, str(run["actor_scope_ref"]), revision_no)
+        safety_blocked = error_code in _STORY_SAFETY_ERRORS
+        retryable = (
+            revision_no < 4 if safety_blocked else
+            self._rewrite_attempts_used(run, str(run["actor_scope_ref"]), revision_no)
+            < REWRITE_ATTEMPTS_PER_SLOT
+        )
         updated = cast(
             CursorResult[Any],
             self._session.execute(
@@ -4562,7 +4625,7 @@ class SqlParentStoryRunRepository:
                 .values(
                     run_state="SCRIPT_REVIEW",
                     job_state="FAILED",
-                    retryable=attempts < REWRITE_ATTEMPTS_PER_SLOT,
+                    retryable=retryable,
                     error_code=error_code,
                     version=int(run["version"]) + 1,
                     revision=int(run["revision"]) + 1,
@@ -4575,9 +4638,9 @@ class SqlParentStoryRunRepository:
         write_story_task_audit(
             self._session,
             actor_ref=actor_ref,
-            action=AUDIT_REWRITE_ATTEMPT_FAILED,
+            action=_SAFETY_REWRITE_AUDIT if safety_blocked else AUDIT_REWRITE_ATTEMPT_FAILED,
             run_id=run_id,
-            decision=error_code,
+            decision=f"{revision_no - 1}:{error_code}" if safety_blocked else error_code,
             run_revision=int(run["revision"]) + 1,
             now=now,
             **story_task_audit_scope(run),
@@ -4943,7 +5006,9 @@ class SqlParentStoryRunRepository:
         input_row = self._current_input(run)
         has_drawing = input_row["original_asset_ref"] is not None
         understood = False
-        if has_drawing:
+        # G1: a refused picture is deleted, so nothing may build on it, not even an earlier
+        # understanding of it (a refused subject rerun). Only a retake clears the code.
+        if has_drawing and run.get("error_code") not in DRAWING_REFUSAL_CODES:
             latest = self._latest_understanding(run_id)
             understood = latest is not None and self._same_drawing(
                 latest["run_input_id"], input_row
@@ -5107,6 +5172,7 @@ class SqlParentStoryRunRepository:
         self._check_expected_run_revision(run, expected_run_revision)
         try:
             self._require_input_state(run)
+            require_story_text_safe(name_fields=(text, correction_text))
         except ParentStoryRunError:
             self._session.rollback()
             raise
@@ -5403,6 +5469,7 @@ class SqlParentStoryRunRepository:
                         409, "STALE_REVISION", current_version=current_revision
                     )
                 combined = _combined_idea(input_row["typed_idea"], _effective_transcript_text(live))
+                require_story_text_safe(name_fields=(combined,))
                 if len(combined) > MAX_TRANSCRIPT_TEXT:
                     # No silent truncation (T2C-D4); the adult shortens the text or the transcript.
                     raise ParentStoryRunError(
@@ -6159,6 +6226,24 @@ def _create_run_fingerprint(
     if intended_drawing_subject is not None:
         payload["intended_drawing_subject"] = intended_drawing_subject
     return _sha256_json(payload)
+
+
+def _log_lifecycle_store_failure(exc: SQLAlchemyError) -> None:
+    original = getattr(exc, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None)
+    constraint = getattr(getattr(original, "diag", None), "constraint_name", None)
+    safe_state = (
+        sqlstate if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate) else None
+    )
+    safe_constraint = (
+        constraint
+        if isinstance(constraint, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", constraint)
+        else None
+    )
+    logging.getLogger("sketch2life.parent_story_repository").error(
+        "parent_story_lifecycle_command_failed exception_type=%s sqlstate=%s constraint_name=%s",
+        type(exc).__name__, safe_state, safe_constraint,
+    )
 
 
 def _integrity_constraint_name(exc: IntegrityError) -> str | None:

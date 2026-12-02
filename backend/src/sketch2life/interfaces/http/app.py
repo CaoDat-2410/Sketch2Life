@@ -138,8 +138,6 @@ from sketch2life.infrastructure.story_video.modal_media_warm_up import (
 )
 from sketch2life.infrastructure.story_video.modal_narration import ModalNarrationSynthesizer
 from sketch2life.infrastructure.story_video.modal_picture_painter import modal_picture_studio
-from sketch2life.infrastructure.story_video.modal_scene_preparation import ModalScenePreparation
-from sketch2life.infrastructure.story_video.modal_scene_renderer import ModalSceneRenderer
 from sketch2life.infrastructure.story_video.playback_tokens import build_playback_codec
 from sketch2life.infrastructure.story_video.prepare_ahead import VideoPrepareAhead
 from sketch2life.infrastructure.story_video.sql_source_reader import SqlVideoSourceReader
@@ -1394,29 +1392,23 @@ def create_app(
             storage_example_settings.story_video_prepare_ahead
             and storage_example_settings.story_video_adapters != "unconfigured"
         ):
-            # The voice ahead serves both engines; the video model's pictures and renderer only its
-            # own. FEAT-101: the layers engine paints ahead when the story pipeline is on.
-            ltx = storage_example_settings.story_video_engine == "ltx"
             painting = (
                 LayersScenePreparation(studio=modal_picture_studio())
-                if not ltx and storage_example_settings.story_pipeline
-                else None
+                if storage_example_settings.story_pipeline else None
             )
             application.state.video_prepare_ahead = VideoPrepareAhead(
                 SqlVideoSourceReader(runtime.session_factory, storage),
-                ModalScenePreparation() if ltx else painting,
-                ModalSceneRenderer() if ltx else None,
+                painting,
+                None,
                 ModalNarrationSynthesizer(),
             )
-        if storage_example_settings.story_video_engine == "layers":
-            # No models here: the pictures show the whole subject on its place, on the CPU.
-            application.state.video_scene_stills = LayersSceneStills(
-                SqlVideoSourceReader(runtime.session_factory, storage),
-                LayersScenePreparation(
-                    pictures=load_reviewed(PICTURES),
-                    things=load_reviewed_things(PAINTED_THINGS),
-                ),
-            )
+        application.state.video_scene_stills = LayersSceneStills(
+            SqlVideoSourceReader(runtime.session_factory, storage),
+            LayersScenePreparation(
+                pictures=load_reviewed(PICTURES),
+                things=load_reviewed_things(PAINTED_THINGS),
+            ),
+        )
         _LOGGER.info(
             "parent_modal_workers_composed env=%s drawing=true story=true",
             storage_example_settings.env,

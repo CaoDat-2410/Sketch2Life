@@ -19,6 +19,11 @@ from sketch2life.application.ports.parent_story_inputs import (
     DrawingAnalysisRequest,
     DrawingAnalysisResult,
 )
+from sketch2life.domain.drawing_input_safety import (
+    CHECKER_VERSION,
+    TEXT_UNREADABLE,
+    check_drawing_input,
+)
 from sketch2life.infrastructure.ai.modal_function_client import (
     ModalDrawingFunctionClient,
     ModalFunctionExecutionFailed,
@@ -30,6 +35,20 @@ _LOGGER = get_logger(__name__)
 _MAX_DRAWING_BYTES = 5_000_000
 _READ_CHUNK_BYTES = 1024 * 1024
 _SHA256 = re.compile(r"\A[0-9a-f]{64}\Z")
+
+
+def discard_drawing_objects(storage: ObjectStoragePort, *asset_refs: str | None) -> None:
+    """Delete the objects of a refused picture at once (G1). A failure is logged by code only."""
+
+    for asset_ref in asset_refs:
+        if asset_ref is None:
+            continue
+        try:
+            storage.delete_object(asset_ref)
+        except Exception as exc:  # noqa: BLE001 - the run purge removes a leftover
+            _LOGGER.warning(
+                "parent_drawing_refused_delete_failed", exception_type=type(exc).__name__
+            )
 
 
 class ModalDrawingAnalyzer:
@@ -71,6 +90,11 @@ class ModalDrawingAnalyzer:
             self._raise_failure(DRAWING_ANALYSIS_UNAVAILABLE, type(exc).__name__)
 
         return self._map_answer(worker_result)
+
+    def discard_refused_drawing(self, request: DrawingAnalysisRequest) -> None:
+        discard_drawing_objects(
+            self._storage, request.original_asset_ref, request.derived_asset_ref
+        )
 
     def _read_drawing(self, request: DrawingAnalysisRequest) -> bytes:
         if (
@@ -147,6 +171,19 @@ class ModalDrawingAnalyzer:
         ):
             self._raise_failure(DRAWING_ANALYSIS_FAILED)
 
+        # G1: before the subject and feature checks, so a refused picture reports why.
+        verdict = check_drawing_input(candidate)
+        if verdict.malformed:
+            self._raise_failure(DRAWING_ANALYSIS_FAILED)
+        if verdict.code is not None:
+            self._raise_failure(verdict.code)
+        if verdict.text_unreadable:
+            _LOGGER.info(
+                "parent_drawing_input_checked",
+                checker_version=CHECKER_VERSION,
+                note_code=TEXT_UNREADABLE,
+            )
+
         raw_subject = candidate.get("candidate_subject")
         subject = raw_subject.strip()[:160] if isinstance(raw_subject, str) else ""
         raw_features = candidate.get("visible_features")
@@ -173,6 +210,7 @@ class ModalDrawingAnalyzer:
             visible_features=features,
             confidence=float(confidence),
             child_count=1,
+            safety_checker_version=CHECKER_VERSION,
         )
 
     @staticmethod

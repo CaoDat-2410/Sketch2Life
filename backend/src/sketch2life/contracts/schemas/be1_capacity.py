@@ -56,7 +56,7 @@ class Be1OrganizationCapacityV1(BaseModel):
 class Be1CapacityCheckoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     addon_slots: int = Field(ge=1, le=1000, strict=True)
-    provider: Literal["MOMO", "VNPAY"]
+    provider: Literal["VNPAY"]
     expected_amount_vnd: int = Field(gt=0, strict=True)
     price_id: str
     period_end: AwareDatetime
@@ -80,7 +80,6 @@ class Be1CapacityQuoteV1(BaseModel):
     amount_vnd: int
     formula: str
     quoted_at: datetime
-    momo_checkout_enabled: bool
     vnpay_checkout_enabled: bool
     synthetic_sandbox_price: Literal[True]
 
@@ -122,7 +121,7 @@ class Be1CapacityCheckoutV1(BaseModel):
     invoice_id: str
     state: str
     attempt_state: str
-    provider: Literal["MOMO", "VNPAY"]
+    provider: Literal["VNPAY"]
     amount_vnd: int
     units: int
     checkout_url: str | None

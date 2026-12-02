@@ -121,7 +121,7 @@ def test_parent_v4_input_is_projected_to_dev_v3_and_rehashed() -> None:
     assert "activity_selection_sha256" not in result
     assert "story_validator_version" not in result
     assert "context_entries" not in result
-    assert "adult_rewrite_hint" not in result
+    assert result["adult_rewrite_hint"] == "private suggestion"
 
 
 def test_v4_adapter_uses_confirmed_subject_when_topic_is_absent() -> None:
@@ -166,6 +166,18 @@ def test_teacher_input_is_mapped_to_the_worker_gate_role_at_the_adapter_boundary
     submitted = client.calls[0]["worker_input"]
     assert submitted["role"] == "PARENT"
     assert teacher_input["role"] == "TEACHER"
+
+
+def test_plot_writer_receives_teacher_role_even_without_a_direction() -> None:
+    client = _Client()
+    generator = ModalParentStoryGenerator(client=client)  # type: ignore[arg-type]
+    teacher_input = {**_v3_input(), "role": "TEACHER", "learning": {"plot": True}}
+
+    generator.generate(teacher_input)
+
+    submitted = client.calls[0]["worker_input"]
+    assert submitted["role"] == "TEACHER"
+    assert submitted["lesson_direction"] is None
 
 
 def test_parent_generator_sends_only_the_dev_worker_shape() -> None:

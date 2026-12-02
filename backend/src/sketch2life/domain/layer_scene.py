@@ -19,12 +19,9 @@ from sketch2life.domain.learning_script import count_limit, largest_count
 TEMPLATES: Final = ("name", "part", "count", "move", "use", "change", "compare")
 MOTIONS: Final = ("rest", "travel", "float", "hop", "sway", "spin")
 EFFECTS: Final = ("none", "dust", "bubbles", "rain", "stars", "clouds", "leaves", "sparkles")
-INVITATION_MS: Final = 1_500
 INVITATION_TEXT: Final = "Mình cùng đếm nhé"
-INVITATION_MAX_MONTHS: Final = 71
 _REVEAL_MS: Final = 1_500
 _STACKED: Final = 0.5
-_RECAP_START_MS: Final = 500
 _CHANGE_WORDS: Final = ("lớn lên", "mọc", "rụng", "trở thành", "biến thành", "nở")
 _COMPARE_WORDS: Final = (
     "to hơn",
@@ -53,6 +50,7 @@ _CLASSIFIERS: Final = frozenset({"con", "chiếc", "cái", "quả", "bông", "c�
 _NUMBER_WORD: Final = re.compile(
     r"\d+|\b(?:hai|ba|bốn|năm|sáu|bảy|bẩy|tám|mười|trăm|nghìn|ngàn|triệu)\b"
 )
+_LEGACY_COUNTED_PARTS: Final = ("bánh xe", "chân", "tai", "mắt", "cánh", "vây", "râu", "đuôi")
 
 Box = tuple[
     float, float, float, float
@@ -61,15 +59,15 @@ Box = tuple[
 
 @dataclass(frozen=True, slots=True)
 class Beat:
-    """One spoken sentence on the scene's clock, with the fact it tells (``kind`` is ``None`` for
-    story only).
-    """
+    """One spoken clause on the scene's clock, with the fact it tells, if any."""
 
     text: str
     start_ms: int
     end_ms: int
     kind: str | None = None
     part: str | None = None
+    visible_part: bool = False  # the director checked the part against the drawing description
+    sentence_end_ms: int | None = None  # a sentence may span more than one spoken clause
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +96,7 @@ class Event:
     count: int = 0
     wanted: str | None = None  # the template that could not be shown, when this one is its fallback
     motion: str = "rest"
+    spoken_end_ms: int | None = None  # counts must reach the total before speech ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,11 +117,14 @@ def _said(text: str, phrase: str) -> bool:
     return f" {phrase} " in f" {' '.join(re.findall(r'[^\W_]+', _normal(text)))} "
 
 
-def _counted(text: str, part: str) -> bool:
-    """Is the number said about this part: "hai cánh", "bốn cái chân"?"""
+def _counted(text: str, part: str) -> re.Match[str] | None:
+    """The number said about this part: "hai cánh", "bốn cái chân"."""
 
-    pattern = rf"(?:{_NUMBER_WORD.pattern})\s+(?:(?:cái|chiếc|con|đôi)\s+)?{re.escape(part)}\b"
-    return re.search(pattern, text) is not None
+    pattern = (
+        rf"\b((?:một\s+)?đôi|mười\s+\w+|\w+\s+mươi(?:\s+\w+)?|{_NUMBER_WORD.pattern}|một|chín)"
+        rf"\s+(?:(?:cái|chiếc|con)\s+)?{re.escape(part)}\b"
+    )
+    return re.search(pattern, text)
 
 
 def _name_word(name: str) -> str:
@@ -155,6 +157,9 @@ def _event_for(beat: Beat, subject: Subject, age_months: int) -> tuple[str, Even
     text = _normal(beat.text)
     number = largest_count(text)
     part = beat.part and _normal(beat.part)
+    if beat.visible_part and part:
+        # Older observation scripts stored whole phrases such as "bốn chân đứng thẳng".
+        part = next((name for name in _LEGACY_COUNTED_PARTS if _counted(part, name)), part)
     if not part and number >= 2:
         part = next((name for name in subject.parts if _counted(text, _normal(name))), None)
     if not part and beat.kind == "PART":
@@ -170,16 +175,24 @@ def _event_for(beat: Beat, subject: Subject, age_months: int) -> tuple[str, Even
             return made("part", part or trigger, label=part, boxes=boxes, wanted=wanted)
         return made("name", trigger, label=subject.name, wanted=wanted)
 
-    if part and number >= 2 and _counted(text, part):
-        trigger = match.group(0) if (match := _NUMBER_WORD.search(text)) else part
+    if part and (match := _counted(text, part)):
+        trigger = match.group(1)
+        if trigger.endswith("đôi"):
+            number = 2 if beat.visible_part else 0
+        else:
+            number = largest_count(trigger) or {"một": 1, "chín": 9}.get(trigger, 0)
         limit = count_limit(age_months)
-        if (
-            part in subject.countable
-            and len(boxes) == number
-            and (limit is None or number <= limit)
-        ):
+        within_limit = limit is None or number <= limit
+        if number >= 2 and part in subject.countable and len(boxes) == number and within_limit:
             return made("count", trigger, label=part, boxes=_in_order(boxes), count=number)
-        return fallback("count", trigger)
+        if beat.visible_part and beat.kind == "PART":
+            if 1 <= number <= min(limit or 20, 20):
+                return made("count", trigger, label=part, count=number)
+            return made("part", part, label=part, boxes=boxes)
+        if number >= 2:
+            return fallback("count", trigger)
+    if beat.visible_part and beat.kind == "PART" and part:
+        return made("part", part, label=part, boxes=boxes)
     for template, phrases in (("change", _CHANGE_WORDS), ("compare", _COMPARE_WORDS)):
         phrase = next((phrase for phrase in phrases if _said(text, phrase)), None)
         if phrase:
@@ -213,42 +226,25 @@ def _trigger_ms(beat: Beat, trigger: str) -> int:
 
 def _timed(events: Sequence[Event], duration_ms: int) -> tuple[Event, ...]:
     ordered = sorted(events, key=lambda event: event.start_ms)
-    ends = [following.start_ms for following in ordered[1:]] + [duration_ms]
-    return tuple(replace(event, end_ms=end) for event, end in zip(ordered, ends, strict=False))
+    # Reserve room for later labels before deciding how long each may stay.
+    minimums = [0 if event.template == "name" else 2000 for event in ordered]
+    latest = [duration_ms] * (len(ordered) + 1)
+    for index in range(len(ordered) - 1, -1, -1):
+        latest[index] = max(0, latest[index + 1] - minimums[index])
 
-
-def _recap(
-    subject: Subject, duration_ms: int, age_months: int
-) -> tuple[list[Event], tuple[int, int] | None]:
-    """Every located part once more; a young child first counts one group together."""
-
-    events: list[Event] = []
-    invitation = None
-    start = _RECAP_START_MS
-    groups = [(name, _in_order(boxes)) for name, boxes in subject.parts.items() if boxes]
-    limit = count_limit(age_months)
-    if age_months <= INVITATION_MAX_MONTHS:
-        countable = next(
-            (
-                (name, boxes)
-                for name, boxes in groups
-                if name in subject.countable and 2 <= len(boxes) <= (limit or 0)
-            ),
-            None,
-        )
-        if countable:
-            name, boxes = countable
-            invitation = (start, start + INVITATION_MS)
-            events.append(Event("count", invitation[1], 0, name, boxes, len(boxes)))
-            groups = [group for group in groups if group[0] != name]
-            start = invitation[1] + (duration_ms - invitation[1]) // (2 if groups else 1)
-    if groups and start < duration_ms:
-        step = (duration_ms - start) // len(groups)
-        events += [
-            Event("part", start + index * step, 0, name, boxes)
-            for index, (name, boxes) in enumerate(groups)
-        ]
-    return events, invitation
+    timed = []
+    previous_end = 0
+    for index, event in enumerate(ordered):
+        minimum = minimums[index]
+        start = max(previous_end, min(event.start_ms, latest[index]))
+        end = min(max(event.end_ms, start + minimum), latest[index + 1])
+        if event.template == "name":
+            following = ordered[index + 1].start_ms if index + 1 < len(ordered) else duration_ms
+            end = min(end if event.end_ms else latest[index + 1], following)
+        if start < end:
+            timed.append(replace(event, start_ms=start, end_ms=end))
+            previous_end = end
+    return tuple(timed)
 
 
 def plan_scene(
@@ -267,19 +263,28 @@ def plan_scene(
         if beat.kind is None:
             continue
         trigger, event = _event_for(beat, subject, age_months)
-        events.append(replace(event, start_ms=min(_trigger_ms(beat, trigger), duration_ms)))
-    invitation = None
+        start = min(_trigger_ms(beat, trigger), duration_ms)
+        end = min(beat.end_ms, duration_ms)
+        if start >= end:
+            continue
+        if event.template in ("part", "count") and not _said(beat.text, _normal(event.label)):
+            continue
+        if event.template != "name" and beat.sentence_end_ms is not None:
+            end = min(beat.sentence_end_ms, duration_ms)
+        spoken_end = None
+        if event.template == "count":
+            spoken_end = end
+            # Begin during the sentence, even when the number is said near its end.
+            start = max(beat.start_ms, min(start, end - 250 * event.count))
+        events.append(replace(event, start_ms=start, end_ms=end, spoken_end_ms=spoken_end))
     if not events and is_first:
         events = [Event("name", min(_REVEAL_MS, duration_ms), 0, subject.name)]
-    elif not events and is_last:
-        events, invitation = _recap(subject, duration_ms, age_months)
     return LayerScene(
         duration_ms=duration_ms,
         motion=subject.motion,
         effect=subject.effect,
         events=_timed(events, duration_ms),
         reveal=is_first,
-        invitation=invitation,
     )
 
 
@@ -288,7 +293,6 @@ __all__ = [
     "Box",
     "EFFECTS",
     "Event",
-    "INVITATION_MS",
     "INVITATION_TEXT",
     "LayerScene",
     "MOTIONS",

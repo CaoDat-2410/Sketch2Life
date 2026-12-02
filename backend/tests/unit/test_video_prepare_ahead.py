@@ -10,7 +10,6 @@ from test_video_pipeline_orchestrator import _learning_source, _pipeline, _Prep,
 from sketch2life.application.video_pipeline.orchestrator import prepare_ahead
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
 from sketch2life.infrastructure.config.settings import Settings
-from sketch2life.infrastructure.story_video.modal_scene_preparation import ModalScenePreparation
 from sketch2life.infrastructure.story_video.prepare_ahead import VideoPrepareAhead
 
 
@@ -93,39 +92,106 @@ def test_a_revision_that_could_not_be_read_may_be_tried_again() -> None:
     assert service.request("run-1", "rev-1") is True
 
 
-def test_the_ahead_call_sends_the_job_and_does_not_wait_for_it() -> None:
-    sent: list[Any] = []
-
-    class _Function:
-        def spawn(self, payload):
-            sent.append(payload)
-            return SimpleNamespace(get=lambda **_: (_ for _ in ()).throw(AssertionError("waited")))
-
-    class _Batch:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def put_file(self, *_):
-            return None
-
-    jobs: list[Any] = []
-
-    class _Seen(_Prep):
-        def prepare(self, job):
-            jobs.append(job)
-            return super().prepare(job)
-
-    pipeline, _ = _pipeline(prep=_Seen())
-    pipeline.run(_learning_source())
-    adapter = ModalScenePreparation(volume=SimpleNamespace(batch_upload=_Batch), function=_Function())
-
-    adapter.prepare_ahead(jobs[0])
-
-    assert [payload["workload"] for payload in sent] == ["video.scene.prepare"]
-
-
 def test_preparing_ahead_is_off_unless_switched_on() -> None:
     assert Settings.model_fields["story_video_prepare_ahead"].default is False
+
+
+def test_the_video_reuses_five_prepared_backgrounds_and_all_clauses():
+    from dataclasses import replace
+
+    from test_video_layers_engine import job, png
+    from test_video_pipeline_orchestrator import _Narration
+    from PIL import Image
+
+    from sketch2life.infrastructure.story_video.layers.engine import PAINTED, LayersScenePreparation
+    from sketch2life.infrastructure.story_video.layers.painted import PictureStudio
+
+    class Painter:
+        def __init__(self):
+            self.kept = {}
+            self.reused = []
+
+        def paint_ahead(self, requests):
+            self.kept.update({request: png(Image.new("RGB", (64, 64), "green")) for request in requests})
+
+        def paint(self, requests):
+            self.reused.extend(requests)
+            return [self.kept[request] for request in requests]
+
+    class Checker:
+        def __init__(self):
+            self.calls = []
+
+        def check_pictures(self, pictures):
+            self.calls.append(pictures)
+            return [()] * len(pictures)
+
+    class Voice(_Narration):
+        def prepare_ahead(self, texts):
+            self.kept = {text: super(Voice, self).synthesize(text) for text in texts}
+
+        def synthesize_many(self, texts):
+            assert texts == list(self.kept)
+            return [self.kept[text] for text in texts]
+
+        def synthesize(self, spoken):
+            raise AssertionError("the warmed clause should be reused")
+
+    source = replace(_learning_source(), drawing_png=job().drawing_png)
+    for n, scene in enumerate(source.learning["scenes"], 1):
+        scene["direction"] = {"background_en": f"A sunny garden with {n} shrubs.", "props": []}
+        scene["stage"] = {"light": "evening" if n == 5 else "day"}
+    painter, checker, voice = Painter(), Checker(), Voice()
+    prep = LayersScenePreparation(studio=PictureStudio(painter, checker))
+    service = VideoPrepareAhead(_Reader(source), prep, _Primed(), voice)
+
+    assert service.request("run-1", "rev-1")
+    pipeline, _ = _pipeline(prep=prep, narration=voice)
+    result = pipeline.run(source)
+
+    assert len(painter.kept) == 5 and set(painter.reused) == set(painter.kept)
+    assert len(checker.calls) == 1 and len(checker.calls[0]) == 5
+    assert len(voice.kept) >= 5
+    assert len(result.backgrounds) == 5 and all(
+        background == PAINTED for background in result.backgrounds.values()
+    )
+
+
+def test_first_story_schedules_ahead_after_storage_for_a_teacher(monkeypatch):
+    import asyncio
+
+    from starlette.background import BackgroundTasks
+
+    from sketch2life.interfaces.http.routers import parent_story_inputs as inputs
+
+    stored = set()
+    prepared = []
+
+    class Runner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run(self, principal, reservation, actor):
+            stored.add(reservation.story_revision_id)
+
+    def prepare(run_id, revision_id):
+        assert revision_id in stored
+        prepared.append((run_id, revision_id))
+
+    monkeypatch.setattr(inputs, "ParentStoryRewriteRunner", Runner)
+    monkeypatch.setattr(inputs, "_warm_story_media", lambda *_: None)
+    monkeypatch.setattr(inputs, "_knowledge_of", lambda _: {})
+    monkeypatch.setattr(inputs, "job_actor", lambda actor: (actor,))
+    state = SimpleNamespace(
+        story_generator=object(), be1_runtime=SimpleNamespace(session_factory=object()),
+        video_prepare_ahead=SimpleNamespace(request=prepare),
+    )
+    background = BackgroundTasks()
+    inputs.schedule_first_story(
+        SimpleNamespace(app=SimpleNamespace(state=state)), background, object(),
+        SimpleNamespace(is_teacher=True),
+        [SimpleNamespace(run_id="run", story_revision_id="revision")],
+    )
+    asyncio.run(background())
+
+    assert prepared == [("run", "revision")]

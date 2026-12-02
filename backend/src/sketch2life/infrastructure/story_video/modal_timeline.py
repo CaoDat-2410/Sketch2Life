@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -14,6 +16,7 @@ from sketch2life.infrastructure.ai.modal_function_client import (
 
 WORKLOAD: Final = "video.timeline.generate"
 OUTPUT_SCHEMA: Final = "sketch2life.video-timeline-draft.v1"
+_LOG = logging.getLogger(__name__)
 
 
 class VideoPlanningUnavailable(VideoPipelineError):
@@ -29,14 +32,21 @@ class ModalVideoTimelineGenerator:
         self._client = client or ModalJsonFunctionClient()
 
     def generate(self, request: Mapping[str, Any]) -> Mapping[str, Any]:
+        started = time.monotonic()
+        timed_out: bool | None = False
+        _LOG.info("video_remote_start name=%s", WORKLOAD)
         try:
             response = self._client.invoke(WORKLOAD, dict(request))
         except ModalFunctionOutcomeUnknown:
+            timed_out = None  # the provider cannot say whether this was a timeout
             raise VideoPlanningUnavailable("VIDEO_PLAN_OUTCOME_UNKNOWN", outcome_unknown=True) from None
         except ModalFunctionExecutionFailed as failure:
             raise VideoPlanningUnavailable(failure.code) from None
         except ValueError:
             raise VideoPlanningUnavailable("VIDEO_PLAN_INPUT_INVALID") from None
+        finally:
+            _LOG.info("video_remote_end name=%s seconds=%.3f timed_out=%s",
+                      WORKLOAD, time.monotonic() - started, timed_out)
         result = response.output.get("result")
         if not isinstance(result, dict) or result.get("schema_version") != OUTPUT_SCHEMA:
             raise VideoPlanningUnavailable("VIDEO_PLAN_OUTPUT_INVALID")

@@ -8,9 +8,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
 from sketch2life.contracts.schemas.modal_ai import PARENT_ACTIVITY_DETAIL_TEXT_MAX_LENGTH
 from sketch2life.domain.story_teacher import TEACHER_PIN_SCHEMA, teacher_lesson_direction
-from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
 from sketch2life.infrastructure.lesson_library.tables import LIBRARY_VERSIONS
 from sketch2life.infrastructure.lesson_occurrences.tables import (
     OCCURRENCES,
@@ -182,12 +182,9 @@ def teacher_lesson_direction_text(context: Mapping[str, Any]) -> str | None:
     """Render the bounded Teacher direction object as one plain worker string."""
 
     direction = teacher_lesson_direction(context)
-    if direction is None:
+    if direction is None or not direction["teacher_direction"]:
         return None
-    lines: list[str] = []
-    teacher_direction = direction["teacher_direction"]
-    if teacher_direction:
-        lines.append(f"Định hướng: {teacher_direction}")
+    lines = [f'Định hướng: {direction["teacher_direction"]}']
     objectives = direction["objectives"]
     if objectives:
         lines.append(f"Mục tiêu: {'; '.join(objectives)}")

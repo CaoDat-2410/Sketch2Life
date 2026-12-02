@@ -35,6 +35,10 @@ from sketch2life.contracts.schemas.vision_v2 import (
     vision_profile_config_hash_v2,
 )
 from sketch2life.domain.ai_jobs.completion import canonical_json
+from sketch2life.domain.drawing_input_safety import (
+    DRAWING_SAFETY_KEYS,
+    check_drawing_input,
+)
 from sketch2life.domain.story_run_lite import OwnerScopeKind
 from sketch2life.domain.vision_analysis import document_sha256
 from sketch2life.infrastructure.ai.lightning_vision_v2 import LightningVisionV2Adapter
@@ -462,13 +466,22 @@ class ModalFunctionPhotoVisionBridge:
             return PhotoVisionBridge._terminal_unknown(guard, "VISION_RESPONSE_INVALID")
         try:
             label = _validate_modal_drawing_output(result, prepared)
-            canonical_document = canonical_json(result.output)
+            # G1: the input check fields are never persisted; the ledger keeps the raw hash.
+            snapshot = {
+                **result.output,
+                "result": {
+                    key: value
+                    for key, value in result.output["result"].items()
+                    if key not in DRAWING_SAFETY_KEYS
+                },
+            }
+            canonical_document = canonical_json(snapshot)
             if len(canonical_document.encode("utf-8")) > 256 * 1024:
                 raise ValueError("Modal drawing result exceeds the StoryRun limit")
             canonical_hash = document_sha256(canonical_document)
             accepted = persist_success(
                 ValidatedVisionResult(
-                    result_snapshot=result.output,
+                    result_snapshot=snapshot,
                     subject_label=label,
                     # StoryRun-lite's legacy database column is non-null. The worker emits no
                     # calibrated confidence score; 0.0 is the conservative review sentinel.
@@ -476,6 +489,16 @@ class ModalFunctionPhotoVisionBridge:
                     canonical_result_sha256=canonical_hash,
                     raw_body_sha256=result.output_sha256,
                 )
+            )
+        except _DrawingRefused as refusal:
+            # G1: no result is persisted; the attempt fails with the refusal code only.
+            guard.mark_bridge_outcome_validated()
+            guard.finalize(InvocationTerminalState.FAILED, result.output_sha256)
+            return VisionAttemptResult(
+                state="FAILED",
+                error_code=refusal.code,
+                provider_invoked=True,
+                result_committed=False,
             )
         except Exception:
             return PhotoVisionBridge._terminal_unknown(guard, "VISION_RESPONSE_INVALID")
@@ -530,6 +553,14 @@ def _guard_response_ready_for_modal(
     return _guard_response_ready(guard)
 
 
+class _DrawingRefused(Exception):
+    """The G1 input check refused the picture; carries the reason code only."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
 def _validate_modal_drawing_output(
     result: ModalFunctionResult, prepared: PreparedDrawingInput
 ) -> str:
@@ -573,6 +604,7 @@ def _validate_modal_drawing_output(
         "visible_features",
         "decision",
         "adult_confirmation_required",
+        *DRAWING_SAFETY_KEYS,
     }
     # FEAT-087: the v2 worker adds the main/secondary subject data next to the legacy keys.
     optional_result_keys = {
@@ -587,6 +619,11 @@ def _validate_modal_drawing_output(
         or not set(candidate) <= required_result_keys | optional_result_keys
     ):
         raise ValueError("Modal drawing result is invalid")
+    verdict = check_drawing_input(candidate)
+    if verdict.malformed:
+        raise ValueError("Modal drawing input check fields are invalid")
+    if verdict.code is not None:
+        raise _DrawingRefused(verdict.code)
     label = candidate.get("candidate_subject")
     features = candidate.get("visible_features")
     if (

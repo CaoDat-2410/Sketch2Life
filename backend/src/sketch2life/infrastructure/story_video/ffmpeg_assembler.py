@@ -1,6 +1,6 @@
 """CPU assembler of the Parent video (FEAT-093): scene clips + narration chunks -> one MP4 on the master clock.
 
-Each LTX clip fills a 1280x720 (16:9) frame at 24 fps, cut to its planned frames and extended by holding its last frame when
+Each scene clip fills a 1280x720 (16:9) frame at 24 fps, cut to its planned frames and extended by holding its last frame when
 the narration needs more time. A scene that teaches a part shows the part's name over its first seconds. Narration chunks are trimmed to their speech and placed at their start times on a 48 kHz
 track that is loudness-normalised. The container is faststart. Commands run through an injected runner, so the structure is
 unit-tested without ffmpeg; the real runner calls the executable without a shell.
@@ -15,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
+from PIL import Image, ImageDraw
+
 from sketch2life.application.video_pipeline.age_profile import FPS
 from sketch2life.application.video_pipeline.caption_plan import (
     MAX_LINE_CHARS,
@@ -22,12 +24,13 @@ from sketch2life.application.video_pipeline.caption_plan import (
     wrap_caption,
 )
 from sketch2life.application.video_pipeline.ports import AssembleJob, VideoPipelineError
+from sketch2life.infrastructure.story_video.typography import DEJAVU_FONT, story_font, story_label_font
 
 WIDTH: Final = 1280
 HEIGHT: Final = 720
 SAMPLE_RATE: Final = 48_000
 TARGET_LUFS: Final = -16
-LABEL_FONT: Final = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"  # covers Vietnamese
+LABEL_FONT: Final = DEJAVU_FONT
 LABEL_FROM_SECONDS: Final = 0.4
 LABEL_TO_SECONDS: Final = 4.4
 Runner = Callable[[Sequence[str]], None]
@@ -48,15 +51,47 @@ def _filter_path(path: Path | str) -> str:
     return str(path).replace(chr(92), "/").replace(":", chr(92) + ":")
 
 
+def _subtitle_lines(text: str) -> list[str]:
+    """Balance the burned-in lines while keeping timed cue text intact."""
+    lines = wrap_caption(text)
+    words = text.split()
+    if len(lines) <= 1:
+        return lines
+    if len(words) <= 5:
+        return [" ".join(words)]
+    pairs = [
+        (" ".join(words[:cut]), " ".join(words[cut:]))
+        for cut in range(3, len(words) - 2)
+    ]
+    first, second = min(pairs, key=lambda pair: abs(len(pair[0]) - len(pair[1])))
+    return [first, second]
+
+
+def _subtitle_image(text: str, font_path: str) -> Image.Image:
+    font = story_label_font(font_path, 34)
+    lines = _subtitle_lines(text)
+    boxes = [font.getbbox(line) for line in lines]
+    width = max(box[2] - box[0] for box in boxes) + 28
+    line_height = 40
+    image = Image.new("RGBA", (width, line_height * len(lines) + 12))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((0, 0, width - 1, image.height - 1), radius=14, fill=(20, 20, 24, 140))
+    for index, (line, box) in enumerate(zip(lines, boxes, strict=True)):
+        x = (width - (box[2] - box[0])) / 2 - box[0]
+        draw.text((x, 6 + index * line_height - box[1]), line, font=font, fill="white")
+    return image
+
+
 class FfmpegAssembler:
     def __init__(
         self, *, executable: str = "ffmpeg", runner: Runner = subprocess_runner,
-        label_font: str = LABEL_FONT, subtitle_font: str = LABEL_FONT,
+        label_font: str | None = None, subtitle_font: str | None = None,
     ) -> None:
         self._exe = executable
         self._run = runner
-        self._font = label_font
-        self._subtitle_font = subtitle_font
+        default_font = story_font()
+        self._font = label_font or default_font
+        self._subtitle_font = subtitle_font or default_font
 
     def assemble(self, job: AssembleJob) -> bytes:
         plan = job.plan
@@ -145,20 +180,18 @@ class FfmpegAssembler:
 
     def _mux_command(self, work: Path, silent: Path, output: Path, job: AssembleJob, total_frames: int) -> list[str]:
         total_seconds = f"{total_frames / FPS:.3f}"
-        subtitles = []
-        for index, cue in enumerate(job.cues):
-            path = work / f"subtitle-{index}.txt"
-            path.write_text("\n".join(wrap_caption(cue.text)), encoding="utf-8")
-            subtitles.append(
-                f"drawtext=fontfile='{_filter_path(self._subtitle_font)}':"
-                f"textfile='{_filter_path(path)}':expansion=none:"
-                "fontsize=42:fontcolor=white:borderw=2:bordercolor=black:"
-                "box=1:boxcolor=black@0.75:boxborderw=12:line_spacing=8:"
-                "x=(w-text_w)/2:y=h-text_h-48:"
-                f"enable='gte(t,{cue.start_ms / 1000:.3f})*lt(t,{cue.end_ms / 1000:.3f})'"
-            )
         command = [self._exe, "-y", "-threads", "2", "-filter_complex_threads", "1", "-i", str(silent)]
-        graph: list[str] = ["[0:v]" + ",".join(subtitles) + "[vout]"]
+        graph: list[str] = []
+        for index, cue in enumerate(job.cues):
+            path = work / f"subtitle-{index}.png"
+            _subtitle_image(cue.text, self._subtitle_font).save(path)
+            command += ["-loop", "1", "-i", str(path)]
+            source = "0:v" if index == 0 else f"sub{index - 1}"
+            target = "vout" if index == len(job.cues) - 1 else f"sub{index}"
+            graph.append(
+                f"[{source}][{index + 1}:v]overlay=x=(W-w)/2:y=H-h-18:"
+                f"enable='gte(t,{cue.start_ms / 1000:.3f})*lt(t,{cue.end_ms / 1000:.3f})'[{target}]"
+            )
         labels: list[str] = []
         for index, chunk in enumerate(job.chunks):
             path = work / f"chunk-{index}.wav"
@@ -168,7 +201,7 @@ class FfmpegAssembler:
             head = chunk.trim_head_ms / 1000
             length = chunk.duration_ms / 1000
             graph.append(
-                f"[{index + 1}:a]aresample={SAMPLE_RATE},aformat=channel_layouts=mono,"
+                f"[{index + len(job.cues) + 1}:a]aresample={SAMPLE_RATE},aformat=channel_layouts=mono,"
                 f"atrim=start={head:.3f}:duration={length:.3f},asetpts=PTS-STARTPTS,"
                 f"adelay={chunk.start_ms}:all=1[{label}]"
             )

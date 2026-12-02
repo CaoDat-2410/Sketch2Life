@@ -82,7 +82,7 @@ def test_assign_timing_places_narration_first_then_dialogue_inside_the_scene() -
     timed = assign_timing(PROFILE, draft)
 
     scene = timed["scenes"][0]
-    assert scene["narration"]["start_ms"] == 400
+    assert scene["narration"]["start_ms"] == 100
     assert scene["dialogue"][0]["start_ms"] > scene["narration"]["end_ms"]
     assert scene["dialogue"][0]["end_ms"] <= scene["end_ms"]
 

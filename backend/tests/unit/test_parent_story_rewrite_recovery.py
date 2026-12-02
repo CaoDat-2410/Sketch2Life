@@ -37,6 +37,7 @@ class _FakeSession:
     def __init__(self, revisions: list[dict[str, Any]]) -> None:
         self.revisions = revisions
         self.statements: list[Any] = []
+        self.last_safety_rewrite = 0
         self.scalar_result: Any = None
         self.scalar_results: list[Any] = []
         self.commit_count = 0
@@ -52,7 +53,8 @@ class _FakeSession:
         return _MappingsResult([])
 
     def scalar(self, statement: Any) -> Any:
-        del statement
+        if "split_part" in str(statement):
+            return self.last_safety_rewrite
         if self.scalar_results:
             return self.scalar_results.pop(0)
         return self.scalar_result
@@ -587,6 +589,75 @@ def test_recover_failed_rewrite_refuses_a_failed_previous_revision() -> None:
     assert session.statements == []
 
 
+@pytest.mark.parametrize("error", ["STORY_SAFETY_UNSAFE", "STORY_SAFETY_UNKNOWN"])
+def test_safety_failure_keeps_previous_story_and_records_only_number_and_code(
+    monkeypatch: pytest.MonkeyPatch, error: str,
+) -> None:
+    session = _FakeSession([])
+    session.scalar_result = "DRAFT"
+    repository = SqlParentStoryRunRepository(session)  # type: ignore[arg-type]
+    events = []
+    monkeypatch.setattr(
+        parent_story_repository, "write_story_task_audit", lambda *a, **kw: events.append(kw),
+    )
+    repository.recover_failed_rewrite(
+        run={
+            "run_id": "run-ref", "actor_scope_ref": "owner-scope-ref",
+            "version": 8, "revision": 9,
+        },
+        story_revision_id="discarded-rewrite",
+        revision_no=4,
+        error_code=error,
+        now=datetime.now(UTC),
+        actor_ref="owner",
+    )
+
+    deleted, updated = session.statements
+    assert deleted.is_delete
+    fields = updated.compile().params
+    assert fields["run_state"] == "SCRIPT_REVIEW"
+    assert fields["retryable"] is False
+    assert events[0]["decision"] == f"3:{error}"
+    assert "discarded-rewrite" not in str(events)
+
+
+def test_failed_safety_slots_are_counted_against_the_previous_visible_story(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, session, _, run, *_rest, principal = _repository(
+        monkeypatch, revisions=[{"revision_no": 1, "status": "DRAFT", "story_sha256": "a" * 64}]
+    )
+    run.update(run_state="SCRIPT_REVIEW", active_owner_parent_account_id="parent-account-ref")
+    session.last_safety_rewrite = 3
+
+    with pytest.raises(ParentStoryRunError) as error:
+        _reserve(repository, principal)
+
+    assert error.value.code == "STORY_REWRITE_LIMIT_REACHED"
+
+
+@pytest.mark.parametrize(("instruction", "code"), [
+    ("Kể chuyện thật kinh dị cho bé sợ.", "STORY_INPUT_UNSAFE"),
+    ("Gọi số 0912 345 678.", "STORY_INPUT_PRIVATE_DATA"),
+    ("Chó tên là 123.", "STORY_INPUT_NAME_INVALID"),
+])
+def test_unsafe_rewrite_input_leaves_the_run_at_script_review(
+    monkeypatch: pytest.MonkeyPatch, instruction: str, code: str,
+) -> None:
+    repository, session, receipts, run, *_rest, principal = _repository(
+        monkeypatch, revisions=[{"revision_no": 1, "status": "DRAFT", "story_sha256": "a" * 64}],
+    )
+    run.update(run_state="SCRIPT_REVIEW", active_owner_parent_account_id="parent-account-ref")
+
+    with pytest.raises(ParentStoryRunError) as error:
+        _reserve(repository, principal, instruction=instruction)
+
+    assert error.value.code == code
+    assert run["run_state"] == "SCRIPT_REVIEW"
+    assert receipts == []
+    assert not any(stmt.is_insert or stmt.is_update for stmt in session.statements)
+
+
 def test_deleted_run_cannot_enter_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
     repository, _, _, run, _, _, _, principal = _repository(monkeypatch)
     run["run_state"] = "DELETED"
@@ -595,16 +666,25 @@ def test_deleted_run_cannot_enter_recovery(monkeypatch: pytest.MonkeyPatch) -> N
         _reserve(repository, principal)
 
 
-def test_teacher_rewrite_passes_lesson_notes_to_story_and_director(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_teacher_rewrite_passes_lesson_notes_to_story_and_director(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repository, _, _, run, revision, _, _, principal = _repository(monkeypatch)
     run["run_state"] = "SCRIPT_REVIEW"
     revision["status"] = "DRAFT"
     repository._actor = SimpleNamespace(is_teacher=True, command_scope_kind="TEACHER")
     run["occurrence_ref"] = "occurrence"
-    activity = {"title": "Draw", "objective": "Observe", "materials_text": "", "preparation_text": "", "instructions_text": "Draw", "observation_notes": "", "safety_notes": "", "activity_kind": "indoor"}
+    activity = {
+        "title": "Draw", "objective": "Observe", "materials_text": "", "preparation_text": "",
+        "instructions_text": "Draw", "observation_notes": "", "safety_notes": "",
+        "activity_kind": "indoor",
+    }
     monkeypatch.setattr(parent_story_repository, "pinned_story_activity", lambda *a, **k: activity)
     monkeypatch.setattr(parent_story_repository, "pinned_lesson_notes", lambda *a: "Fish swim.")
-    monkeypatch.setattr(parent_story_repository, "get_settings", lambda: SimpleNamespace(story_learning=True, story_pipeline=True))
+    monkeypatch.setattr(
+        parent_story_repository, "get_settings",
+        lambda: SimpleNamespace(story_learning=True, story_pipeline=True),
+    )
     outcome = _reserve(repository, principal)
     assert outcome.reservation is not None
     worker = outcome.reservation.worker_input

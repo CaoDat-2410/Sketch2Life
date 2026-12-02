@@ -36,6 +36,10 @@ from sketch2life.application.ports.parent_story_runs import (
     ParentStoryRevisionReservation,
     ParentStoryRunError,
 )
+from sketch2life.application.services.story_input_safety import (
+    require_story_context_safe,
+    require_worker_story_input_safe,
+)
 from sketch2life.domain.story_teacher import teacher_pin_ready
 from sketch2life.infrastructure.ai.modal_function_client import (
     STORY_MODEL_ID,
@@ -152,6 +156,9 @@ class FirstStoryStarter:
             return None
         try:
             return self._start(run_id, principal, now)
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
         except SQLAlchemyError:
             # Reads and writes alike: roll the whole command back and say so plainly (the callers'
             # IntegrityError handlers would otherwise report an idempotency or confirmation
@@ -277,6 +284,9 @@ class FirstStoryStarter:
                     }
                     for item in approved_secondaries
                 ]
+        if isinstance(context, Mapping):
+            require_story_context_safe(context)
+        require_worker_story_input_safe(worker_input)
         request_hash = self._sha256_json(worker_input)
         story_revision_id = str(uuid4())
         new_version = int(run["version"]) + 1

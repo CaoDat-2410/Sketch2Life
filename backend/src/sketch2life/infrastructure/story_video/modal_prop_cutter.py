@@ -15,12 +15,12 @@ from typing import Any, Final
 from PIL import Image
 
 from sketch2life.application.video_pipeline.ports import PropCutterPort, VideoPipelineError
-from sketch2life.infrastructure.ai.modal_silent_story_video import _ENVIRONMENT
 from sketch2life.infrastructure.story_video.modal_part_cutter import (
     APP_NAME,
     FUNCTION_NAME,
     give_up,
 )
+from sketch2life.infrastructure.story_video.modal_scratch import _ENVIRONMENT
 
 TIMEOUT_SECONDS: Final = 45.0  # a cold cut with a GPU at hand took about 20 s
 FAILED: Final = "VIDEO_PICTURE_CUT_FAILED"
@@ -76,8 +76,10 @@ class ModalPropCutter:
             raise VideoPipelineError(FAILED) from None
 
     def _wait(self, call: Any) -> Any:
-        deadline = time.monotonic() + self._timeout
-        answered = False
+        started = time.monotonic()
+        deadline = started + self._timeout
+        answered = timed_out = False
+        _LOG.info("video_remote_start name=%s", FUNCTION_NAME)
         try:
             while True:
                 try:
@@ -86,11 +88,14 @@ class ModalPropCutter:
                     return result
                 except TimeoutError:
                     if time.monotonic() >= deadline:
+                        timed_out = True
                         raise VideoPipelineError(FAILED) from None
                     self._sleep(2.0)
         finally:
             if not answered:
                 give_up(call)
+            _LOG.info("video_remote_end name=%s seconds=%.3f timed_out=%s",
+                      FUNCTION_NAME, time.monotonic() - started, timed_out)
 
     def _resolve(self) -> Any:
         if self._function is None:

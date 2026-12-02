@@ -6,7 +6,7 @@ from sketch2life.application.video_pipeline.ports import VideoPipelineError
 from sketch2life.infrastructure.story_video import modal_part_cutter
 
 
-def test_cut_timeout_cancels_at_twenty_seconds(monkeypatch):
+def test_cut_timeout_cancels_at_ninety_seconds(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(modal_part_cutter.time, "monotonic", lambda: now[0])
 
@@ -25,5 +25,5 @@ def test_cut_timeout_cancels_at_twenty_seconds(monkeypatch):
     )
     with pytest.raises(VideoPipelineError):
         cutter._wait(call)
-    assert now[0] == 20.0
+    assert now[0] == 90.0
     assert call.cancelled

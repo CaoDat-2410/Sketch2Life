@@ -138,7 +138,7 @@ class QuotaProductStateInput(AdminInput):
 
 class QuotaCheckoutInput(AdminInput):
     product_id: str = Field(min_length=1, max_length=36)
-    provider: Literal["MOMO", "VNPAY"]
+    provider: Literal["VNPAY"]
     payment_mode: Literal["MANUAL", "AUTO_RENEW"] = "MANUAL"
 
 

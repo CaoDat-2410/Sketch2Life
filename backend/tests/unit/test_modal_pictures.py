@@ -77,6 +77,15 @@ def test_the_listed_pictures_are_sent_and_come_back_in_order() -> None:
     ]}]
 
 
+
+def test_flower_colour_is_sent_to_the_picture_worker() -> None:
+    function = _Painting()
+
+    painter(function).paint([PictureRequest("prop", "yellow flower", "day", 3)])
+
+    assert function.sent[0]["pictures"][0]["text"] == "yellow flower"
+
+
 def test_a_long_list_is_sent_in_parts() -> None:
     function = _Painting()
 
@@ -401,3 +410,36 @@ def test_an_answered_cut_is_not_cancelled() -> None:
     cut.cut_things([(white(), "red flower")])
 
     assert calls[0].cancelled == 0
+
+
+def test_picture_batch_uses_one_staged_call_and_returns_findings_in_order():
+    volume = _Volume()
+
+    class Function:
+        def __init__(self):
+            self.calls = []
+
+        def spawn(self, payload):
+            self.calls.append(payload)
+            return _Call({"job_id": payload["job_id"], "attempt_id": payload["attempt_id"],
+                          "checks": [{"problems": []}, {"problems": ["EXTRA"]}]})
+
+    function = Function()
+    check = ModalPictureCheck(volume=volume, function=function)
+    result = check.check_pictures([(PNG, "background", "A calm pond."), (PNG, "prop", "red flower")])
+
+    assert result == [(), ("EXTRA",)] and len(function.calls) == 1
+    data = json.loads(next(contents for path, contents in volume.files.items() if path.endswith("request.json")))
+    assert [item["kind"] for item in data["pictures"]] == ["background", "prop"]
+    assert all(item["picture_sha256"] == hashlib.sha256(PNG).hexdigest() for item in data["pictures"])
+
+
+def test_painter_timeout_cancels_and_logs_without_payload(caplog):
+    from sketch2life.infrastructure.story_video.modal_picture_painter import TIMEOUT_SECONDS
+    function = _Painting(waits=10**9)
+    with caplog.at_level("INFO"), pytest.raises(VideoPipelineError):
+        painter(function, timeout_seconds=0).paint(asked())
+    assert TIMEOUT_SECONDS == 360.0
+    assert function.calls[0].cancelled == 1
+    assert "paint-video-pictures" in caplog.text and "timed_out=True" in caplog.text
+    assert "thing 0" not in caplog.text

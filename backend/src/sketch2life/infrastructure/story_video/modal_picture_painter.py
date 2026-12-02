@@ -16,17 +16,18 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from sketch2life.application.video_pipeline.ports import PictureRequest, VideoPipelineError
-from sketch2life.infrastructure.ai.modal_silent_story_video import _ENVIRONMENT
 from sketch2life.infrastructure.story_video.layers.painted import PictureStudio
+from sketch2life.infrastructure.story_video.modal_part_cutter import give_up
 from sketch2life.infrastructure.story_video.modal_picture_check import ModalPictureCheck
 from sketch2life.infrastructure.story_video.modal_prop_cutter import (
     ModalPropCutter,
     PaintedCutter,
 )
+from sketch2life.infrastructure.story_video.modal_scratch import _ENVIRONMENT
 
 APP_NAME: Final = "sketch2life-srs23-flux-image-dev"
 FUNCTION_NAME: Final = "paint-video-pictures"
-TIMEOUT_SECONDS: Final = 900.0
+TIMEOUT_SECONDS: Final = 360.0
 FAILED: Final = "VIDEO_PICTURE_PAINT_FAILED"
 _PER_CALL: Final = 24  # the worker takes no more at once
 _CUTS_KEPT: Final = 128  # more than the props of one video with all their tries
@@ -89,8 +90,11 @@ class ModalPicturePainter:
 
     def paint(self, requests: Sequence[PictureRequest]) -> list[bytes]:
         pictures: list[bytes] = []
+        deadline = time.monotonic() + self._timeout
         for payload in _batches(requests):
-            pictures.extend(self._painted(payload))
+            if pictures and time.monotonic() >= deadline:
+                raise VideoPipelineError(FAILED)
+            pictures.extend(self._painted(payload, deadline))
         return pictures
 
     def paint_ahead(self, requests: Sequence[PictureRequest]) -> None:
@@ -100,22 +104,32 @@ class ModalPicturePainter:
         except Exception:  # noqa: BLE001 - the video run asks for them again
             _LOG.warning("video_pictures_ahead_failed")
 
-    def _painted(self, payload: dict[str, Any]) -> list[bytes]:
+    def _painted(self, payload: dict[str, Any], deadline: float) -> list[bytes]:
+        started = time.monotonic()
+        call = None
+        answered = timed_out = False
+        _LOG.info("video_remote_start name=%s", FUNCTION_NAME)
         try:
             call = self._resolve().spawn(payload)
-            deadline = time.monotonic() + self._timeout
             while True:
                 try:
                     result = call.get(timeout=0)
+                    answered = True
                     break
                 except TimeoutError:
                     if time.monotonic() >= deadline:
+                        timed_out = True
                         raise VideoPipelineError(FAILED) from None
-                    self._sleep(2.0)
+                    self._sleep(min(2.0, max(0.0, deadline - time.monotonic())))
         except VideoPipelineError:
             raise
         except Exception:  # noqa: BLE001 - provider detail never leaves this layer
             raise VideoPipelineError(FAILED) from None
+        finally:
+            if call is not None and not answered:
+                give_up(call)
+            _LOG.info("video_remote_end name=%s seconds=%.3f timed_out=%s",
+                      FUNCTION_NAME, time.monotonic() - started, timed_out)
         pictures = result.get("pictures") if isinstance(result, dict) else None
         if (
             not isinstance(pictures, list)

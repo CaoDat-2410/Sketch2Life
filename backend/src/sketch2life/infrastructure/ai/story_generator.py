@@ -26,8 +26,8 @@ def to_dev_story_worker_input(worker_input: Mapping[str, Any]) -> dict[str, Any]
 
     The dev worker has no v4/rewrite-v2 model profile. The API-owned revision and adult-review
     gates remain outside this adapter; only the approved subject, activity text, and safe story
-    context are sent to the worker. Teacher role is translated at this adapter boundary because
-    the deployed worker uses role only as an input gate; its prompt does not use the role.
+    context are sent to the worker. The plot writer uses the Teacher role to distinguish
+    an empty lesson direction from a Parent idea. Legacy requests keep their existing role mapping.
     """
     if worker_input.get("schema_version") == "sketch2life.story-generation-input.v3":
         mapped = dict(worker_input)
@@ -73,6 +73,8 @@ def to_dev_story_worker_input(worker_input: Mapping[str, Any]) -> dict[str, Any]
             "primary_activity": primary_activity,
             "primary_activity_sha256": activity_hash,
         }
+        if "adult_rewrite_hint" in worker_input:
+            mapped["adult_rewrite_hint"] = worker_input["adult_rewrite_hint"]
         secondary_subjects = worker_input.get("secondary_subjects")
         if secondary_subjects is not None:
             mapped["secondary_subjects"] = secondary_subjects
@@ -81,7 +83,7 @@ def to_dev_story_worker_input(worker_input: Mapping[str, Any]) -> dict[str, Any]
             mapped["learning"] = learning
     else:
         raise ValueError("Parent story input schema is not supported by the dev worker")
-    if mapped.get("role") == "TEACHER":
+    if mapped.get("role") == "TEACHER" and not (mapped.get("learning") or {}).get("plot"):
         mapped["role"] = "PARENT"
     return mapped
 

@@ -38,10 +38,13 @@ from sketch2life.application.services.story_output import (
     complete_generated_story,
     normalize_story_output,
 )
+from sketch2life.application.video_pipeline.story_timeline import TimelineError
 from sketch2life.contracts.schemas.parent_story_inputs import (
     ParentStoryRewriteAcceptedV1,
     RewriteStoryRequestV1,
 )
+from sketch2life.domain.learning_script import LearningScriptError
+from sketch2life.infrastructure.persistence import parent_story_repository
 from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
 )
@@ -461,6 +464,7 @@ class _Rows:
 class _Session:
     def __init__(self, revisions: list[dict[str, Any]], rowcount: int = 1) -> None:
         self.revisions = revisions
+        self.last_safety_rewrite: int | None = None
         self.rowcount = rowcount
         self.statements: list[Any] = []
         self.commits = 0
@@ -473,7 +477,11 @@ class _Session:
             return SimpleNamespace(rowcount=self.rowcount)
         return _Rows(self.revisions)
 
-    def scalar(self, *_args: Any, **_kwargs: Any) -> Any:
+    def scalar(self, statement: Any, **_kwargs: Any) -> Any:
+        if "split_part" in str(statement):
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert "max(CAST(split_part(" in sql and "AS INTEGER))" in sql
+            return self.last_safety_rewrite
         return "rev-2"
 
     def commit(self) -> None:
@@ -546,9 +554,20 @@ def _repository(
             "context_revision": 1,
             "context_snapshot": {"age_months": 60},
         }
-        return {}, input_row, "một ý tưởng", ["đôi cánh"]
+        return {"result_snapshot": {}}, input_row, "một ý tưởng", ["đôi cánh"]
 
     monkeypatch.setattr(repository, "_story_generation_basis", basis)
+    selection = {
+        "activity_snapshot": {
+            "title": "Drawing activity",
+            "objective": "Notice shapes",
+            "instructions_text": "Look closely",
+            "activity_kind": "OBSERVATION",
+        },
+    }
+    monkeypatch.setattr(
+        parent_story_repository, "latest_selection_row", lambda *_args: selection
+    )
     return repository, session, stored
 
 
@@ -570,6 +589,23 @@ def _reserve(repository: SqlParentStoryRunRepository, **overrides: Any) -> Any:
     }
     values.update(overrides)
     return repository.reserve_story_rewrite(**values)
+
+
+@pytest.mark.parametrize(("blocked_slots", "next_revision"), [(1, 3), (2, 4), (3, None)])
+def test_safety_blocked_rewrites_consume_slots_without_replacing_the_reviewed_story(
+    monkeypatch: pytest.MonkeyPatch, blocked_slots: int, next_revision: int | None
+) -> None:
+    repository, session, _ = _repository(monkeypatch, revisions=[_revision(1)])
+    session.last_safety_rewrite = blocked_slots
+
+    if next_revision is None:
+        with pytest.raises(ParentStoryRunError) as error:
+            _reserve(repository, expected_story_revision=1)
+        assert error.value.code == "STORY_REWRITE_LIMIT_REACHED"
+        assert not session.writes_to("story_revisions")
+    else:
+        result = _reserve(repository, expected_story_revision=1)
+        assert result.story_revision_no == next_revision
 
 
 def test_a_fresh_rewrite_stores_a_final_202_receipt_and_no_pending_one(
@@ -598,10 +634,8 @@ def test_a_fresh_rewrite_stores_a_final_202_receipt_and_no_pending_one(
     worker_input = reservation.worker_input
     assert worker_input["adult_rewrite_hint"] == HINT
     assert worker_input["rewrite_instruction"] == REWRITE_NEUTRAL_INSTRUCTION_V1
-    assert worker_input["rewrite_instruction_version"] == "rewrite-neutral.v1"
     assert HINT not in worker_input["rewrite_instruction"]
-    assert worker_input["schema_version"] == "sketch2life.story-rewrite-input.v2"
-    assert worker_input["context_entries"] == []  # T-12a: no selection in this context
+    assert worker_input["schema_version"] == "sketch2life.story-generation-input.v3"
     assert worker_input["confirmed_subject"] == "rồng"
     assert worker_input["adult_confirmed_idea"] == "một ý tưởng"
     # T-2d-fix D3: the previous draft is left alone until the new one completes; the new one
@@ -1179,3 +1213,73 @@ def test_a_receipt_written_before_t_2d_replays_with_the_current_run_revision(
         7,
     )
     assert outcome.replayed is True
+
+
+def test_teacher_rewrite_keeps_hint_separate_and_checks_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    repository, _session, _stored = _repository(monkeypatch, revisions=[_revision(1)])
+    repository._actor = SimpleNamespace(
+        is_teacher=True, command_scope_kind="ORGANIZATION", command_scope_ref="scope-1"
+    )
+    original_access = repository._owned_run_access
+    def teacher_access(*args: Any, **kwargs: Any) -> Any:
+        run, access = original_access(*args, **kwargs)
+        run["occurrence_ref"] = "occurrence-1"
+        return run, access
+    monkeypatch.setattr(repository, "_owned_run_access", teacher_access)
+    activity = {"title": "Drawing", "objective": "Observe", "materials_text": "",
+                "preparation_text": "", "instructions_text": "Look", "observation_notes": "",
+                "safety_notes": "Stay safe", "activity_kind": "OBSERVATION"}
+    monkeypatch.setattr(
+        parent_story_repository, "pinned_story_activity", lambda *args, **kwargs: activity
+    )
+    monkeypatch.setattr(parent_story_repository, "pinned_lesson_notes", lambda *args: None)
+    checked: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(parent_story_repository, "require_story_text_safe",
+                        lambda *args, name_fields=(): checked.append(name_fields))
+    result = _reserve(repository, hint=HINT).reservation.worker_input
+    assert result["adult_rewrite_hint"] == HINT
+    assert result["rewrite_instruction"] == REWRITE_NEUTRAL_INSTRUCTION_V1
+    assert (REWRITE_NEUTRAL_INSTRUCTION_V1, HINT) in checked
+
+
+def test_unsafe_rewrite_hint_is_rejected_before_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, session, _stored = _repository(monkeypatch, revisions=[_revision(1)])
+    with pytest.raises(ParentStoryRunError) as error:
+        _reserve(repository, hint="my email is child@example.com")
+    assert error.value.code == "STORY_INPUT_PRIVATE_DATA"
+    assert not session.writes_to("story_revisions")
+
+
+@pytest.mark.parametrize(("step", "error", "reason"), [
+    ("normalize_story_output", ValueError("private text"), "ValueError"),
+    ("check_learning_script", LearningScriptError("LEARNING_SHAPE_INVALID"),
+     "LEARNING_SHAPE_INVALID"),
+    ("check_line_text", TimelineError("LINE_TEXT_NOT_ALLOWED"), "LINE_TEXT_NOT_ALLOWED"),
+])
+def test_rejection_logs_only_step_and_reason(monkeypatch, caplog, step, error, reason):
+    from sketch2life.application.services import story_output
+
+    def fail(*args, **kwargs):
+        raise error
+
+    if step == "normalize_story_output":
+        broken = valid_story()
+        broken.pop("title")
+        reason = "ValidationError"
+    else:
+        broken = valid_story()
+        monkeypatch.setattr(story_output, step, fail)
+        if step == "check_line_text":
+            monkeypatch.setattr(story_output, "check_learning_script", lambda *args, **kwargs: {})
+    reservation = replace(
+        _reservation(), worker_input={"confirmed_subject": "private subject", "learning": {}}
+    )
+    with caplog.at_level("WARNING"), pytest.raises(StoryOutputInvalid):
+        complete_generated_story(
+            _Repository(), principal=PRINCIPAL, reservation=reservation, raw_story=broken,
+            provider_call_id="call", model_id="m", model_revision="r",
+        )
+    assert f"story_output_rejected step={step} reason={reason}" in caplog.text
+    assert "private" not in caplog.text

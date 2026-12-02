@@ -32,12 +32,11 @@ def test_paid_capacity_purchase_is_additive_and_excluded_from_quota(monkeypatch)
     now = datetime.now(UTC)
     settings = SimpleNamespace(
         billing_real_payments_enabled=True,
-        momo_payment_configured=True,
-        vnpay_payment_configured=False,
+        vnpay_payment_configured=True,
     )
     monkeypatch.setattr(
         capacity_commerce,
-        "create_momo_checkout",
+        "create_vnpay_checkout",
         lambda *args, **kwargs: {
             "checkout_url": "https://example.test/pay",
             "expires_at": now + timedelta(minutes=15),
@@ -76,9 +75,9 @@ def test_paid_capacity_purchase_is_additive_and_excluded_from_quota(monkeypatch)
                 period_end=datetime.fromisoformat(quote["period_end"]),
                 quoted_at=now,
             )
-            checkout = service.checkout_slots(org, 2, "MOMO", "test-key", **fields)
+            checkout = service.checkout_slots(org, 2, "VNPAY", "test-key", **fields)
             invoice_id = checkout["invoice_id"]
-            assert service.checkout_slots(org, 2, "MOMO", "test-key", **fields) == checkout
+            assert service.checkout_slots(org, 2, "VNPAY", "test-key", **fields) == checkout
             subscription = db.get(SubscriptionModel, sub)
             subscription.state = "CANCEL_AT_PERIOD_END"
             subscription.revision += 1
@@ -89,7 +88,7 @@ def test_paid_capacity_purchase_is_additive_and_excluded_from_quota(monkeypatch)
                 )
             )
             kwargs = dict(
-                provider="MOMO",
+                provider="VNPAY",
                 order_ref=attempt.provider_order_ref,
                 transaction_ref=org,
                 amount_vnd=checkout["amount_vnd"],

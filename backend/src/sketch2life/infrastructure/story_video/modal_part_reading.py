@@ -12,7 +12,7 @@ from typing import Any, Final
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
 from sketch2life.domain.layer_rig import PART_CONCEPTS
 from sketch2life.infrastructure.ai.modal_function_client import APP_NAME, FUNCTION_NAME
-from sketch2life.infrastructure.ai.modal_silent_story_video import (
+from sketch2life.infrastructure.story_video.modal_scratch import (
     _ENVIRONMENT,
     _SCRATCH_VOLUME,
     _VOLUME_VERSION,
@@ -20,7 +20,7 @@ from sketch2life.infrastructure.ai.modal_silent_story_video import (
 from sketch2life.infrastructure.story_video.modal_staged_call import staged_call
 
 WORKLOAD: Final = "video.parts.read"
-TIMEOUT_SECONDS: Final = 900.0
+TIMEOUT_SECONDS: Final = 360.0
 FAILED: Final = "VIDEO_PARTS_READ_FAILED"
 _FAMILIES: Final = ("legs", "wheels", "swim", "wings", "none")
 _FACINGS: Final = ("left", "right", "front")

@@ -1535,3 +1535,23 @@ def test_capacity_checkout_requires_confirmed_quote(runtime_openapi: dict[str, A
     assert schema["properties"]["expected_amount_vnd"]["exclusiveMinimum"] == 0
     assert schema["properties"]["period_end"]["format"] == "date-time"
     assert schema["properties"]["quoted_at"]["format"] == "date-time"
+
+
+def test_checkout_openapi_publishes_vnpay_and_keeps_historical_provider_text(
+    runtime_openapi: dict[str, Any],
+) -> None:
+    legacy_path = "/api/payment-callbacks/v1/momo/ipn"
+    assert legacy_path not in runtime_openapi["paths"]
+    assert ("post", legacy_path) not in QUOTA_OPERATIONS
+    assert "get" in runtime_openapi["paths"]["/api/payment-callbacks/v1/vnpay/ipn"]
+
+    schemas = runtime_openapi["components"]["schemas"]
+    for name in ("QuotaCheckoutInput", "Be1CapacityCheckoutRequest", "Be1CapacityCheckoutV1"):
+        assert schemas[name]["properties"]["provider"]["const"] == "VNPAY"
+    quote_fields = schemas["Be1CapacityQuoteV1"]["properties"]
+    assert "vnpay_checkout_enabled" in quote_fields
+    assert "momo_checkout_enabled" not in quote_fields
+    for name in ("Be1CapacityPurchaseV1", "Be1CapacityAttemptV1"):
+        provider = schemas[name]["properties"]["provider"]
+        assert provider["type"] == "string"
+        assert "enum" not in provider and "const" not in provider

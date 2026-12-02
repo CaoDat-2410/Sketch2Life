@@ -6,9 +6,9 @@ import hashlib
 import io
 from contextlib import contextmanager
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
-
 from sketch2life.application.ports.object_storage import StoredObject
 from sketch2life.application.ports.parent_story_inputs import (
     SpeechTranscriptionFailure,
@@ -55,7 +55,9 @@ class _Function:
         class _Call:
             def get(self, timeout: int) -> dict[str, Any]:
                 if fail:
-                    raise RuntimeError("synthetic provider failure")
+                    error = RuntimeError("synthetic worker failure")
+                    error.__line_cache__ = {}  # Modal's remote traceback metadata
+                    raise error
                 return {
                     "workload": adapter.WORKLOAD,
                     "job_id": payload["job_id"],
@@ -113,7 +115,7 @@ def test_unverified_unsupported_or_long_audio_never_reaches_the_provider(
     assert function.payloads == []
 
 
-def test_a_provider_failure_is_recoverable_cleaned_up_and_not_retried() -> None:
+def test_a_terminal_worker_failure_is_recoverable_cleaned_up_and_not_retried() -> None:
     volume, function = _Volume(), _Function(fail=True)
 
     with pytest.raises(SpeechTranscriptionFailure):
@@ -122,3 +124,18 @@ def test_a_provider_failure_is_recoverable_cleaned_up_and_not_retried() -> None:
         )
 
     assert len(function.payloads) == 1 and len(volume.removed) == 1
+
+
+def test_a_speech_call_still_pending_after_cancellation_keeps_its_input() -> None:
+    volume, function = _Volume(), Mock()
+    call = function.spawn.return_value
+    call.get.side_effect = TimeoutError
+
+    with pytest.raises(SpeechTranscriptionFailure):
+        adapter.ModalSpeechTranscriber(_Storage(), volume=volume, function=function).transcribe(
+            _request()
+        )
+
+    call.cancel.assert_called_once_with()
+    assert call.get.call_count == 2
+    assert not volume.removed

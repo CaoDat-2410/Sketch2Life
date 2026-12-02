@@ -63,8 +63,13 @@ class PipelineVideoRenderer:
         except VideoPipelineCancelled:
             return _failed(CANCELLED_CODE)
         except VideoPipelineError as error:
+            if error.code in {"G3_UNSAFE", "G3_UNKNOWN"}:
+                return VideoRenderResult(
+                    content=b"", media_type=VIDEO_MEDIA_TYPE, safety_passed=False,
+                    safety_finding_codes=(error.code,),
+                )
             return _failed(error.code)
-        except Exception as error:  # noqa: BLE001 - never leak provider text into the job
+        except Exception as error:
             _LOG.warning("video_pipeline_unexpected_error kind=%s", type(error).__name__)
             return _failed(UNEXPECTED_CODE)
         if self._on_result is not None:

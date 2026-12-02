@@ -47,7 +47,7 @@ def _catalog_selection() -> dict[str, object]:
 def _parent_worker_input(rewrite_instruction: str | None = None) -> dict[str, object]:
     return parent_story_revision_worker_input(
         run={"subject_label": "butterfly"},
-        input_row={"original_sha256": "a" * 64, "context_revision": 3},
+        input_row={"original_sha256": "a" * 64, "context_revision": 3, "lesson_pin_snapshot": None},
         context={"age_months": 60, "topic": "animals"},
         understanding_revision=2,
         idea_text="Tell a short story about looking closely.",
@@ -136,7 +136,9 @@ def test_parent_ai_dispatches_v3_and_records_the_dev_model(
         story_content = {"title": "Synthetic story"}
         story_sha256 = "e" * 64
 
-    monkeypatch.setattr(parent_ai, "_require_parent", lambda *_args: None)
+    monkeypatch.setattr(
+        parent_ai, "_require_parent", lambda *_args: SimpleNamespace(account_id="account-1")
+    )
     monkeypatch.setattr(parent_ai, "_require_modal_dev", lambda: None)
     monkeypatch.setattr(parent_ai, "get_settings", lambda: settings)
     monkeypatch.setattr(parent_ai, "SqlParentStoryRunRepository", lambda _db: object())
@@ -150,12 +152,15 @@ def test_parent_ai_dispatches_v3_and_records_the_dev_model(
         return _CompletedRecord()
 
     monkeypatch.setattr(parent_ai, "complete_generated_story", _complete)
+    monkeypatch.setattr(parent_ai, "_start_video_early", lambda *_args: None)
     body = parent_ai.generate_story_revision(
         UUID("00000000-0000-4000-8000-000000000001"),
         ParentStoryRequestV1(
             expected_understanding_revision=2, rewrite_instruction=rewrite_instruction
         ),
         Response(),
+        SimpleNamespace(),
+        SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
         "idempotency-key",
         principal=SimpleNamespace(subject="parent"),
         db=object(),

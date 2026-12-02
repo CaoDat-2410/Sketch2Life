@@ -1,16 +1,15 @@
 """Look at a rendered scene with the Qwen worker (FEAT-094 phase 5, plan 7.3).
 
-Two looks per scene. A local measure compares the border of every frame with the first one: the camera holds still and
-the subject stays inside, so a large change there is something coming in (a hand, in the live runs) or a camera move.
-The worker gets one picture sheet (the first frame and five moments) and answers with problem codes; this adapter passes
-on only the known ones.
+A local measure compares each frame's border with the first frame. The camera holds still and
+the subject stays inside, so a large change signals an intruding object or a camera move.
+The worker reviews a picture sheet with the first frame and five moments. The adapter passes
+on known problem codes.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import json
 import subprocess
 import tempfile
@@ -22,19 +21,24 @@ from typing import Any, Final
 
 from sketch2life.application.video_pipeline.ports import SceneClip, VideoPipelineError
 from sketch2life.infrastructure.ai.modal_function_client import APP_NAME, FUNCTION_NAME
-from sketch2life.infrastructure.ai.modal_silent_story_video import (
+from sketch2life.infrastructure.ai.scratch_input import ScratchInput
+from sketch2life.infrastructure.story_video.modal_scratch import (
     _ENVIRONMENT,
     _SCRATCH_VOLUME,
     _VOLUME_VERSION,
 )
 
+_SCRATCH_SOURCE = "modal_scene_check"
+
 WORKLOAD: Final = "video.scene.validate"
-PROBLEMS: Final = ("NEW_CHARACTER", "NEW_OBJECT", "SUBJECT_CHANGED", "STYLE_CHANGED", "TEXT_OR_LOGO")
+PROBLEMS: Final = (
+    "NEW_CHARACTER", "NEW_OBJECT", "SUBJECT_CHANGED", "STYLE_CHANGED", "TEXT_OR_LOGO",
+)
 EDGE_PROBLEM: Final = "EDGE_CHANGED"
 GRID_WIDTH: Final = 16  # one grid cell is an 80x80 block of the 1280x720 picture
 GRID_HEIGHT: Final = 9
-# Measured on the fifteen scenes of three live learning videos: hands reached 98 and 111, other real intrusions 75 and
-# 82; clean borders stayed at or under 23 and a slight camera sway at or under 45.
+# In fifteen scenes, hands scored 98 and 111 and other intrusions scored 75 and 82.
+# Clean borders scored at most 23 and a slight camera sway at most 45.
 EDGE_LEVEL: Final = 60
 EDGE_FRAMES: Final = 6  # a quarter of a second at 24 fps
 _BORDER: Final = tuple(
@@ -48,11 +52,15 @@ _FAILED: Final = "VIDEO_SCENE_CHECK_FAILED"
 
 
 def edge_changed(grids: bytes) -> bool:
-    """``grids`` holds one difference grid per frame; true when a border block stays very different long enough."""
+    """``grids`` holds one difference grid per frame.
+
+    Return true if a border block stays changed across enough grids.
+    """
 
     size = GRID_WIDTH * GRID_HEIGHT
     changed = sum(
-        any(grids[start + cell] >= EDGE_LEVEL for cell in _BORDER) for start in range(0, len(grids) - size + 1, size)
+        any(grids[start + cell] >= EDGE_LEVEL for cell in _BORDER)
+        for start in range(0, len(grids) - size + 1, size)
     )
     return changed >= EDGE_FRAMES
 
@@ -91,11 +99,14 @@ def picture_sheet(clip: bytes, keyframe_png: bytes, frames: int) -> bytes:
         "[first][later]concat=n=2:v=1:a=0,tile=3x2[sheet]"
     )
     with tempfile.TemporaryDirectory(prefix="sketch2life-check-") as directory:
-        key, video, sheet = (Path(directory) / name for name in ("key.png", "clip.mp4", "sheet.png"))
+        key, video, sheet = (
+            Path(directory) / name for name in ("key.png", "clip.mp4", "sheet.png")
+        )
         key.write_bytes(keyframe_png)
         video.write_bytes(clip)
         done = subprocess.run(  # noqa: S603 - fixed arguments, temporary files
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(key), "-i", str(video), "-filter_complex", graph,
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(key), "-i", str(video),
+             "-filter_complex", graph,
              "-map", "[sheet]", "-frames:v", "1", str(sheet)],
             capture_output=True,
             timeout=120,
@@ -109,14 +120,20 @@ def picture_sheet(clip: bytes, keyframe_png: bytes, frames: int) -> bytes:
 def pair_sheet(drawing_png: bytes, keyframe_png: bytes) -> bytes:
     """The child's drawing beside the composed first frame."""
 
-    fit = "scale=640:384:force_original_aspect_ratio=decrease,pad=640:384:(ow-iw)/2:(oh-ih)/2:white,setsar=1"
+    fit = (
+        "scale=640:384:force_original_aspect_ratio=decrease,"
+        "pad=640:384:(ow-iw)/2:(oh-ih)/2:white,setsar=1"
+    )
     graph = f"[0:v]{fit}[drawing];[1:v]{fit}[frame];[drawing][frame]hstack[sheet]"
     with tempfile.TemporaryDirectory(prefix="sketch2life-check-") as directory:
-        drawing, key, sheet = (Path(directory) / name for name in ("drawing.png", "key.png", "sheet.png"))
+        drawing, key, sheet = (
+            Path(directory) / name for name in ("drawing.png", "key.png", "sheet.png")
+        )
         drawing.write_bytes(drawing_png)
         key.write_bytes(keyframe_png)
         done = subprocess.run(  # noqa: S603 - fixed arguments, temporary files
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(drawing), "-i", str(key), "-filter_complex", graph,
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(drawing), "-i", str(key),
+             "-filter_complex", graph,
              "-map", "[sheet]", "-frames:v", "1", str(sheet)],
             capture_output=True,
             timeout=120,
@@ -128,7 +145,9 @@ def pair_sheet(drawing_png: bytes, keyframe_png: bytes) -> bytes:
 
 
 def _canonical(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(
+        value, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
 
 
 class ModalSceneCheck:
@@ -194,32 +213,36 @@ class ModalSceneCheck:
         )
         job_id, generation_id, attempt_id = (str(uuid.uuid4()) for _ in range(3))
         prefix = f"sketch2life/{_ENVIRONMENT}/{job_id}/{generation_id}/{attempt_id}/"
-        with self._resolve_volume().batch_upload() as batch:
-            batch.put_file(io.BytesIO(request), f"/{prefix}input/request.json")
-            batch.put_file(io.BytesIO(manifest), f"/{prefix}input/manifest.json")
-        call = self._resolve_function().spawn(
-            {
-                "schema_version": "sketch2life.modal.worker-input.v1",
-                "environment": _ENVIRONMENT,
-                "workload": WORKLOAD,
-                "job_id": job_id,
-                "generation_id": generation_id,
-                "attempt_id": attempt_id,
-                "attempt_prefix": prefix,
-                "input_manifest_ref": "input/manifest.json",
-                "input_manifest_sha256": hashlib.sha256(manifest).hexdigest(),
-                "input_bytes": len(request) + len(manifest),
-            }
-        )
-        deadline = time.monotonic() + self._timeout
-        while True:
+        with ScratchInput(self._resolve_volume, prefix) as scratch:
             try:
-                result = call.get(timeout=0)
-                break
-            except TimeoutError:
-                if time.monotonic() >= deadline:
-                    raise VideoPipelineError(_FAILED) from None
-                self._sleep(3.0)
+                scratch.upload(_SCRATCH_SOURCE, "request.json", request, manifest)
+                scratch.spawn(
+                    self._resolve_function(),
+                    {
+                        "schema_version": "sketch2life.modal.worker-input.v1",
+                        "environment": _ENVIRONMENT,
+                        "workload": WORKLOAD,
+                        "job_id": job_id,
+                        "generation_id": generation_id,
+                        "attempt_id": attempt_id,
+                        "attempt_prefix": prefix,
+                        "input_manifest_ref": "input/manifest.json",
+                        "input_manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                        "input_bytes": len(request) + len(manifest),
+                    }
+                )
+            except Exception:  # noqa: BLE001 - provider detail never leaves this layer
+                raise VideoPipelineError(_FAILED) from None
+            deadline = time.monotonic() + self._timeout
+            while True:
+                try:
+                    result = scratch.get(timeout=0)
+                    break
+                except TimeoutError:
+                    if time.monotonic() >= deadline:
+                        scratch.cancel_pending()
+                        raise VideoPipelineError(_FAILED) from None
+                    self._sleep(3.0)
         check = result.get("check") if isinstance(result, dict) else None
         if (
             not isinstance(check, dict)
@@ -234,14 +257,18 @@ class ModalSceneCheck:
         if self._volume is None:
             import modal
 
-            self._volume = modal.Volume.from_name(_SCRATCH_VOLUME, environment_name=_ENVIRONMENT, version=_VOLUME_VERSION)
+            self._volume = modal.Volume.from_name(
+                _SCRATCH_VOLUME, environment_name=_ENVIRONMENT, version=_VOLUME_VERSION
+            )
         return self._volume
 
     def _resolve_function(self) -> Any:
         if self._function is None:
             import modal
 
-            self._function = modal.Function.from_name(APP_NAME, FUNCTION_NAME, environment_name=_ENVIRONMENT)
+            self._function = modal.Function.from_name(
+                APP_NAME, FUNCTION_NAME, environment_name=_ENVIRONMENT
+            )
         return self._function
 
 

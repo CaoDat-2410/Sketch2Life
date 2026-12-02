@@ -8,7 +8,6 @@ returned to the job runner only; neither it nor the audio is ever logged.
 from __future__ import annotations
 
 import hashlib
-import io
 import uuid
 from typing import Any, Final
 
@@ -27,6 +26,9 @@ from sketch2life.infrastructure.ai.modal_function_client import (
     ENVIRONMENT_NAME,
     SCRATCH_VOLUME_NAME,
 )
+from sketch2life.infrastructure.ai.scratch_input import ScratchInput
+
+_SCRATCH_SOURCE = "speech_transcriber_modal"
 
 APP_NAME: Final = "sketch2life-srs23-language-audio-dev"
 FUNCTION_NAME: Final = "transcribe-vietnamese-audio"
@@ -84,27 +86,21 @@ class ModalSpeechTranscriber:
             "input_manifest_sha256": hashlib.sha256(manifest).hexdigest(),
             "input_bytes": len(audio) + len(manifest),
         }
-        try:
-            volume, function = self._modal()
-            with volume.batch_upload() as batch:
-                batch.put_file(io.BytesIO(audio), f"/{prefix}input/{name}")
-                batch.put_file(io.BytesIO(manifest), f"/{prefix}input/manifest.json")
-        except Exception as exc:  # noqa: BLE001 - provider faults stay recoverable
-            _LOGGER.warning("parent_speech_modal_unavailable", exception_type=type(exc).__name__)
-            raise SpeechTranscriptionFailure(ASR_UNAVAILABLE) from None
-        try:
-            call = function.spawn(payload)
-            output = call.get(timeout=WAIT_SECONDS)
-        except Exception as exc:  # noqa: BLE001 - never retried; the adult types the idea instead
-            _LOGGER.warning("parent_speech_modal_failed", exception_type=type(exc).__name__)
-            raise SpeechTranscriptionFailure(ASR_FAILED) from None
-        finally:
+        with ScratchInput(lambda: volume, prefix) as scratch:
             try:
-                volume.remove_file(f"{prefix}input", recursive=True)
-            except Exception as exc:  # noqa: BLE001 - cleanup is reported, not fatal
+                volume, function = self._modal()
+                scratch.upload(_SCRATCH_SOURCE, name, audio, manifest)
+            except Exception as exc:  # noqa: BLE001 - provider faults stay recoverable
                 _LOGGER.warning(
-                    "parent_speech_scratch_cleanup_failed", exception_type=type(exc).__name__
+                    "parent_speech_modal_unavailable", exception_type=type(exc).__name__
                 )
+                raise SpeechTranscriptionFailure(ASR_UNAVAILABLE) from None
+            try:
+                scratch.spawn(function, payload)
+                output = scratch.get(timeout=WAIT_SECONDS, cancel_on_timeout=True)
+            except Exception as exc:  # noqa: BLE001 - the adult types the idea instead
+                _LOGGER.warning("parent_speech_modal_failed", exception_type=type(exc).__name__)
+                raise SpeechTranscriptionFailure(ASR_FAILED) from None
         return _result(output, job_id=job_id, attempt_id=attempt_id)
 
     def _modal(self) -> tuple[Any, Any]:

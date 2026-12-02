@@ -31,6 +31,7 @@ LEGAL = {
     (S.QUEUED, S.GENERATING),
     (S.QUEUED, S.FAILED),
     (S.GENERATING, S.TECHNICAL_VALIDATING),
+    (S.GENERATING, S.SAFETY_BLOCKED),
     (S.GENERATING, S.FAILED),
     (S.TECHNICAL_VALIDATING, S.SAFETY_VALIDATING),
     (S.TECHNICAL_VALIDATING, S.FAILED),
@@ -153,6 +154,9 @@ def test_the_cap_is_three_accepted_requests_and_the_kinds_follow_it() -> None:
 def test_the_admission_refusals_have_stable_statuses() -> None:
     assert ADMISSION_REFUSALS == {
         "VIDEO_QUOTA_EXCEEDED": 409,
+        "QUOTA_ALLOCATION_NOT_FOUND": 409,
+        "TEACHER_QUOTA_INSUFFICIENT": 409,
+        "SCHOOL_QUOTA_INSUFFICIENT": 409,
         "SUBSCRIPTION_RESTRICTED": 409,
         "AI_COST_LIMIT_REACHED": 503,
     }

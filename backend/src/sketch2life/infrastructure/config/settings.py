@@ -65,8 +65,8 @@ class Settings(BaseSettings):
     # FEAT-093: "modal_dev" makes the video worker render real videos through the Modal dev apps; "fixture" keeps the
     # synthetic stand-in. Only the worker process reads it (no Modal credential reaches the app or the API route).
     story_video_renderer: Literal["fixture", "modal_dev"] = "fixture"
-    # FEAT-099: ``ltx`` is the video model; ``layers`` moves the child's own drawing on the CPU.
-    story_video_engine: Literal["ltx", "layers"] = "ltx"
+    # The composited engine moves the child's own drawing on the CPU.
+    story_video_engine: Literal["layers"] = "layers"
     # FEAT-101: processes that draw ``layers`` scenes at the same time; 0 picks from the processors.
     story_video_render_processes: int = Field(default=0, ge=0, le=16)
     # How ``layers`` cuts moving parts. ``off``: the subject moves whole; no model is called.
@@ -129,13 +129,6 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     billing_sandbox_enabled: bool = False
     billing_real_payments_enabled: bool = False
-    momo_partner_code: str = ""
-    momo_access_key: SecretStr | None = None
-    momo_secret_key: SecretStr | None = None
-    momo_partner_name: str = "Sketch2Life"
-    momo_endpoint: str = "https://test-payment.momo.vn/v2/gateway/api/create"
-    momo_return_url: str = ""
-    momo_ipn_url: str = ""
     vnpay_tmn_code: str = ""
     vnpay_hash_secret: SecretStr | None = None
     vnpay_payment_url: str = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html"
@@ -260,27 +253,6 @@ class Settings(BaseSettings):
         if isinstance(value, SecretStr) and not value.get_secret_value().strip():
             return None
         return value
-    @property
-    def momo_payment_configured(self) -> bool:
-        momo_endpoint = urlsplit(self.momo_endpoint)
-        return bool(
-            self.momo_partner_code
-            and self.momo_access_key
-            and self.momo_access_key.get_secret_value()
-            and self.momo_secret_key
-            and self.momo_secret_key.get_secret_value()
-            and self.momo_return_url
-            and self.momo_ipn_url
-            and self._payment_callback_url_configured(self.momo_return_url)
-            and self._payment_callback_url_configured(self.momo_ipn_url)
-            and momo_endpoint.scheme == "https"
-            and momo_endpoint.hostname in {"test-payment.momo.vn", "payment.momo.vn"}
-            and momo_endpoint.path == "/v2/gateway/api/create"
-        )
-
-    @property
-    def momo_sandbox_enabled(self) -> bool:
-        return urlsplit(self.momo_endpoint).hostname == "test-payment.momo.vn"
 
     @property
     def vnpay_payment_configured(self) -> bool:

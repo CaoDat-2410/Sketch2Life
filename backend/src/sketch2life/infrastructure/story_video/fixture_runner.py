@@ -141,6 +141,17 @@ class FixtureVideoRunner:
                     return_to_script_review=True,
                 ),
             )
+        if not rendered.safety_passed and not rendered.content:
+            return service.apply(
+                record.generation_id,
+                ProgressEvent(
+                    expected_state=str(GenerationState.GENERATING),
+                    target_state=str(GenerationState.SAFETY_BLOCKED),
+                    safe_failure_code="SAFETY_BLOCKED",
+                    safety_finding_codes=rendered.safety_finding_codes,
+                    safety_policy_version="video_assets_safety_v1",
+                ),
+            )
         self._rendered[record.generation_id] = rendered
         return service.apply(
             record.generation_id,

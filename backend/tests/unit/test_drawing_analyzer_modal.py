@@ -119,6 +119,9 @@ def test_success_maps_worker_candidate_and_uses_fresh_opaque_ids() -> None:
     data = _png_bytes()
     output = {
         "result": {
+            "is_drawing": True,
+            "has_text": False,
+            "text": "",
             "adult_confirmation_required": True,
             "candidate_subject": "  paper kite  ",
             "visible_features": [" long tail ", "red diamond", "blue bow", "clouds", "extra"],
@@ -134,6 +137,7 @@ def test_success_maps_worker_candidate_and_uses_fresh_opaque_ids() -> None:
         visible_features=("long tail", "red diamond", "blue bow", "clouds"),
         confidence=0.75,
         child_count=1,
+        safety_checker_version="drawing_input_v1",
     )
     assert storage.keys == ["parent/run-id/derived.png"]
     assert client.calls == 1
@@ -148,6 +152,9 @@ def test_missing_confidence_defaults_to_zero() -> None:
         data,
         output={
             "result": {
+                "is_drawing": True,
+                "has_text": False,
+                "text": "",
                 "adult_confirmation_required": True,
                 "candidate_subject": None,
                 "visible_features": ["round shape"],
@@ -265,3 +272,41 @@ def test_app_does_not_compose_drawing_analyzer_outside_allowed_profiles(
     storage = object() if has_storage else None
 
     assert app_module._build_drawing_analyzer(settings, storage) is None
+
+
+_SAFE = {"is_drawing": True, "has_text": False, "text": ""}
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"is_drawing": False}, "DRAWING_NOT_A_DRAWING"),
+        ({"has_text": True, "text": "0901 234 567"}, "DRAWING_PERSONAL_DATA"),
+        ({"text": None}, DRAWING_ANALYSIS_FAILED),
+        ({"is_drawing": None}, DRAWING_ANALYSIS_FAILED),
+    ],
+)
+def test_the_input_check_runs_before_the_feature_checks(
+    fields: dict[str, Any], code: str
+) -> None:
+    data = _png_bytes()
+    result = {"adult_confirmation_required": True, "visible_features": [], **_SAFE, **fields}
+    analyzer, _, _ = _analyzer(data, output={"result": result})
+
+    with pytest.raises(DrawingAnalysisFailure) as failure:
+        analyzer.analyze(_request(data))
+
+    assert failure.value.code == code
+    assert "0901" not in str(failure.value)
+
+
+def test_discarding_a_refused_drawing_deletes_the_original_and_the_derived() -> None:
+    deleted: list[str] = []
+    storage = SimpleNamespace(delete_object=deleted.append)
+    analyzer = ModalDrawingAnalyzer(storage, _Client())  # type: ignore[arg-type]
+
+    analyzer.discard_refused_drawing(
+        _request(_png_bytes(), original_asset_ref="parent/run-id/original")
+    )
+
+    assert deleted == ["parent/run-id/original", "parent/run-id/derived.png"]

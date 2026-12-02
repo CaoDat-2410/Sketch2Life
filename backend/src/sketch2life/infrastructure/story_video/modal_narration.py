@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import time
 import uuid
 import zipfile
@@ -20,11 +21,14 @@ from typing import Any, Final
 
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
 from sketch2life.infrastructure.ai.modal_function_client import APP_NAME as LANGUAGE_AUDIO_APP_NAME
-from sketch2life.infrastructure.ai.modal_silent_story_video import (
+from sketch2life.infrastructure.ai.scratch_input import ScratchInput
+from sketch2life.infrastructure.story_video.modal_scratch import (
     _ENVIRONMENT,
     _SCRATCH_VOLUME,
     _VOLUME_VERSION,
 )
+
+_SCRATCH_SOURCE = "modal_narration"
 
 FUNCTION_NAME: Final = "synthesize-narration-clause"
 SET_FUNCTION_NAME: Final = "synthesize-narration-set"
@@ -38,6 +42,7 @@ WAIT_TIMEOUT_SECONDS: Final = 280
 SET_WAIT_TIMEOUT_SECONDS: Final = 580
 MOST_SET_BYTES: Final = 16 * 1024 * 1024
 APP_NAME: Final = LANGUAGE_AUDIO_APP_NAME
+_LOG = logging.getLogger(__name__)
 
 
 def _canonical(value: Any) -> bytes:
@@ -110,11 +115,14 @@ class ModalNarrationSynthesizer:
 
         texts = [_clause(text) for text in spoken_texts]
         if texts:
-            self._dispatch({"texts": texts, "voice": VOICE}, self._resolve_set_function)
+            scratch, _, _ = self._dispatch(
+                {"texts": texts, "voice": VOICE}, self._resolve_set_function
+            )
+            scratch.collect_in_background(timeout=self._set_timeout)
 
     def _dispatch(
         self, request: dict[str, Any], resolve: Callable[[], Any]
-    ) -> tuple[Any, str, str]:
+    ) -> tuple[ScratchInput, str, str]:
         request_bytes = _canonical(request)
         manifest = {
             "schema_version": MANIFEST_SCHEMA,
@@ -140,32 +148,48 @@ class ModalNarrationSynthesizer:
             "input_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "input_bytes": len(request_bytes) + len(manifest_bytes),
         }
-        try:
-            with self._resolve_volume().batch_upload() as batch:
-                batch.put_file(io.BytesIO(request_bytes), f"/{prefix}input/request.json")
-                batch.put_file(io.BytesIO(manifest_bytes), f"/{prefix}input/manifest.json")
-        except Exception:  # noqa: BLE001 - provider detail never leaves this layer
-            raise VideoPipelineError("VIDEO_NARRATION_STAGING_FAILED") from None
-        try:
-            call = resolve().spawn(worker_input)
-        except Exception:  # noqa: BLE001
-            raise VideoPipelineError("VIDEO_NARRATION_DISPATCH_UNKNOWN") from None
-        return call, job_id, attempt_id
+        with ScratchInput(self._resolve_volume, prefix) as scratch:
+            try:
+                scratch.upload(_SCRATCH_SOURCE, "request.json", request_bytes, manifest_bytes)
+            except Exception:  # noqa: BLE001 - provider detail never leaves this layer
+                raise VideoPipelineError("VIDEO_NARRATION_STAGING_FAILED") from None
+            try:
+                scratch.spawn(resolve(), worker_input)
+            except Exception:  # noqa: BLE001
+                raise VideoPipelineError("VIDEO_NARRATION_DISPATCH_UNKNOWN") from None
+        return scratch, job_id, attempt_id
 
     def _collect(
-        self, call: Any, job_id: str, attempt_id: str, *, content_type: str, timeout: float
+        self,
+        scratch: ScratchInput,
+        job_id: str,
+        attempt_id: str,
+        *,
+        content_type: str,
+        timeout: float,
     ) -> bytes:
-        deadline = time.monotonic() + timeout
-        while True:
+        started = time.monotonic()
+        deadline = started + timeout
+        timed_out = False
+        name = SET_FUNCTION_NAME if content_type == "application/zip" else FUNCTION_NAME
+        _LOG.info("video_remote_start name=%s", name)
+        with scratch:
             try:
-                result = call.get(timeout=0)
-                break
-            except TimeoutError:
-                if time.monotonic() >= deadline:
-                    raise VideoPipelineError("VIDEO_NARRATION_TIMEOUT") from None
-                self._sleep(1.0)
-            except Exception:  # noqa: BLE001
-                raise VideoPipelineError("VIDEO_NARRATION_FAILED") from None
+                while True:
+                    try:
+                        result = scratch.get(timeout=0)
+                        break
+                    except TimeoutError:
+                        if time.monotonic() >= deadline:
+                            timed_out = True
+                            scratch.cancel_pending()
+                            raise VideoPipelineError("VIDEO_NARRATION_TIMEOUT") from None
+                        self._sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+                    except Exception:  # noqa: BLE001
+                        raise VideoPipelineError("VIDEO_NARRATION_FAILED") from None
+            finally:
+                _LOG.info("video_remote_end name=%s seconds=%.3f timed_out=%s",
+                          name, time.monotonic() - started, timed_out)
         asset = result.get("asset") if isinstance(result, dict) else None
         if (
             not isinstance(result, dict)

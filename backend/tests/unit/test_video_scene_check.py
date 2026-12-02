@@ -1,4 +1,4 @@
-"""FEAT-094 phase 5: rendered scenes are looked at (report first; regeneration only when enforced)."""
+"""FEAT-094 phase 5: report visual issues and regenerate in enforce mode."""
 
 from __future__ import annotations
 
@@ -7,11 +7,6 @@ import threading
 from typing import Any
 
 import pytest
-
-import sketch2life.infrastructure.story_video.modal_scene_check as module
-from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
-from sketch2life.application.video_pipeline.ports import PreparedScene, SceneClip, VideoPipelineError
-
 from test_modal_scene_preparation import _Volume
 from test_video_pipeline_orchestrator import (
     _Assembler,
@@ -22,6 +17,14 @@ from test_video_pipeline_orchestrator import (
     _Render,
     _source,
     _Validator,
+)
+
+import sketch2life.infrastructure.story_video.modal_scene_check as module
+from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
+from sketch2life.application.video_pipeline.ports import (
+    PreparedScene,
+    SceneClip,
+    VideoPipelineError,
 )
 
 
@@ -53,7 +56,8 @@ class _Check:
 
 def _run(check: Any, mode: str, render: Any = None, **options: Any) -> Any:
     pipeline = VideoPipeline(
-        timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=render or _SeedRender(),
+        timeline_generator=_Generator(_draft()), preparation=_Prep(),
+        renderer=render or _SeedRender(),
         narration=_Narration(), assembler=_Assembler(), validator=_Validator(),
         scene_check=check, check_mode=mode, **options,
     )
@@ -142,7 +146,8 @@ class _Function:
 
 def _adapter(function: _Function, volume: _Volume, edges: Any = lambda clip: False) -> Any:
     return module.ModalSceneCheck(
-        volume=volume, function=function, sheet=lambda clip, key, frames: b"\x89PNG-sheet", edges=edges,
+        volume=volume, function=function,
+        sheet=lambda clip, key, frames: b"\x89PNG-sheet", edges=edges,
         sleep=lambda _s: None,
     )
 
@@ -159,9 +164,32 @@ def test_the_adapter_sends_one_picture_sheet_and_returns_known_problems() -> Non
     assert hashlib.sha256(b"\x89PNG-sheet").hexdigest().encode() in request
 
 
+@pytest.mark.parametrize("stage", ["upload", "spawn"])
+def test_scene_check_maps_staging_errors_before_collection(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    volume, function = _Volume(), _Function()
+
+    def provider_error(*args: Any) -> None:
+        raise RuntimeError("private scratch path")
+
+    if stage == "upload":
+        monkeypatch.setattr(volume, "batch_upload", provider_error)
+    else:
+        monkeypatch.setattr(function, "spawn", provider_error)
+
+    with pytest.raises(VideoPipelineError) as error:
+        _adapter(function, volume)._ask(b"sheet")
+
+    assert error.value.code == "VIDEO_SCENE_CHECK_FAILED"
+    assert error.value.__suppress_context__
+    assert not function.inputs
+
+
 def test_an_unusable_answer_is_a_safe_code() -> None:
     with pytest.raises(VideoPipelineError) as error:
-        _adapter(_Function(error=RuntimeError("provider text")), _Volume()).check(SceneClip(1, b"clip", 145), b"key")
+        adapter = _adapter(_Function(error=RuntimeError("provider text")), _Volume())
+        adapter.check(SceneClip(1, b"clip", 145), b"key")
 
     assert error.value.code == "VIDEO_SCENE_CHECK_FAILED"
 
@@ -186,7 +214,7 @@ def test_something_coming_in_from_an_edge_is_seen() -> None:
     "frames",
     [
         [_grid(b7_4=200)] * 240,  # the subject moves in the middle of the picture
-        [_grid(b0_4=23)] * 240,  # the painting at the edge shimmers a little (measured on a clean scene)
+        [_grid(b0_4=23)] * 240,  # slight edge shimmer measured on a clean scene
         [_grid(b2_8=45)] * 240,  # a slight camera sway (measured in live run 3)
         [_grid(b0_0=98)] * 5 + [_grid()] * 235,  # a flash shorter than a quarter second
     ],
@@ -202,7 +230,9 @@ def test_an_edge_change_is_reported_beside_the_model_findings() -> None:
 
 
 def test_an_edge_change_is_kept_when_the_model_cannot_answer() -> None:
-    adapter = _adapter(_Function(error=RuntimeError("provider text")), _Volume(), edges=lambda clip: True)
+    adapter = _adapter(
+        _Function(error=RuntimeError("provider text")), _Volume(), edges=lambda clip: True
+    )
 
     assert adapter.check(SceneClip(1, b"clip", 145), b"key") == ("EDGE_CHANGED",)
 
@@ -216,7 +246,9 @@ def test_a_failing_edge_measure_leaves_the_model_check() -> None:
     assert adapter.check(SceneClip(1, b"clip", 145), b"key") == ("TEXT_OR_LOGO",)
 
 
-def test_the_edge_measure_compares_every_frame_with_the_first_one(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_edge_measure_compares_every_frame_with_the_first_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     commands: list[list[str]] = []
 
     def run(command, **_options):
@@ -270,8 +302,9 @@ class _KeyRender(_Render):
 def _run_frames(check: Any, prep: Any, mode: str = "report", **options: Any) -> list[bytes]:
     render = _KeyRender()
     VideoPipeline(
-        timeline_generator=_Generator(_draft()), preparation=prep, renderer=render, narration=_Narration(),
-        assembler=_Assembler(), validator=_Validator(), scene_check=check, check_mode=mode, **options,
+        timeline_generator=_Generator(_draft()), preparation=prep, renderer=render,
+        narration=_Narration(), assembler=_Assembler(), validator=_Validator(), scene_check=check,
+        check_mode=mode, **options,
     ).run(_source())
     return render.keys
 
@@ -290,8 +323,12 @@ def test_a_bad_background_is_repainted_once_before_the_scene_is_rendered() -> No
     "check, prep, mode",
     [
         (_FrameCheck({1: 1}), _SeededPrep(), "off"),
-        (_FrameCheck({1: 1}), _SeededPrep("PAPER"), "report"),  # nothing was painted, so nothing to repaint
-        (_FrameCheck(error=VideoPipelineError("VIDEO_SCENE_CHECK_FAILED")), _SeededPrep(), "report"),
+        (_FrameCheck({1: 1}), _SeededPrep("PAPER"), "report"),
+        (
+            _FrameCheck(error=VideoPipelineError("VIDEO_SCENE_CHECK_FAILED")),
+            _SeededPrep(),
+            "report",
+        ),
     ],
 )
 def test_no_background_is_repainted_without_a_finding(check: Any, prep: Any, mode: str) -> None:
@@ -317,10 +354,17 @@ def test_a_slow_frame_check_does_not_hold_the_video_back() -> None:
     assert len(prep.attempts) == 5
 
 
-def test_the_adapter_asks_about_a_first_frame_beside_the_drawing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_adapter_asks_about_a_first_frame_beside_the_drawing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     volume, function = _Volume(), _Function(["NEW_CHARACTER"])
     pairs: list[tuple[bytes, bytes]] = []
-    monkeypatch.setattr(module, "pair_sheet", lambda drawing, key: pairs.append((drawing, key)) or b"\x89PNG-pair")
+
+    def pair(drawing: bytes, key: bytes) -> bytes:
+        pairs.append((drawing, key))
+        return b"\x89PNG-pair"
+
+    monkeypatch.setattr(module, "pair_sheet", pair)
 
     problems = _adapter(function, volume).check_keyframe(b"drawing", b"key")
 
@@ -329,7 +373,9 @@ def test_the_adapter_asks_about_a_first_frame_beside_the_drawing(monkeypatch: py
     assert b'"kind":"keyframe"' in request
 
 
-def test_the_sheet_holds_the_first_frame_and_five_moments_of_the_clip(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_sheet_holds_the_first_frame_and_five_moments_of_the_clip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     commands: list[list[str]] = []
 
     def run(command, **_options):
@@ -343,7 +389,8 @@ def test_the_sheet_holds_the_first_frame_and_five_moments_of_the_clip(monkeypatc
 
     assert module.picture_sheet(b"clip", b"key", 145) == b"sheet"
     graph = commands[0][commands[0].index("-filter_complex") + 1]
-    assert all(f"eq(n\\,{index})" in graph for index in (28, 57, 86, 115, 144)) and "tile=3x2" in graph
+    assert all(f"eq(n\\,{index})" in graph for index in (28, 57, 86, 115, 144))
+    assert "tile=3x2" in graph
 
 
 def test_first_frames_are_looked_at_while_later_frames_are_still_prepared() -> None:

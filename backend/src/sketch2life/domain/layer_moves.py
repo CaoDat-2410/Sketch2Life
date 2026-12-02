@@ -78,7 +78,7 @@ def move_at(
         share = _ease((progress - 0.05) / 0.9)
         x, base, size = _between((0.22, level, 0.9), (0.76, level, 0.9), share)
         if not grounded:
-            base -= 0.1 * abs(math.sin(2 * math.pi * share))
+            base -= 0.065 * math.sin(math.pi * share) ** 2
         return x, base, size
     if action == "rise" and not grounded:
         end = (0.55, level - 0.22, 0.82)

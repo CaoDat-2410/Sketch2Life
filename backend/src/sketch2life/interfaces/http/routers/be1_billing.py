@@ -61,14 +61,10 @@ def _run(operation: Any) -> Any:
 
 def _payment_settings() -> dict[str, Any]:
     settings = get_settings()
+    vnpay_enabled = settings.billing_real_payments_enabled and settings.vnpay_payment_configured
     return {
-        "real_payments_enabled": settings.billing_real_payments_enabled
-        and (settings.momo_payment_configured or settings.vnpay_payment_configured),
-        "momo_checkout_enabled": settings.billing_real_payments_enabled
-        and settings.momo_payment_configured,
-        "momo_sandbox_enabled": settings.momo_sandbox_enabled,
-        "vnpay_checkout_enabled": settings.billing_real_payments_enabled
-        and settings.vnpay_payment_configured,
+        "real_payments_enabled": vnpay_enabled,
+        "vnpay_checkout_enabled": vnpay_enabled,
         "vnpay_sandbox_enabled": settings.vnpay_sandbox_enabled,
         "monthly_auto_renew_enabled": False,
     }

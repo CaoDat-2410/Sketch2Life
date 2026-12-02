@@ -12,19 +12,19 @@ from PIL import Image
 
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
 from sketch2life.domain.layer_rig import PART_CONCEPTS
-from sketch2life.infrastructure.ai.modal_silent_story_video import _ENVIRONMENT
 from sketch2life.infrastructure.story_video.layers.parts import (
     PartMask,
     agreed,
     without_repeats,
 )
+from sketch2life.infrastructure.story_video.modal_scratch import _ENVIRONMENT
 
 APP_NAME: Final = "sketch2life-srs23-part-segment-dev"
 FUNCTION_NAME: Final = "cut-drawing-parts"
 CHAIN: Final = ("sam3_box", "sam2_box", "sam3_text")  # tried in this order
 ROUTES: Final = ("sam3_text", "sam3_box", "sam2_box", "agree", "chain")
 # The worker's GPU can be many minutes away; without an answer the subject moves whole.
-TIMEOUT_SECONDS: Final = 20.0
+TIMEOUT_SECONDS: Final = 90.0
 FAILED: Final = "VIDEO_PARTS_CUT_FAILED"
 _SCORED: Final = "sam3_text"  # the route whose masks are kept by their score
 
@@ -128,8 +128,10 @@ class ModalPartCutter:
             raise VideoPipelineError(FAILED) from None
 
     def _wait(self, call: Any) -> Any:
-        deadline = time.monotonic() + self._timeout
-        answered = False
+        started = time.monotonic()
+        deadline = started + self._timeout
+        answered = timed_out = False
+        _LOG.info("video_remote_start name=%s", FUNCTION_NAME)
         try:
             while True:
                 try:
@@ -138,11 +140,14 @@ class ModalPartCutter:
                     return result
                 except TimeoutError:
                     if time.monotonic() >= deadline:
+                        timed_out = True
                         raise VideoPipelineError(FAILED) from None
                     self._sleep(min(3.0, max(0.0, deadline - time.monotonic())))
         finally:
             if not answered:
                 give_up(call)
+            _LOG.info("video_remote_end name=%s seconds=%.3f timed_out=%s",
+                      FUNCTION_NAME, time.monotonic() - started, timed_out)
 
     def _masks(self, answer: Any, route: str, size: tuple[int, int]) -> list[PartMask]:
         try:

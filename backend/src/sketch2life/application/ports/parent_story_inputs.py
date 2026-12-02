@@ -19,6 +19,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
+from sketch2life.domain.drawing_input_safety import (
+    DRAWING_NOT_A_DRAWING,
+    DRAWING_PERSONAL_DATA,
+    DRAWING_REFUSAL_CODES,
+)
+
 MULTI_CHILD_NOT_SUPPORTED: Final = "MULTI_CHILD_NOT_SUPPORTED"  # SRS l.871
 DRAWING_ANALYSIS_FAILED: Final = "DRAWING_ANALYSIS_FAILED"
 DRAWING_ANALYSIS_UNAVAILABLE: Final = "DRAWING_ANALYSIS_UNAVAILABLE"
@@ -49,6 +55,8 @@ class DrawingAnalysisRequest:
     # T-2d: set only on a rerun after the adult edited the subject (SRS l.394, l.1413): the
     # adult's text, at most 160 characters, untrusted data for the analyzer, never an instruction.
     subject_hint: str | None = None
+    # G1: the uploaded original, so a refused picture can be deleted with its derived image.
+    original_asset_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +70,8 @@ class DrawingAnalysisResult:
     topic_compatible: bool | None = None
     # FEAT-093 M1: the worker's main/secondary subjects with boxes (None for older analyzers).
     raw_candidate: dict[str, Any] | None = None
+    # G1: the version of the input check this answer passed (None for an unchecked analyzer).
+    safety_checker_version: str | None = None
 
 
 class DrawingAnalyzerPort(Protocol):
@@ -268,6 +278,9 @@ __all__ = [
     "ASR_FAILED",
     "ASR_UNAVAILABLE",
     "DRAWING_ANALYSIS_FAILED",
+    "DRAWING_NOT_A_DRAWING",
+    "DRAWING_PERSONAL_DATA",
+    "DRAWING_REFUSAL_CODES",
     "DRAWING_ANALYSIS_UNAVAILABLE",
     "MAX_RAW_TRANSCRIPT_CHARS",
     "MAX_SEGMENT_TIMING_ITEMS",

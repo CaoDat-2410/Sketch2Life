@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -293,7 +293,9 @@ def test_cancel_accepts_the_thirteen_srs_states_and_the_two_extensions(
     assert session.commits == 1
 
 
-@pytest.mark.parametrize("run_state", ("COMPLETED", "FAILED", "ABANDONED", "DELETE_PENDING", "DELETED"))
+@pytest.mark.parametrize(
+    "run_state", ("COMPLETED", "FAILED", "ABANDONED", "DELETE_PENDING", "DELETED")
+)
 def test_cancel_refuses_terminal_and_purge_states_without_a_write(
     monkeypatch: pytest.MonkeyPatch, run_state: str
 ) -> None:
@@ -333,14 +335,19 @@ def test_lifecycle_store_failure_logs_only_safe_database_diagnostics(
         raise database_error
 
     monkeypatch.setattr(session, "execute", fail_execute)
-    with caplog.at_level(logging.ERROR, logger="sketch2life.parent_story_repository"):
-        with pytest.raises(ParentStoryRunError) as captured:
-            _cancel(repository)
+    with (
+        caplog.at_level(logging.ERROR, logger="sketch2life.parent_story_repository"),
+        pytest.raises(ParentStoryRunError) as captured,
+    ):
+        _cancel(repository)
 
     assert captured.value.status_code == 503
     assert session.rollbacks == 1
     assert "parent_story_lifecycle_command_failed" in caplog.text
-    assert "exception_type=OperationalError sqlstate=23514 constraint_name=ck_safe_constraint" in caplog.text
+    assert (
+        "exception_type=OperationalError sqlstate=23514 constraint_name=ck_safe_constraint"
+        in caplog.text
+    )
     assert "SECRET SQL" not in caplog.text
     assert "private" not in caplog.text
 
@@ -655,7 +662,7 @@ def test_get_run_projects_the_persisted_adult_subject_decision(
     expected_decision: str,
 ) -> None:
     repository, session, _stored = _repository(monkeypatch, run_state="PREPARATION_REVIEW")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     profile_id = "11111111-1111-4111-8111-111111111111"
     profile_revision_id = "33333333-3333-4333-8333-333333333333"
     run = {
@@ -673,6 +680,7 @@ def test_get_run_projects_the_persisted_adult_subject_decision(
         "updated_at": now,
     }
     input_row = {
+        "run_input_id": "input-1",
         "source_profile_revision_ref": profile_revision_id,
         "context_revision": 1,
         "context_confirmed_by": "parent-owner",
@@ -682,6 +690,7 @@ def test_get_run_projects_the_persisted_adult_subject_decision(
         "lesson_pin_snapshot": None,
     }
     latest_understanding = {
+        "run_input_id": "input-1",
         "revision_no": 1,
         "result_snapshot": {
             "result": {
@@ -696,10 +705,29 @@ def test_get_run_projects_the_persisted_adult_subject_decision(
     monkeypatch.setattr(repository, "_owned_run", lambda *_args, **_kwargs: dict(run))
     monkeypatch.setattr(repository, "_current_input", lambda _run: input_row)
     monkeypatch.setattr(repository, "_latest_understanding", lambda _run_id: latest_understanding)
-    monkeypatch.setattr(session, "scalar", lambda *_args, **_kwargs: confirmation_receipt)
+    execute = session.execute
+
+    def _execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if "review_decisions" in str(statement):
+            return SimpleNamespace(scalar_one_or_none=lambda: confirmation_receipt)
+        return execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", _execute)
 
     view = repository.get_run(principal=_PRINCIPAL, run_id=_RUN_ID)
 
     assert view.candidate is not None
     assert view.candidate["decision"] == expected_decision
     assert latest_understanding["result_snapshot"]["result"]["decision"] == "REVIEW_REQUIRED"
+
+
+def test_lifecycle_diagnostics_discard_untrusted_values(caplog: pytest.LogCaptureFixture) -> None:
+    from sketch2life.infrastructure.persistence import parent_story_repository
+
+    error = OperationalError("secret sql", {}, SimpleNamespace(
+        sqlstate="secret\nline", diag=SimpleNamespace(constraint_name="secret\nline")
+    ))
+    with caplog.at_level(logging.ERROR, logger="sketch2life.parent_story_repository"):
+        parent_story_repository._log_lifecycle_store_failure(error)
+    assert "sqlstate=None constraint_name=None" in caplog.text
+    assert "secret" not in caplog.text

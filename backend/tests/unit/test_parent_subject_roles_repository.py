@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from sketch2life.application.parent_subject_roles import normalize_worker_candidate
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
-from sketch2life.application.parent_subject_roles import normalize_worker_candidate
 from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
 )
@@ -67,8 +67,8 @@ def _repository(monkeypatch: pytest.MonkeyPatch, candidate: dict[str, Any]):
     session = _Session()
     repository = SqlParentStoryRunRepository(session)  # type: ignore[arg-type]
     stored: dict[str, Any] = {}
-    run = {"run_id": _RUN_ID, "run_state": "SUBJECT_REVIEW", "version": 3}
-    monkeypatch.setattr(repository, "_owned_run", lambda *_a, **_k: dict(run))
+    run = {"run_id": _RUN_ID, "run_state": "SUBJECT_REVIEW", "version": 3, "revision": 3}
+    monkeypatch.setattr(repository, "_owned_run_access", lambda *_a, **_k: (dict(run), None))
     monkeypatch.setattr(repository, "_lock_idempotency", lambda **_k: None)
     monkeypatch.setattr(repository, "_find_idempotency_receipt", lambda **_k: None)
     monkeypatch.setattr(repository, "_refuse_purged", lambda *_a, **_k: None)
@@ -115,26 +115,28 @@ _ROLES = [
 def test_roles_create_a_new_understanding_revision_with_approved_roles(monkeypatch) -> None:
     repository, session, stored = _repository(monkeypatch, _candidate_v2())
     revision = _confirm(repository, subject_roles=_ROLES)
-    assert revision == 2
+    assert revision.understanding_revision == 2
     (insert,) = session.writes_to("understanding_revisions")
     snapshot = _params(insert)["result_snapshot"]["result"]
     assert snapshot["approved_roles"] == _ROLES
     assert snapshot["main_subject"]["box"] == [2, 6, 12, 16]
-    assert stored["response_body"] == {"decision": "CONFIRMED", "understanding_revision": 2}
+    assert stored["response_body"] == {
+        "decision": "CONFIRMED", "understanding_revision": 2, "run_revision": 4
+    }
     assert "subject_roles" in str(stored["fingerprint"]) or stored["fingerprint"]
     assert session.commits == 1
 
 
 def test_without_roles_nothing_is_approved_and_no_new_revision(monkeypatch) -> None:
     repository, session, stored = _repository(monkeypatch, _candidate_v2())
-    assert _confirm(repository) == 1
+    assert _confirm(repository).understanding_revision == 1
     assert session.writes_to("understanding_revisions") == []
     assert stored["response_body"]["understanding_revision"] == 1
 
 
 def test_a_rename_without_roles_keeps_the_v2_main_subject_coherent(monkeypatch) -> None:
     repository, session, _ = _repository(monkeypatch, _candidate_v2())
-    assert _confirm(repository, confirmed_subject="rùa nhỏ") == 2
+    assert _confirm(repository, confirmed_subject="rùa nhỏ").understanding_revision == 2
     (insert,) = session.writes_to("understanding_revisions")
     result = _params(insert)["result_snapshot"]["result"]
     assert result["main_subject"]["label"] == "rùa nhỏ"
@@ -182,3 +184,30 @@ def test_the_fingerprint_changes_when_roles_change(monkeypatch) -> None:
     repository, _, stored_c = _repository(monkeypatch, _candidate_v2())
     _confirm(repository)
     assert len({stored_a["fingerprint"], stored_b["fingerprint"], stored_c["fingerprint"]}) == 3
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"confirmed_subject": "0912 345 678", "rerun_on_edit": True},
+        {"confirmed_subject": "0912 345 678"},
+        {
+            "subject_roles": [
+                {"entity_id": "main", "label": "con rùa", "role": "main"},
+                {"entity_id": "sec-1", "label": "0912 345 678", "role": "secondary"},
+            ]
+        },
+    ],
+)
+def test_an_unsafe_edited_subject_is_refused_before_any_write(monkeypatch, overrides) -> None:
+    repository, session, stored = _repository(monkeypatch, _candidate_v2())
+    monkeypatch.setattr(session, "rollback", lambda: None)
+    run = {"run_id": _RUN_ID, "run_state": "SUBJECT_REVIEW", "version": 3, "revision": 3}
+    monkeypatch.setattr(repository, "_owned_run_access", lambda *_a, **_k: (run, None))
+    monkeypatch.setattr(repository, "_refuse_read_only_class", lambda *_a: None)
+    with pytest.raises(ParentStoryRunError) as refused:
+        _confirm(repository, **overrides)
+    assert refused.value.code == "STORY_INPUT_PRIVATE_DATA"
+    assert session.statements == []
+    assert stored == {}
+    assert session.commits == 0

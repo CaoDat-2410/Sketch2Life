@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -29,6 +31,8 @@ from sketch2life.application.video_pipeline.story_timeline import TimelineError,
 from sketch2life.contracts.schemas.ai_story import StoryRevisionDraftV1
 from sketch2life.domain.learning_script import LearningScriptError, check_learning_script
 
+_LOG = logging.getLogger(__name__)
+
 STORY_OUTPUT_INVALID = "STORY_OUTPUT_INVALID"
 
 
@@ -46,7 +50,10 @@ def normalize_story_output(
     """The validated draft as plain JSON and its canonical SHA-256, or ``StoryOutputInvalid``."""
     try:
         story = StoryRevisionDraftV1.model_validate(raw_story)
-    except (ValidationError, ValueError):
+    except (ValidationError, ValueError) as error:
+        _LOG.warning(
+            "story_output_rejected step=normalize_story_output reason=%s", type(error).__name__
+        )
         raise StoryOutputInvalid(STORY_OUTPUT_INVALID) from None
     normalized = story.model_dump(mode="json")
     story_hash = hashlib.sha256(
@@ -86,6 +93,7 @@ def complete_generated_story(
         subject = str(reservation.worker_input["confirmed_subject"])
         normalized, story_hash = normalize_story_output(draft, confirmed_subject=subject)
         if requested is not None:
+            step = "check_learning_script"
             try:
                 learning = check_learning_script(
                     normalized, answered_learning, request=requested, subject=subject
@@ -96,10 +104,17 @@ def complete_generated_story(
                         for fact in learning["facts"]
                         if fact["id"] in fact_sources
                     }
-                # The video speaks this text as confirmed, so its line rules apply before the adult sees it.
+                # The video speaks this text as confirmed; apply its line rules now.
+                step = "check_line_text"
                 for scene in normalized["scenes"]:
                     check_line_text(scene["narration"])
-            except (LearningScriptError, TimelineError):
+            except (LearningScriptError, TimelineError) as error:
+                code = error.code
+                reason = (
+                    code if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code)
+                    else type(error).__name__
+                )
+                _LOG.warning("story_output_rejected step=%s reason=%s", step, reason)
                 raise StoryOutputInvalid(STORY_OUTPUT_INVALID) from None
     except StoryOutputInvalid as invalid:
         repository.fail_story_revision(

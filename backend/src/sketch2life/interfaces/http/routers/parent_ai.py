@@ -80,6 +80,8 @@ from sketch2life.contracts.schemas.svg_engine import (
     SvgTopicStrokeGuideRequestV1,
     SvgTopicStrokeGuideSourceDraftResponseV1,
 )
+from sketch2life.domain.drawing_input_safety import check_drawing_input
+from sketch2life.infrastructure.ai.drawing_analyzer_modal import discard_drawing_objects
 from sketch2life.infrastructure.ai.modal_function_client import (
     STORY_MODEL_ID,
     STORY_MODEL_REVISION,
@@ -105,7 +107,6 @@ from sketch2life.infrastructure.persistence.parent_story_profile_lookup import (
 from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
 )
-from sketch2life.infrastructure.story_video.modal_video_warm_up import VideoWarmUp
 from sketch2life.infrastructure.svg.parent_guide import (
     ParentSvgGuideUnavailable,
     build_parent_svg_guide,
@@ -122,29 +123,12 @@ _STORY_PROMPT_VERSION = "parent-story-v2.2026-11-10"
 # A complete standalone catalog response needs three candidates; fewer may be paired with drafts.
 MINIMUM_CATALOG_CANDIDATES_FOR_STANDALONE_SET = 3
 _LEARNING_PROMPT_VERSION = "parent-learning-v2.2026-11-27"  # FEAT-098
-_VIDEO_WARM_UP = VideoWarmUp()
-
-
-def _warm_up_video_container(background: BackgroundTasks) -> None:
-    settings = get_settings()
-    if (
-        settings.story_video_warm_up
-        and settings.ai_provider == "modal_dev"
-        and settings.story_video_adapters != "unconfigured"
-    ):
-        background.add_task(_VIDEO_WARM_UP.request)
-
-
 def _start_video_early(
     request: Request, background: BackgroundTasks, run_id: str, story_revision_id: str
 ) -> None:
-    """FEAT-098: prepare the video while the adult reads the script when that is composed, else only
-    warm up the container."""
-
+    """Prepare composited video assets while the adult reads the script, when enabled."""
     ahead = getattr(request.app.state, "video_prepare_ahead", None)
-    if ahead is None:
-        _warm_up_video_container(background)
-    else:
+    if ahead is not None:
         background.add_task(ahead.request, run_id, story_revision_id)
 
 
@@ -586,6 +570,35 @@ def analyze_drawing(
         raise HTTPException(
             status_code=502,
             detail={"code": "MODAL_OUTPUT_CONTRACT_INVALID", "request_id": request_id},
+        )
+    # G1: the input check runs before the subject checks and before anything is stored.
+    verdict = check_drawing_input(raw_candidate)
+    if verdict.malformed:
+        _fail_story_run(
+            repository,
+            operation="drawing",
+            principal=principal,
+            run_id=run_id,
+            error_code="MODAL_OUTPUT_CONTRACT_INVALID",
+            outcome_unknown=False,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "MODAL_OUTPUT_CONTRACT_INVALID", "request_id": request_id},
+        )
+    if verdict.code is not None:
+        discard_drawing_objects(storage, original_asset_ref, derived_asset_ref)
+        try:
+            repository.fail_drawing_analysis_recoverable(
+                principal=principal,
+                run_id=run_id,
+                error_code=verdict.code,
+                expected_input_revision=current.input_revision + 1,
+            )
+        except ParentStoryRunError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
+        raise HTTPException(
+            status_code=422, detail={"code": verdict.code, "request_id": request_id}
         )
     raw_subject = raw_candidate.get("candidate_subject")
     candidate_subject = raw_subject.strip()[:160] if isinstance(raw_subject, str) else ""

@@ -478,6 +478,7 @@ class FakeRepository:
     def read_current_input(self, **kwargs: Any) -> Any:
         return SimpleNamespace(
             input_revision=self.input_revision,
+            original_asset_ref="parent/r/t/original",
             derived_asset_ref="parent/r/t/normalized.png",
             derived_sha256="a" * 64,
             derived_size_bytes=10,
@@ -631,3 +632,92 @@ def test_a_store_outage_does_not_escape_the_background_task(
         503, "PARENT_STORY_RUN_STORE_UNAVAILABLE"
     )
     _execute(_Analyzer(DrawingAnalysisResult("cat", ("ears",), 0.8)))
+
+
+class _RefusingAnalyzer:
+    """A refusal of the G1 input check over a store that holds the two drawing objects."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        self.objects = {"parent/r/t/original": b"o", "parent/r/t/normalized.png": b"d"}
+
+    def analyze(self, request: DrawingAnalysisRequest) -> DrawingAnalysisResult:
+        raise DrawingAnalysisFailure(self.code)
+
+    def discard_refused_drawing(self, request: DrawingAnalysisRequest) -> None:
+        for asset_ref in (request.original_asset_ref, request.derived_asset_ref):
+            self.objects.pop(asset_ref or "", None)
+
+
+@pytest.mark.parametrize("code", ["DRAWING_NOT_A_DRAWING", "DRAWING_PERSONAL_DATA"])
+def test_a_refused_drawing_is_deleted_and_the_run_can_take_a_retake(
+    fake_repository: type[FakeRepository], code: str
+) -> None:
+    analyzer = _RefusingAnalyzer(code)
+
+    repo, _ = _execute(analyzer)  # type: ignore[arg-type]
+
+    assert analyzer.objects == {}
+    assert [name for name, _ in repo.calls] == ["start", "recoverable"]
+    assert repo.calls[-1][1]["error_code"] == code
+    # the recoverable failure leaves INPUT_REVIEW / FAILED / retryable: one retake is open
+    run = _run("INPUT_REVIEW", "FAILED", True)
+    assert SqlParentStoryRunRepository._artwork_slot(run, ["parent/r/t/original"]) == "RETAKE"
+
+
+def test_a_technical_failure_deletes_nothing(fake_repository: type[FakeRepository]) -> None:
+    analyzer = _RefusingAnalyzer("DRAWING_ANALYSIS_FAILED")
+
+    _execute(analyzer)  # type: ignore[arg-type]
+
+    assert len(analyzer.objects) == 2
+
+
+# ----------------------------------------------- G1: nothing builds on a deleted picture
+def _settle(monkeypatch: pytest.MonkeyPatch, error_code: str | None) -> str:
+    run = {"run_id": "run-1", "run_state": "INPUT_PROCESSING", "job_state": "FAILED"}
+    run["error_code"] = error_code
+    rows = SimpleNamespace(mappings=lambda: SimpleNamespace(one=lambda: run))
+    repository = SqlParentStoryRunRepository(
+        SimpleNamespace(execute=lambda *_a, **_k: rows)  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(
+        repository,
+        "_current_input",
+        lambda _run: {"original_asset_ref": "parent/r/t/original", "voice_asset_ref": None},
+    )
+    # an understanding of the same drawing exists (a refused subject rerun)
+    monkeypatch.setattr(repository, "_latest_understanding", lambda _id: {"run_input_id": "i"})
+    monkeypatch.setattr(repository, "_same_drawing", lambda *_a: True)
+    return repository._apply_settle("run-1")
+
+
+@pytest.mark.parametrize("code", ["DRAWING_PERSONAL_DATA", "DRAWING_NOT_A_DRAWING"])
+def test_a_refused_drawing_is_never_understood_again(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    # an idea or audio revision settles the run again; the earlier understanding must not
+    # bring it back to SUBJECT_REVIEW over objects that were deleted
+    assert _settle(monkeypatch, code) == "INPUT_REVIEW"
+
+
+def test_a_technical_rerun_failure_keeps_the_earlier_understanding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _settle(monkeypatch, "DRAWING_ANALYSIS_FAILED") == "SUBJECT_REVIEW"
+
+
+def test_a_checked_drawing_stores_a_content_free_safety_receipt(
+    fake_repository: type[FakeRepository],
+) -> None:
+    repo, _ = _execute(
+        _Analyzer(
+            DrawingAnalysisResult(
+                "cat", ("ears",), 0.8, safety_checker_version="drawing_input_v1"
+            )
+        )
+    )
+    receipt = repo.calls[1][1]["result_snapshot"]["safety_receipt"]
+    assert set(receipt) == {"content_sha256", "checker_version", "verdict", "checked_at"}
+    assert receipt["content_sha256"] == "a" * 64
+    assert (receipt["checker_version"], receipt["verdict"]) == ("drawing_input_v1", "PASS")

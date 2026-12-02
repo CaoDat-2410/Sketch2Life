@@ -22,7 +22,8 @@ SWING: Final = math.radians(14.4)  # how far a leg leans each way at walking spe
 SWING_LIMIT: Final = math.radians(24)  # no leg ever leans further than this
 _RAMP_SECONDS: Final = 0.8  # the body speeds up and slows down this long
 _SHORTEST_WALK: Final = 12.0  # pixels; less than this reads as a shake
-_PHASES: Final = {2: (0.0, 0.5), 4: (0.0, 0.0, 0.5, 0.5)}  # legs from left to right
+# Of four side-view legs, the nearer leg need not occur in the same order at each end.
+_PHASES: Final = {2: (0.0, 0.5), 4: (0.0, 0.5, 0.0, 0.5)}
 _BODY_NAMES: Final = frozenset({"thân", "bụng", "lưng", "mai", "ngực", "đầu", "thân xe", "váy"})
 _SAME_PIECE: Final = 0.3  # boxes sharing this much of the smaller one are strokes of one piece
 _WITHIN: Final = 0.9  # a box this far inside a piece is a mark on it
@@ -52,6 +53,8 @@ PART_CONCEPTS: Final = {
     "antenna": "râu",
     "head": "đầu",
     "body": "thân",
+    "beak": "mỏ",
+    "arm": "tay",
 }
 _FAMILY_CONCEPTS: Final = {
     "legs": ("leg", "body", "head"),
@@ -71,7 +74,7 @@ def concept_of_part(name: str) -> str | None:
         return "body"
     if name in _NOT_PARTS:
         return None
-    for concept in ("leg", "wheel", "wing", "tail", "fin"):
+    for concept in ("leg", "wheel", "wing", "tail", "fin", "beak", "arm"):
         if name.startswith(PART_CONCEPTS[concept].split()[0]):
             return concept
     return None
@@ -217,9 +220,13 @@ class Walk:
             if seconds < step.lands:
                 share = (seconds - step.lifts) / (step.lands - step.lifts)
                 eased = 0.5 - 0.5 * math.cos(math.pi * share)
-                return step.start + (step.end - step.start) * eased, math.sin(math.pi * share)
+                return step.start + (step.end - step.start) * eased, math.sin(math.pi * share) ** 2
             offset = step.end
         return offset, 0.0
+
+    def rise(self, seconds: float) -> float:
+        """The body rises slightly as weight transfers to the planted feet."""
+        return max(self.foot(leg, seconds)[1] for leg in range(len(self.steps)))
 
     def swings_between(self, leg: int, earlier: float, later: float) -> bool:
         return any(step.lifts < later and earlier < step.lands for step in self.steps[leg])
@@ -237,29 +244,55 @@ def _travelled(seconds: float, distance: float, speed: float, moving: float, ram
     return distance - speed * (moving - seconds) ** 2 / (2 * ramp)
 
 
-def plan_walk(*, distance: float, duration: float, legs: int, leg_length: float) -> Walk | None:
+def plan_walk(
+    *, distance: float, duration: float, legs: int, leg_length: float,
+    step_seconds: float = STEP_SECONDS,
+) -> Walk | None:
     """The longest comfortable walk up to ``distance`` that ends within ``duration`` seconds.
 
     ``None`` when there is no room or no time for a step.
     """
 
-    moving = duration - STEP_SECONDS  # every foot still steps under the body after it stops
+    moving = duration - step_seconds  # every foot still steps under the body after it stops
     ramp = _RAMP_SECONDS
-    if legs not in _PHASES or leg_length <= 0 or moving < 2 * ramp:
+    if legs not in _PHASES or leg_length <= 0 or step_seconds <= 0 or moving < 2 * ramp:
         return None
-    comfortable = 2 * leg_length * math.tan(SWING) / (STANDING_SHARE * STEP_SECONDS)
+    comfortable = 1.85 * leg_length * math.tan(SWING) / (STANDING_SHARE * step_seconds)
+    # A short way takes fewer steps, with the remaining time spent at rest.
+    moving = min(moving, max(2 * ramp, distance / comfortable + ramp))
     speed = min(comfortable, distance / (moving - ramp))
     walked = speed * (moving - ramp)
     if walked < _SHORTEST_WALK:
         return None
-    swing = (1 - STANDING_SHARE) * STEP_SECONDS
-    ahead = STANDING_SHARE * STEP_SECONDS / 2  # a foot lands where the body is mid-stand
+    return _steps(walked, speed, moving, ramp, legs, step_seconds)
+
+
+def plan_crossing(
+    *, distance: float, duration: float, legs: int, leg_length: float,
+) -> Walk:
+    """Cover an edge crossing in full, using shorter strides as the required speed rises."""
+    # Leave time for the last planted foot to catch up before handing off to the scene.
+    ramp = duration * 0.16
+    reach = 1.55 * leg_length * math.tan(SWING) / STANDING_SHARE
+    step = min(0.42, duration * 0.25, reach * duration * 0.59 / distance)
+    # An unusually short leg or shot can require steps that are below frame resolution.
+    step = max(min(0.10, duration * 0.25), step)
+    moving = duration - step
+    speed = distance / (moving - ramp)
+    return _steps(distance, speed, moving, ramp, legs, step)
+
+
+def _steps(
+    walked: float, speed: float, moving: float, ramp: float, legs: int, step_seconds: float,
+) -> Walk:
+    swing = (1 - STANDING_SHARE) * step_seconds
+    ahead = STANDING_SHARE * step_seconds / 2  # a foot lands where the body is mid-stand
     steps: list[tuple[_Step, ...]] = []
     for phase in _PHASES[legs]:
         taken: list[_Step] = []
         offset, number = 0.0, 0
         while offset < walked - 1e-6:
-            lifts = STEP_SECONDS * (phase + number)
+            lifts = step_seconds * (phase + number)
             lands = lifts + swing
             target = _travelled(lands + ahead, walked, speed, moving, ramp)
             taken.append(_Step(lifts, lands, offset, target))
@@ -280,5 +313,6 @@ __all__ = [
     "facing_of",
     "merge_boxes",
     "part_boxes",
+    "plan_crossing",
     "plan_walk",
 ]

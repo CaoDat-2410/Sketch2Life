@@ -74,6 +74,7 @@ from sketch2life.infrastructure.story_run_lite import tables as story_tables
 from sketch2life.infrastructure.uploads.resolvers import parent_scope_ref
 from sketch2life.interfaces.http.app import create_app
 from sketch2life.interfaces.http.be1_runtime import get_verified_adult
+from tests.integration.parent_activity_fixture import append_activity_selection
 from tools.local_s3mock_target import check_s3_credentials, check_s3mock_target, ensure_task_bucket
 from tools.run_be1_lifecycle_consumer import TargetRefused
 
@@ -601,6 +602,19 @@ def run_in_input_review(
 
 
 def reserve(api: IdeaApi, owner: str, run_id: str, key: str | None = None) -> Any:
+    with api.sessions().begin() as db:
+        selection = db.scalar(
+            select(story_tables.activity_selections.c.selection_id).where(
+                story_tables.activity_selections.c.run_id == run_id,
+                story_tables.activity_selections.c.target_understanding_revision
+                == understanding_of(api, run_id),
+            )
+        )
+        if selection is None:
+            append_activity_selection(
+                db, principal_of(owner), run_id, key=uuid4().hex, selection_no=1,
+                created_at=datetime.now(UTC),
+            )
     with api.sessions()() as db:
         return SqlParentStoryRunRepository(db).reserve_story_revision(
             principal=principal_of(owner),

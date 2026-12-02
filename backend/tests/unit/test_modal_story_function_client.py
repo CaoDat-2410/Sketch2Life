@@ -295,9 +295,9 @@ def test_story_client_rejects_unbounded_context_before_dispatch(
 
 def test_known_modal_schema_rejection_is_terminal_not_unknown() -> None:
     volume = _Volume()
-    function = _Function(
-        terminal_error=RuntimeError("WorkerContractError: MODAL_SCHEMA_UNSUPPORTED")
-    )
+    terminal_error = RuntimeError("WorkerContractError: MODAL_SCHEMA_UNSUPPORTED")
+    terminal_error.__line_cache__ = {}  # Modal's remote traceback metadata
+    function = _Function(terminal_error=terminal_error)
     client = ModalStoryFunctionClient(volume=volume, function=function)
 
     with pytest.raises(ModalFunctionExecutionFailed) as error:
@@ -396,6 +396,23 @@ def test_modal_remote_error_is_terminal_not_unknown() -> None:
         client.generate(_story_context())
 
     assert error.value.code == "STORY_WORKER_FAILED_TERMINAL"
+    assert volume.removed_paths
+
+
+@pytest.mark.parametrize(("worker_code", "reason"), [
+    ("LEARNING_UNSAFE", "STORY_SAFETY_UNSAFE"),
+    ("LEARNING_SAFETY_UNKNOWN", "STORY_SAFETY_UNKNOWN"),
+])
+def test_story_client_preserves_terminal_safety_reason(worker_code: str, reason: str) -> None:
+    volume = _Volume()
+    remote_error = type("RemoteError", (Exception,), {"__module__": "modal.exception"})
+    function = _Function(terminal_error=remote_error(worker_code))
+    client = ModalStoryFunctionClient(volume=volume, function=function)
+
+    with pytest.raises(ModalFunctionExecutionFailed) as error:
+        client.generate(_story_context())
+
+    assert error.value.code == reason
     assert volume.removed_paths
 
 
@@ -1040,3 +1057,30 @@ def test_story_client_rejects_a_non_object_staging_envelope() -> None:
     function = _Function(extra_output={"staging": "oops", "staging_issue": None})
     with pytest.raises(ModalFunctionExecutionFailed):
         ModalStoryFunctionClient(volume=_Volume(), function=function).generate(_story_context())
+
+
+@pytest.mark.parametrize("role", ["PARENT", "TEACHER"])
+def test_rewrite_hint_reaches_manifest_without_logging(
+    role: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    context = _story_context()
+    worker = context["worker_input"]
+    assert isinstance(worker, dict)
+    worker.update(role=role, adult_rewrite_hint="private-hint-sentinel")
+    volume = _Volume()
+    ModalStoryFunctionClient(volume=volume, function=_Function()).generate(context)
+    request = next(
+        value for path, value in volume.batch.files.items() if path.endswith("request.json")
+    )
+    assert json.loads(request)["adult_rewrite_hint"] == "private-hint-sentinel"
+    assert "private-hint-sentinel" not in caplog.text
+
+
+@pytest.mark.parametrize("hint", ["", "x" * 401, 42])
+def test_invalid_rewrite_hint_is_rejected_before_dispatch(hint: object) -> None:
+    context = _story_context()
+    worker = context["worker_input"]
+    assert isinstance(worker, dict)
+    worker["adult_rewrite_hint"] = hint
+    with pytest.raises(ValueError):
+        ModalStoryFunctionClient(volume=_Volume(), function=_Function()).generate(context)

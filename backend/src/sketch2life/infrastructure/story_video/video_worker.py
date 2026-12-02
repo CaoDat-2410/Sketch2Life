@@ -30,7 +30,10 @@ from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
 from sketch2life.application.video_pipeline.ports import PipelineResult
 from sketch2life.domain.story_video.model import GenerationState
 from sketch2life.infrastructure.config.settings import Settings, get_settings
-from sketch2life.infrastructure.persistence.database import create_core_engine, create_core_session_factory
+from sketch2life.infrastructure.persistence.database import (
+    create_core_engine,
+    create_core_session_factory,
+)
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
 from sketch2life.infrastructure.story_video.fixture_runner import FixtureVideoRunner
@@ -42,13 +45,11 @@ from sketch2life.infrastructure.story_video.layers.engine import (
     LayersSceneRenderer,
 )
 from sketch2life.infrastructure.story_video.layers.things import load_reviewed_things
+from sketch2life.infrastructure.story_video.modal_narration import ModalNarrationSynthesizer
 from sketch2life.infrastructure.story_video.modal_part_cutter import ModalPartCutter
 from sketch2life.infrastructure.story_video.modal_part_reading import ModalPartReading
-from sketch2life.infrastructure.story_video.modal_narration import ModalNarrationSynthesizer
+from sketch2life.infrastructure.story_video.modal_picture_check import ModalPictureCheck
 from sketch2life.infrastructure.story_video.modal_picture_painter import modal_picture_studio
-from sketch2life.infrastructure.story_video.modal_scene_check import ModalSceneCheck
-from sketch2life.infrastructure.story_video.modal_scene_preparation import ModalScenePreparation
-from sketch2life.infrastructure.story_video.modal_scene_renderer import ModalSceneRenderer
 from sketch2life.infrastructure.story_video.modal_timeline import ModalVideoTimelineGenerator
 from sketch2life.infrastructure.story_video.pipeline_renderer import PipelineVideoRenderer
 from sketch2life.infrastructure.story_video.progress_store import SqlVideoProgressStore
@@ -73,29 +74,29 @@ def render_processes(asked: int, *, cpus: int | None = None) -> int:
 def build_modal_pipeline(
     check_mode: str = "off",
     *,
-    engine: str = "ltx",
+    engine: str = "layers",
     part_route: str = "off",
     part_threshold: float = 0.3,
     processes: int = 0,
     paint: bool = False,  # FEAT-101: paint each scene's background and props (``layers`` only)
 ) -> VideoPipeline:
-    layers = engine == "layers"
-    if layers:
-        cutting = part_route != "off"
-        preparation: Any = LayersScenePreparation(
-            reader=ModalPartReading() if cutting else None,
-            cutter=ModalPartCutter(part_route, threshold=part_threshold) if cutting else None,
-            pictures=load_reviewed(PICTURES),
-            things=load_reviewed_things(PAINTED_THINGS),
-            studio=modal_picture_studio() if paint else None,
-        )
-        renderer: Any = LayersSceneRenderer(processes=render_processes(processes))
-    else:
-        preparation, renderer = ModalScenePreparation(), ModalSceneRenderer()
+    if engine != "layers":
+        raise ValueError("Unsupported video engine")
+    cutting = part_route != "off"
+    preparation = LayersScenePreparation(
+        reader=ModalPartReading() if cutting else None,
+        cutter=ModalPartCutter(part_route, threshold=part_threshold) if cutting else None,
+        pictures=load_reviewed(PICTURES),
+        things=load_reviewed_things(PAINTED_THINGS),
+        studio=modal_picture_studio() if paint else None,
+    )
+    renderer = LayersSceneRenderer(
+        processes=render_processes(processes),
+        asset_safety=ModalPictureCheck().check_safety_grid,
+    )
     return VideoPipeline(
-        # The check looks for what a video model invents; ``layers`` adds nothing to the drawing.
-        scene_check=None if layers else ModalSceneCheck(),
-        check_mode="off" if layers else check_mode,
+        scene_check=None,
+        check_mode="off",
         timeline_generator=ModalVideoTimelineGenerator(),
         preparation=preparation,
         renderer=renderer,

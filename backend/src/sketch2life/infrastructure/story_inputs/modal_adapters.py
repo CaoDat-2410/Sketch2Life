@@ -26,6 +26,12 @@ from sketch2life.application.ports.parent_story_inputs import (
     StoryGenerationResult,
 )
 from sketch2life.application.story_staging import split_story_staging
+from sketch2life.domain.drawing_input_safety import (
+    CHECKER_VERSION,
+    TEXT_UNREADABLE,
+    check_drawing_input,
+)
+from sketch2life.infrastructure.ai.drawing_analyzer_modal import discard_drawing_objects
 from sketch2life.infrastructure.ai.modal_function_client import (
     MODEL_ID,
     MODEL_REVISION,
@@ -56,6 +62,11 @@ class ModalParentDrawingAnalyzer:
     ) -> None:
         self._storage = storage
         self._client = client or ModalDrawingFunctionClient()
+
+    def discard_refused_drawing(self, request: DrawingAnalysisRequest) -> None:
+        discard_drawing_objects(
+            self._storage, request.original_asset_ref, request.derived_asset_ref
+        )
 
     def analyze(self, request: DrawingAnalysisRequest) -> DrawingAnalysisResult:
         source_bytes = self._read_verified_asset(request)
@@ -126,6 +137,24 @@ class ModalParentDrawingAnalyzer:
         ):
             raise DrawingAnalysisFailure(DRAWING_ANALYSIS_FAILED)
 
+        # G1: before the subject and feature checks, so a refused picture reports why.
+        verdict = check_drawing_input(candidate)
+        if verdict.malformed:
+            raise DrawingAnalysisFailure(DRAWING_ANALYSIS_FAILED)
+        if verdict.code is not None or verdict.text_unreadable:
+            _LOGGER.info(
+                "parent_drawing_input_checked",
+                extra={
+                    "run_id": request.run_id,
+                    "input_revision": request.input_revision,
+                    "checker_version": CHECKER_VERSION,
+                    "error_code": verdict.code,
+                    "note_code": TEXT_UNREADABLE if verdict.text_unreadable else None,
+                },
+            )
+        if verdict.code is not None:
+            raise DrawingAnalysisFailure(verdict.code)
+
         subject = candidate.get("candidate_subject")
         features = candidate.get("visible_features")
         confidence = candidate.get("confidence")
@@ -141,6 +170,7 @@ class ModalParentDrawingAnalyzer:
             raise DrawingAnalysisFailure(DRAWING_ANALYSIS_FAILED)
 
         result = DrawingAnalysisResult(
+            safety_checker_version=CHECKER_VERSION,
             subject=subject.strip()[:160],
             visible_features=tuple(item.strip()[:160] for item in features[:4]),
             confidence=float(confidence),

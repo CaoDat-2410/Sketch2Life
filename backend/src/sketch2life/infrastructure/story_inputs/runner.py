@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
@@ -35,6 +36,7 @@ from sketch2life.application.parent_subject_roles import normalize_worker_candid
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.application.ports.parent_story_inputs import (
     DRAWING_ANALYSIS_FAILED,
+    DRAWING_REFUSAL_CODES,
     MAX_VISIBLE_FEATURES,
     MULTI_CHILD_NOT_SUPPORTED,
     DrawingAnalysisFailure,
@@ -153,6 +155,7 @@ class ParentInputJobRunner:
             # T-2d: after a subject edit the same drawing is analyzed again with the adult's
             # subject as data (SRS l.394, l.1413); ``None`` for a first analysis or a retake.
             subject_hint=repository.read_subject_rerun_hint(principal=principal, run_id=run_id),
+            original_asset_ref=current.original_asset_ref,
         )
         try:
             result = self._analyzer.analyze(request)
@@ -169,6 +172,11 @@ class ParentInputJobRunner:
             )
             return
         except DrawingAnalysisFailure as failure:
+            if failure.code in DRAWING_REFUSAL_CODES:
+                # G1: a refused picture is deleted at once; only the reason code is kept.
+                discard = getattr(self._analyzer, "discard_refused_drawing", None)
+                if discard is not None:
+                    discard(request)
             repository.fail_drawing_analysis_recoverable(
                 principal=principal,
                 run_id=run_id,
@@ -188,6 +196,14 @@ class ParentInputJobRunner:
         if result.topic_compatible is False:
             # ``candidate`` forbids extra keys, so the warning sits beside it (T2B-D7).
             snapshot["warnings"] = [{"code": "TOPIC_MISMATCH"}]
+        if result.safety_checker_version is not None:
+            # G1 receipt, beside the candidate: hash, checker, verdict and time, no content.
+            snapshot["safety_receipt"] = {
+                "content_sha256": request.derived_sha256,
+                "checker_version": result.safety_checker_version,
+                "verdict": "PASS",
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
         repository.record_understanding(
             principal=principal,
             run_id=run_id,

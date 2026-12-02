@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from sketch2life.application.parent_subject_roles import present_candidate
 from sketch2life.application.ports.parent_story_inputs import DrawingAnalysisResult
 from sketch2life.infrastructure.story_inputs.runner import candidate_from_result
@@ -97,3 +99,118 @@ def test_two_close_animals_set_needs_choice_in_the_client_view() -> None:
     shown = present_candidate(candidate)
 
     assert shown["needs_choice"] is True
+
+
+@pytest.mark.parametrize(
+    ("fields", "error_code"),
+    [
+        ({"is_drawing": False}, "DRAWING_NOT_A_DRAWING"),
+        ({"has_text": True, "text": "0901 234 567"}, "DRAWING_PERSONAL_DATA"),
+        ({"has_text": True, "text": "invented title"}, None),
+    ],
+)
+def test_the_photo_bridge_checks_the_input_and_never_persists_the_text(
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, object], error_code: str | None
+) -> None:
+    from types import SimpleNamespace
+
+    from sketch2life.infrastructure.ai.modal_function_client import (
+        MODEL_ID,
+        MODEL_REVISION,
+        WORKER_OUTPUT_SCHEMA,
+    )
+    from sketch2life.infrastructure.story_run_lite import photo_bridge
+
+    run_id = "22222222-2222-4222-8222-222222222222"
+    persisted: list[object] = []
+    output = {
+        "schema_version": WORKER_OUTPUT_SCHEMA,
+        "workload": "drawing.analyze",
+        "job_id": "job",
+        "generation_id": "generation-1",
+        "attempt_id": "attempt",
+        "input_sha256": "b" * 64,
+        "model": {"id": MODEL_ID, "revision": MODEL_REVISION},
+        "result": {
+            "candidate_subject": "con rùa",
+            "visible_features": ["mai tròn"],
+            "decision": "NEEDS_ADULT_CONFIRMATION",
+            "adult_confirmation_required": True,
+            "is_drawing": True,
+            "has_text": False,
+            "text": "",
+            **fields,
+        },
+    }
+    prepared = SimpleNamespace(
+        payload={"job_id": "job", "generation_id": "generation-1", "attempt_id": "attempt"},
+        drawing_sha256="b" * 64,
+    )
+    guard = SimpleNamespace(
+        claim=lambda: None,
+        mark_sent=lambda: None,
+        mark_bridge_outcome_validated=lambda: None,
+        finalize=lambda *_args: True,
+    )
+    repository = SimpleNamespace(
+        get_dispatch_context=lambda **_kwargs: {
+            "run_id": run_id,
+            "actor_scope_kind": photo_bridge.OwnerScopeKind.PARENT_ACCOUNT.value,
+            "actor_scope_ref": "synthetic-parent-local-v1",
+            "derived_asset_ref": "ref",
+            "derived_sha256": "a" * 64,
+            "derived_media_type": "image/png",
+            "provider_job_id": "job",
+            "provider_attempt_id": "attempt",
+        },
+        read_asset=lambda _ref: b"png",
+    )
+    monkeypatch.setattr(photo_bridge, "prepare_drawing_input", lambda **_kwargs: prepared)
+    monkeypatch.setattr(photo_bridge, "InvocationLedger", lambda _engine: None)
+    monkeypatch.setattr(photo_bridge, "InvocationLedgerGuard", lambda **_kwargs: guard)
+    monkeypatch.setattr(photo_bridge, "_guard_response_ready_for_modal", lambda *_args: True)
+    client = SimpleNamespace(
+        invoke=lambda _prepared: SimpleNamespace(
+            output=output, output_sha256="c" * 64, call_id="fc", elapsed_seconds=0.1
+        )
+    )
+    bridge = photo_bridge.ModalFunctionPhotoVisionBridge(
+        engine=object(), repository=repository, pinned_run_id=run_id, client=client
+    )
+
+    attempt = bridge.analyze(
+        run_id=run_id,
+        binding=SimpleNamespace(
+            asset_ref="ref", sha256="a" * 64, media_type="image/png", byte_size=3
+        ),
+        persist_success=lambda validated: persisted.append(validated) or True,
+    )
+
+    if error_code is None:
+        assert attempt.state == "SUCCEEDED"
+        stored = persisted[0]
+        assert "invented title" not in repr(stored)
+        assert not {"is_drawing", "has_text", "text"} & set(stored.result_snapshot["result"])
+        assert stored.canonical_result_sha256 == photo_bridge.document_sha256(
+            photo_bridge.canonical_json(stored.result_snapshot)
+        )
+    else:
+        assert (attempt.state, attempt.error_code) == ("FAILED", error_code)
+        assert persisted == []
+
+
+def test_the_stored_candidate_never_keeps_the_input_check_fields() -> None:
+    from sketch2life.application.parent_subject_roles import normalize_worker_candidate
+
+    candidate = normalize_worker_candidate(
+        {
+            "candidate_subject": "con rùa",
+            "visible_features": ["mai tròn"],
+            "confidence": 0.8,
+            "is_drawing": True,
+            "has_text": True,
+            "text": "invented title",
+        }
+    )
+
+    assert not {"is_drawing", "has_text", "text"} & set(candidate)

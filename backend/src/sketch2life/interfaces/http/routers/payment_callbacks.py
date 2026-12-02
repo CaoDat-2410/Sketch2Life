@@ -2,23 +2,18 @@
 
 # FastAPI dependency declarations intentionally use Depends in defaults.
 # ruff: noqa: B008
-import base64
 import hashlib
 import json
 import logging
-from typing import Any, cast
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sketch2life.domain.platform_admin import AdminError
-from sketch2life.infrastructure.billing.providers import (
-    momo_payment_state,
-    verify_momo_ipn,
-    verify_vnpay_callback,
-)
+from sketch2life.infrastructure.billing.providers import verify_vnpay_callback
 from sketch2life.infrastructure.billing.quota_commerce import QuotaCommerceService
 from sketch2life.infrastructure.config.settings import get_settings
 from sketch2life.infrastructure.persistence.billing_models import (
@@ -49,59 +44,6 @@ def _invoice_for_attempt(db: Session, provider: str, order_ref: str) -> Any:
     if invoice is None:
         raise AdminError("INVOICE_NOT_FOUND", 404)
     return attempt, invoice
-
-
-async def _momo_payload(request: Request) -> Any:
-    try:
-        return await request.json()
-    except (ValueError, UnicodeDecodeError):
-        raise HTTPException(400, "Invalid JSON") from None
-
-
-@router.post("/momo/ipn", status_code=204)
-def momo_ipn(payload: Any = Depends(_momo_payload), db: Session = Depends(get_db)) -> Response:
-    settings = get_settings()
-    if not isinstance(payload, dict) or not verify_momo_ipn(settings, payload):
-        raise HTTPException(401, "Invalid payment signature")
-    if payload.get("partnerCode") != settings.momo_partner_code:
-        raise HTTPException(401, "Invalid merchant")
-    order_ref = payload.get("orderId")
-    transaction_ref = str(payload.get("transId", ""))
-    if not isinstance(order_ref, str) or not order_ref:
-        raise HTTPException(422, "Missing order reference")
-    try:
-        extra = json.loads(base64.b64decode(payload.get("extraData", ""), validate=True))
-        attempt, invoice = _invoice_for_attempt(db, "MOMO", order_ref)
-        amount = int(cast(Any, payload.get("amount")))
-        result_code = int(cast(Any, payload.get("resultCode")))
-    except (ValueError, TypeError, json.JSONDecodeError):
-        raise HTTPException(422, "Invalid payment fields") from None
-    except AdminError as exc:
-        raise HTTPException(exc.status, exc.code) from None
-    if not isinstance(extra, dict) or extra.get("invoice_id") != invoice.invoice_id:
-        raise HTTPException(409, "Invoice does not match payment attempt")
-    if attempt.provider_request_ref and payload.get("requestId") != attempt.provider_request_ref:
-        raise HTTPException(409, "Payment request does not match attempt")
-    outcome = momo_payment_state(result_code)
-    if outcome == "PENDING":
-        # A signed but non-terminal notification is acknowledged and reconciled
-        # later; it must never be recorded as a failed payment by default.
-        return Response(status_code=204)
-    if not transaction_ref:
-        raise HTTPException(422, "Missing transaction reference")
-    commerce = QuotaCommerceService(db, "provider:momo", settings)
-    try:
-        commerce.settle_verified(
-            provider="MOMO",
-            order_ref=order_ref,
-            transaction_ref=transaction_ref,
-            amount_vnd=amount,
-            paid=outcome == "PAID",
-            payload_digest=_digest(payload),
-        )
-    except AdminError as exc:
-        raise HTTPException(exc.status, exc.code) from None
-    return Response(status_code=204)
 
 
 @router.get("/vnpay/ipn")

@@ -19,9 +19,7 @@ from sketch2life.domain.billing_capacity import quota_month
 from sketch2life.domain.platform_admin import AdminError, require_revision
 from sketch2life.infrastructure.billing.providers import (
     ProviderError,
-    create_momo_checkout,
     create_vnpay_checkout,
-    query_momo_transaction,
     query_vnpay_transaction,
     vnpay_order_info,
 )
@@ -254,12 +252,10 @@ class QuotaCommerceService:
         return self._command("quota-product.state", key, payload, execute)
 
     def _payment_enabled(self, provider: str) -> bool:
-        if not self.settings.billing_real_payments_enabled:
-            return False
         return bool(
-            self.settings.momo_payment_configured
-            if provider == "MOMO"
-            else self.settings.vnpay_payment_configured
+            provider == "VNPAY"
+            and self.settings.billing_real_payments_enabled
+            and self.settings.vnpay_payment_configured
         )
 
     def checkout(
@@ -304,8 +300,6 @@ class QuotaCommerceService:
             offer = self.db.get(BillingOfferModel, product.current_offer_id)
             if offer is None:
                 raise AdminError("QUOTA_PRODUCT_OFFER_UNAVAILABLE", 409)
-            if provider == "MOMO" and not 1_000 <= offer.amount_vnd <= 50_000_000:
-                raise AdminError("MOMO_AMOUNT_OUT_OF_RANGE", 422)
             open_attempt = self.db.scalar(
                 select(BillingPaymentAttemptModel)
                 .join(
@@ -316,6 +310,7 @@ class QuotaCommerceService:
                     BillingInvoiceModel.owner_kind == owner_kind,
                     BillingInvoiceModel.owner_ref == owner_ref,
                     BillingInvoiceModel.state == "PENDING",
+                    BillingPaymentAttemptModel.provider == "VNPAY",
                     ~capacity_invoice_filter(),
                     BillingPaymentAttemptModel.state.in_(("REQUESTING", "OPEN", "UNKNOWN")),
                 )
@@ -338,22 +333,18 @@ class QuotaCommerceService:
                 revision=1,
             )
             order_ref = "S2L" + uuid4().hex
-            order_info = vnpay_order_info(order_ref) if provider == "VNPAY" else None
-            request_ref = str(uuid4()) if provider == "MOMO" else None
+            order_info = vnpay_order_info(order_ref)
             checkout_now = self.clock()
             if checkout_now.tzinfo is None:
                 checkout_now = checkout_now.replace(tzinfo=UTC)
-            transaction_date = (
-                checkout_now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y%m%d%H%M%S")
-                if provider == "VNPAY"
-                else None
+            transaction_date = checkout_now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime(
+                "%Y%m%d%H%M%S"
             )
             attempt = BillingPaymentAttemptModel(
                 attempt_id=str(uuid4()),
                 invoice_id=invoice_id,
                 provider=provider,
                 provider_order_ref=order_ref,
-                provider_request_ref=request_ref,
                 provider_transaction_date=transaction_date,
                 provider_order_info=order_info,
                 state="REQUESTING",
@@ -381,29 +372,19 @@ class QuotaCommerceService:
             self.db.add(receipt)
             self.db.commit()
             try:
-                if provider == "MOMO":
-                    checkout = create_momo_checkout(
-                        self.settings,
-                        invoice_id=invoice_id,
-                        amount_vnd=offer.amount_vnd,
-                        order_ref=order_ref,
-                        request_id=cast(str, request_ref),
-                    )
-                else:
-                    checkout = create_vnpay_checkout(
-                        self.settings,
-                        invoice_id=invoice_id,
-                        amount_vnd=offer.amount_vnd,
-                        order_ref=order_ref,
-                        order_info=cast(str, order_info),
-                        client_ip=client_ip,
-                        transaction_date=cast(str, transaction_date),
-                    )
+                checkout = create_vnpay_checkout(
+                    self.settings,
+                    invoice_id=invoice_id,
+                    amount_vnd=offer.amount_vnd,
+                    order_ref=order_ref,
+                    order_info=order_info,
+                    client_ip=client_ip,
+                    transaction_date=transaction_date,
+                )
             except ProviderError as exc:
                 uncertain = exc.code in {
                     "PAYMENT_PROVIDER_UNAVAILABLE",
                     "PAYMENT_PROVIDER_INVALID_RESPONSE",
-                    "MOMO_RESPONSE_SIGNATURE_INVALID",
                 }
                 # A provider callback can race the checkout response. Re-read under
                 # row locks so a verified settlement is never downgraded to UNKNOWN
@@ -505,6 +486,8 @@ class QuotaCommerceService:
             raise AdminError("INVOICE_NOT_FOUND", 404)
         if invoice.state != "PENDING":
             return {"invoice_id": invoice_id, "state": invoice.state, "reconciled": False}
+        if invoice.provider != "VNPAY":
+            raise AdminError("PAYMENT_PROVIDER_NOT_SUPPORTED", 409)
         attempt = self.db.scalar(
             select(BillingPaymentAttemptModel)
             .where(BillingPaymentAttemptModel.invoice_id == invoice_id)
@@ -513,25 +496,16 @@ class QuotaCommerceService:
         )
         if attempt is None or attempt.state not in {"REQUESTING", "OPEN", "UNKNOWN"}:
             raise AdminError("PAYMENT_ATTEMPT_NOT_RECONCILABLE", 409)
+        if not attempt.provider_transaction_date:
+            raise AdminError("PAYMENT_TRANSACTION_DATE_UNAVAILABLE", 409)
         try:
-            if invoice.provider == "MOMO":
-                result = query_momo_transaction(
-                    self.settings,
-                    order_ref=attempt.provider_order_ref,
-                    amount_vnd=invoice.amount_vnd,
-                )
-            elif invoice.provider == "VNPAY":
-                if not attempt.provider_transaction_date:
-                    raise AdminError("PAYMENT_TRANSACTION_DATE_UNAVAILABLE", 409)
-                result = query_vnpay_transaction(
-                    self.settings,
-                    order_ref=attempt.provider_order_ref,
-                    amount_vnd=invoice.amount_vnd,
-                    transaction_date=attempt.provider_transaction_date,
-                    order_info=(attempt.provider_order_info or f"Quota video {invoice.invoice_id}"),
-                )
-            else:
-                raise AdminError("PAYMENT_PROVIDER_NOT_SUPPORTED", 409)
+            result = query_vnpay_transaction(
+                self.settings,
+                order_ref=attempt.provider_order_ref,
+                amount_vnd=invoice.amount_vnd,
+                transaction_date=attempt.provider_transaction_date,
+                order_info=(attempt.provider_order_info or f"Quota video {invoice.invoice_id}"),
+            )
         except ProviderError as exc:
             raise AdminError(exc.code, exc.status) from None
         if result["state"] == "PENDING" or (
@@ -703,7 +677,7 @@ class QuotaCommerceService:
                 {
                     "provider": item.provider,
                     "state": item.state,
-                    "checkout_url": item.checkout_url,
+                    "checkout_url": item.checkout_url if item.provider == "VNPAY" else None,
                     "expires_at": item.expires_at.isoformat() if item.expires_at else None,
                 }
                 for item in attempts
@@ -814,6 +788,8 @@ class QuotaCommerceService:
         paid: bool,
         payload_digest: str,
     ) -> dict[str, Any]:
+        if provider != "VNPAY":
+            raise AdminError("PAYMENT_PROVIDER_NOT_SUPPORTED", 409)
         if paid and not transaction_ref:
             raise AdminError("PAYMENT_TRANSACTION_REF_REQUIRED", 409)
         event_id = (

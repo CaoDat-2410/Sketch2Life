@@ -15,7 +15,10 @@ from structlog import get_logger
 
 from sketch2life.application.story_staging import secondary_subjects_are_valid
 from sketch2life.domain.ai_jobs.completion import canonical_json
+from sketch2life.infrastructure.ai.scratch_input import ScratchInput
 from sketch2life.infrastructure.config.settings import read_teacher_ai_engine_for_invoke
+
+_SCRATCH_SOURCE = "modal_function_client"
 
 # One Modal app and one warm Qwen3.8 container serve every interactive workload; the worker routes
 # by the payload's ``workload``. (The former ``...-drawing-vlm-dev`` app is retired.)
@@ -138,7 +141,7 @@ _LOGGER = get_logger(__name__)
 
 
 def _is_remote_user_code_failure(exc: BaseException) -> bool:
-    """A builtin exception out of ``call.get`` is the worker's own failure; I/O and timeouts are not."""
+    """A finished worker call can propagate a builtin exception from worker code."""
     return type(exc).__module__ == "builtins" and not isinstance(
         exc, OSError | TimeoutError | MemoryError | RecursionError
     )
@@ -559,19 +562,34 @@ def _safe_modal_resource_exhaustion_diagnostics(exc: Exception) -> dict[str, obj
 
     raw_detail = "\n".join(raw_parts)[:8192]
     normalized = raw_detail.casefold()
-    if re.search(r"(payload|request|input|argument|message).{0,48}(too large|size limit|exceed|limit)", normalized) or re.search(
-        r"(too large|size limit|exceed|limit).{0,48}(payload|request|input|argument|message)", normalized
+    if re.search(
+        r"(payload|request|input|argument|message).{0,48}(too large|size limit|exceed|limit)",
+        normalized,
+    ) or re.search(
+        r"(too large|size limit|exceed|limit).{0,48}(payload|request|input|argument|message)",
+        normalized,
     ):
         reason = "INPUT_LIMIT"
     elif re.search(r"(quota|credit|billing|account limit)", normalized):
         reason = "ACCOUNT_QUOTA_OR_LIMIT"
-    elif re.search(r"(rate limit|too many requests|concurren|in.flight|simultaneous).{0,48}(limit|exceed|capacity|maximum|too many)?", normalized):
+    elif re.search(
+        r"(rate limit|too many requests|concurren|in.flight|simultaneous)"
+        r".{0,48}(limit|exceed|capacity|maximum|too many)?",
+        normalized,
+    ):
         reason = "INVOCATION_RATE_OR_CONCURRENCY"
-    elif re.search(r"(gpu|compute|container|worker|resource|insufficient).{0,48}(capacity|available|exhaust|limit|slot)?", normalized) or re.search(
-        r"(capacity|available|exhaust|limit|slot).{0,48}(gpu|compute|container|worker|resource)", normalized
+    elif re.search(
+        r"(gpu|compute|container|worker|resource|insufficient)"
+        r".{0,48}(capacity|available|exhaust|limit|slot)?",
+        normalized,
+    ) or re.search(
+        r"(capacity|available|exhaust|limit|slot).{0,48}(gpu|compute|container|worker|resource)",
+        normalized,
     ):
         reason = "PROVIDER_CAPACITY"
-    elif re.search(r"(app|function).{0,48}(not deployed|not running|unavailable|stopped)", normalized):
+    elif re.search(
+        r"(app|function).{0,48}(not deployed|not running|unavailable|stopped)", normalized
+    ):
         reason = "DEPLOYMENT_STATE"
     else:
         reason = "UNKNOWN_RESOURCE_EXHAUSTED"
@@ -734,8 +752,7 @@ class ModalDrawingFunctionClient:
             )
 
         call_id: str | None = None
-        terminal = False
-        known_dispatch_rejected = False
+        scratch = ScratchInput(lambda: volume, prepared.attempt_prefix)
         stage = "resolve_worker"
         started = time.perf_counter()
         try:
@@ -747,15 +764,7 @@ class ModalDrawingFunctionClient:
                 input_size_bytes=len(prepared.drawing_png) + len(prepared.manifest),
                 **_call_identity(prepared.payload),
             )
-            with volume.batch_upload() as batch:
-                batch.put_file(
-                    io.BytesIO(prepared.drawing_png),
-                    f"/{prepared.attempt_prefix}input/drawing.png",
-                )
-                batch.put_file(
-                    io.BytesIO(prepared.manifest),
-                    f"/{prepared.attempt_prefix}input/manifest.json",
-                )
+            scratch.upload(_SCRATCH_SOURCE, "drawing.png", prepared.drawing_png, prepared.manifest)
             _LOGGER.info(
                 "modal_worker_scratch_upload_completed",
                 workload="drawing.analyze",
@@ -772,7 +781,7 @@ class ModalDrawingFunctionClient:
             call = None
             for spawn_attempt in (1, 2):
                 try:
-                    call = function.spawn(prepared.payload)
+                    call = scratch.spawn(function, prepared.payload)
                     break
                 except Exception as exc:
                     if not _is_modal_resource_exhausted(exc):
@@ -794,8 +803,7 @@ class ModalDrawingFunctionClient:
                     if retry_scheduled:
                         _wait_before_spawn_retry()
                         continue
-                    terminal = True
-                    known_dispatch_rejected = True
+                    scratch.mark_dispatch_rejected()
                     raise ModalFunctionDispatchRejected() from None
             if call is None:
                 raise ModalFunctionOutcomeUnknown()
@@ -826,7 +834,7 @@ class ModalDrawingFunctionClient:
                 **_call_identity(prepared.payload),
             )
             try:
-                result = call.get(timeout=self._timeout)
+                result = scratch.get(timeout=self._timeout, cancel_on_timeout=True)
             except TimeoutError as exc:
                 _LOGGER.warning(
                     "modal_worker_wait_timed_out",
@@ -862,7 +870,6 @@ class ModalDrawingFunctionClient:
                     summary.get("worker_terminal_event") == "worker_failed"
                     or worker_error_code in _DRAWING_WORKER_ERROR_CODES
                 ):
-                    terminal = True
                     code = _DRAWING_WORKER_ERROR_CODES.get(
                         worker_error_code, "DRAWING_WORKER_FAILED_TERMINAL"
                     )
@@ -878,7 +885,6 @@ class ModalDrawingFunctionClient:
                 if type(exc).__name__ == "RemoteError" and type(exc).__module__.startswith(
                     "modal."
                 ):
-                    terminal = True
                     _LOGGER.warning(
                         "modal_drawing_worker_terminal_failure",
                         modal_call_id=call_id,
@@ -890,8 +896,7 @@ class ModalDrawingFunctionClient:
                     raise ModalFunctionExecutionFailed("DRAWING_WORKER_FAILED_TERMINAL") from None
                 if _is_remote_user_code_failure(exc):
                     # FEAT-092: Modal re-raises a worker defect (for example AttributeError) as the
-                    # original builtin type. The call finished and failed, so it is terminal, not unknown.
-                    terminal = True
+                    # original builtin type. A call that finished with an error is terminal.
                     _LOGGER.warning(
                         "modal_drawing_worker_terminal_failure",
                         modal_call_id=call_id,
@@ -903,7 +908,6 @@ class ModalDrawingFunctionClient:
                     )
                     raise ModalFunctionExecutionFailed("DRAWING_WORKER_FAILED_TERMINAL") from None
                 raise ModalFunctionOutcomeUnknown(call_id) from exc
-            terminal = True
             stage = "output_validation"
             _LOGGER.info(
                 "modal_worker_wait_completed",
@@ -948,7 +952,7 @@ class ModalDrawingFunctionClient:
                 and type(exc).__name__ == "NotFoundError"
                 and type(exc).__module__.startswith("modal.")
             ):
-                terminal = True
+                scratch.mark_dispatch_rejected()
                 _LOGGER.warning(
                     "modal_worker_dispatch_rejected",
                     workload="drawing.analyze",
@@ -972,28 +976,7 @@ class ModalDrawingFunctionClient:
             )
             raise ModalFunctionOutcomeUnknown(call_id) from exc
         finally:
-            if terminal:
-                try:
-                    cleanup_started = time.perf_counter()
-                    volume.remove_file(
-                        f"{prepared.attempt_prefix}input",
-                        recursive=True,
-                    )
-                    _LOGGER.info(
-                        "modal_worker_scratch_cleanup_completed",
-                        workload="drawing.analyze",
-                        duration_ms=round((time.perf_counter() - cleanup_started) * 1000),
-                        **_call_identity(prepared.payload),
-                    )
-                except Exception as exc:
-                    _LOGGER.warning(
-                        "modal_worker_scratch_cleanup_failed",
-                        workload="drawing.analyze",
-                        exception_type=type(exc).__name__,
-                        **_call_identity(prepared.payload),
-                    )
-                    if not known_dispatch_rejected:
-                        raise ModalFunctionOutcomeUnknown(call_id) from exc
+            scratch.close()
 
 
 class ModalStoryFunctionClient:
@@ -1036,7 +1019,8 @@ class ModalStoryFunctionClient:
         }
         if (
             not isinstance(worker_input, dict)
-            or set(worker_input) - {"secondary_subjects", "learning"} != expected
+            or set(worker_input)
+            - {"secondary_subjects", "learning", "adult_rewrite_hint"} != expected
             or ("learning" in worker_input and not isinstance(worker_input["learning"], dict))
         ):
             raise ValueError("Modal story request does not match the approved input contract")
@@ -1045,8 +1029,12 @@ class ModalStoryFunctionClient:
         ):
             raise ValueError("Modal story request violates Parent role or SRS limits")
         if (
-            worker_input.get("schema_version") != "sketch2life.story-generation-input.v3"
-            or worker_input.get("role") != "PARENT"
+            (worker_input.get("adult_rewrite_hint") is not None and (
+                not isinstance(worker_input["adult_rewrite_hint"], str)
+                or not 1 <= len(worker_input["adult_rewrite_hint"]) <= 400
+            ))
+            or worker_input.get("schema_version") != "sketch2life.story-generation-input.v3"
+            or worker_input.get("role") not in ("PARENT", "TEACHER")
             or worker_input.get("language") != "vi"
             or not isinstance(worker_input.get("topic"), str)
             or len(worker_input["topic"]) > 120
@@ -1118,7 +1106,6 @@ class ModalStoryFunctionClient:
         function = self._function
         call_id: str | None = None
         call: Any | None = None
-        terminal = False
         started = time.perf_counter()
         stage = "dependency_resolution"
         try:
@@ -1167,6 +1154,7 @@ class ModalStoryFunctionClient:
                 **_call_identity(payload),
             )
             raise ModalFunctionExecutionFailed("MODAL_FUNCTION_UNAVAILABLE") from None
+        scratch = ScratchInput(lambda: volume, attempt_prefix)
         try:
             stage = "scratch_upload"
             upload_started = time.perf_counter()
@@ -1176,11 +1164,8 @@ class ModalStoryFunctionClient:
                 input_size_bytes=len(request_bytes) + len(manifest_bytes),
                 **_call_identity(payload),
             )
-            with volume.batch_upload() as batch:
-                batch.put_file(io.BytesIO(request_bytes), f"/{attempt_prefix}input/request.json")
-                batch.put_file(io.BytesIO(manifest_bytes), f"/{attempt_prefix}input/manifest.json")
+            scratch.upload(_SCRATCH_SOURCE, "request.json", request_bytes, manifest_bytes)
         except Exception as exc:
-            terminal = True
             _LOGGER.error(
                 "modal_story_input_upload_failed",
                 stage=stage,
@@ -1191,6 +1176,7 @@ class ModalStoryFunctionClient:
                 provider_call_id_present=False,
                 **_call_identity(payload),
             )
+            scratch.close()
             raise ModalFunctionExecutionFailed("STORY_INPUT_UPLOAD_FAILED") from None
         try:
             _LOGGER.info(
@@ -1206,7 +1192,7 @@ class ModalStoryFunctionClient:
                 **_call_identity(payload),
             )
             try:
-                call = function.spawn(payload)
+                call = scratch.spawn(function, payload)
             except Exception as exc:
                 _LOGGER.error(
                     "modal_worker_spawn_failed_ambiguous",
@@ -1247,7 +1233,7 @@ class ModalStoryFunctionClient:
             )
             stage = "poll"
             try:
-                output = call.get(timeout=self._timeout)
+                output = scratch.get(timeout=self._timeout, cancel_on_timeout=True)
             except TimeoutError as exc:
                 _LOGGER.warning(
                     "modal_worker_wait_timed_out",
@@ -1259,7 +1245,6 @@ class ModalStoryFunctionClient:
                 )
                 raise ModalFunctionOutcomeUnknown(call_id) from exc
             except Exception as exc:
-                terminal = True
                 safe_text = str(exc)
                 summary = summarize_worker_call_logs(call)
                 _LOGGER.warning(
@@ -1273,6 +1258,8 @@ class ModalStoryFunctionClient:
                 )
                 terminal_worker_errors = {
                     "MODAL_EDUCATIONAL_FACT_CHECK_FAILED": "EDUCATIONAL_FACT_CHECK_FAILED",
+                    "LEARNING_UNSAFE": "STORY_SAFETY_UNSAFE",
+                    "LEARNING_SAFETY_UNKNOWN": "STORY_SAFETY_UNKNOWN",
                     "MODAL_MODEL_OUTPUT_INVALID": "STORY_OUTPUT_INVALID",
                     "MODAL_MODEL_OUTPUT_TRUNCATED": "STORY_OUTPUT_TRUNCATED",
                     "MODAL_MODEL_OUTPUT_EMPTY": "STORY_OUTPUT_EMPTY",
@@ -1315,7 +1302,6 @@ class ModalStoryFunctionClient:
                     raise ModalFunctionExecutionFailed("STORY_WORKER_FAILED_TERMINAL") from None
                 raise ModalFunctionOutcomeUnknown(call_id) from exc
             stage = "output_validation"
-            terminal = True
             _LOGGER.info(
                 "modal_worker_wait_completed",
                 modal_call_id=call_id,
@@ -1360,7 +1346,7 @@ class ModalStoryFunctionClient:
                 else "STAGING_ABSENT",
             }
             if "learning" in worker_input:
-                # FEAT-094: a requested learning script that is not answered makes the story unusable.
+                # FEAT-094: a requested learning script is required for a usable story.
                 if not isinstance(output.get("learning"), dict):
                     raise ModalFunctionExecutionFailed("STORY_OUTPUT_INVALID")
                 result["_learning"] = output["learning"]
@@ -1405,11 +1391,7 @@ class ModalStoryFunctionClient:
             )
             raise ModalFunctionOutcomeUnknown(call_id) from None
         finally:
-            if terminal:
-                try:
-                    volume.remove_file(f"{attempt_prefix}input", recursive=True)
-                except Exception as exc:
-                    raise ModalFunctionOutcomeUnknown(call_id) from exc
+            scratch.close()
 
 
 __all__ = [
@@ -1566,7 +1548,7 @@ class ModalJsonFunctionClient:
 
         started = time.perf_counter()
         call: Any | None = None
-        terminal = False
+        scratch = ScratchInput(lambda: volume, attempt_prefix)
         try:
             _LOGGER.info(
                 "modal_worker_scratch_upload_started",
@@ -1574,16 +1556,14 @@ class ModalJsonFunctionClient:
                 input_size_bytes=len(request_bytes) + len(manifest_bytes),
                 **_call_identity(payload),
             )
-            with volume.batch_upload() as batch:
-                batch.put_file(io.BytesIO(request_bytes), f"/{attempt_prefix}input/request.json")
-                batch.put_file(io.BytesIO(manifest_bytes), f"/{attempt_prefix}input/manifest.json")
+            scratch.upload(_SCRATCH_SOURCE, "request.json", request_bytes, manifest_bytes)
             _LOGGER.info(
                 "modal_worker_scratch_upload_completed",
                 workload=workload,
                 duration_ms=round((time.perf_counter() - started) * 1000),
                 **_call_identity(payload),
             )
-            call = function.spawn(payload)
+            call = scratch.spawn(function, payload)
             call_id = getattr(call, "object_id", None)
             if not isinstance(call_id, str) or not call_id.startswith("fc-"):
                 raise ModalFunctionOutcomeUnknown()
@@ -1594,7 +1574,7 @@ class ModalJsonFunctionClient:
                 **_call_identity(payload),
             )
             try:
-                output = call.get(timeout=timeout)
+                output = scratch.get(timeout=timeout, cancel_on_timeout=True)
             except TimeoutError as exc:
                 _LOGGER.warning(
                     "modal_worker_wait_timed_out",
@@ -1607,7 +1587,6 @@ class ModalJsonFunctionClient:
                 )
                 raise ModalFunctionOutcomeUnknown(call_id) from exc
             except Exception as exc:
-                terminal = True
                 worker_summary = summarize_worker_call_logs(
                     call,
                     max_log_wait_seconds=(10.0 if workload == "parent.activity.suggest" else 0.5),
@@ -1641,7 +1620,6 @@ class ModalJsonFunctionClient:
                     raise ModalFunctionExecutionFailed(terminal_code) from None
                 raise ModalFunctionExecutionFailed("MODAL_WORKER_FAILED_TERMINAL") from None
 
-            terminal = True
             if (
                 not isinstance(output, dict)
                 or output.get("schema_version") != WORKER_OUTPUT_SCHEMA
@@ -1688,17 +1666,7 @@ class ModalJsonFunctionClient:
                 call_id if isinstance(call_id, str) else None
             ) from exc
         finally:
-            if terminal:
-                try:
-                    volume.remove_file(f"{attempt_prefix}input", recursive=True)
-                except Exception as exc:
-                    _LOGGER.warning(
-                        "modal_worker_scratch_cleanup_failed",
-                        workload=workload,
-                        exception_type=type(exc).__name__,
-                        **_call_identity(payload),
-                    )
-                    raise ModalFunctionOutcomeUnknown(getattr(call, "object_id", None)) from exc
+            scratch.close()
 
 
 __all__ = [

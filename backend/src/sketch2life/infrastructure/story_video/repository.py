@@ -1470,6 +1470,8 @@ class SqlStoryVideoRepository:
             )
             run_values["adult_wait_started_at"] = now
         elif target is GenerationState.SAFETY_BLOCKED:
+            if expected is GenerationState.GENERATING:
+                scene_state = "FAILED"
             # V4-A SAFETY_BLOCKED exit (owner decision C11, SRS l.420, l.2197): the run goes back
             # to the script review (``RUN_STATE_FOR_GENERATION``) with a new adult wait and keeps
             # its owner lock. The blocked request still counts toward the cap, at the cap too (the

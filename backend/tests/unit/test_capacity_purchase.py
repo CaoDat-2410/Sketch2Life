@@ -22,7 +22,7 @@ from sketch2life.infrastructure.persistence.billing_models import (
 
 NOW = datetime(2026, 1, 16, tzinfo=UTC)
 SETTINGS = SimpleNamespace(
-    billing_real_payments_enabled=True, momo_payment_configured=True, vnpay_payment_configured=True
+    billing_real_payments_enabled=True, vnpay_payment_configured=True
 )
 
 
@@ -135,19 +135,19 @@ def quote_fields(db, quantity=2, at=NOW):
 def checkout(db, monkeypatch, key="key"):
     monkeypatch.setattr(
         capacity_commerce,
-        "create_momo_checkout",
+        "create_vnpay_checkout",
         lambda *args, **kw: {
             "checkout_url": "https://example.test/pay",
             "expires_at": NOW + timedelta(minutes=15),
         },
     )
-    return service(db).checkout_slots("org", 2, "MOMO", key, **quote_fields(db))
+    return service(db).checkout_slots("org", 2, "VNPAY", key, **quote_fields(db))
 
 
 def settle(db, *, paid=True, now=NOW):
     attempt = next(r for r in db.rows if isinstance(r, BillingPaymentAttemptModel))
     return service(db, now).settle_verified(
-        provider="MOMO",
+        provider="VNPAY",
         order_ref=attempt.provider_order_ref,
         transaction_ref="tx" if paid else None,
         amount_vnd=10000,
@@ -162,7 +162,7 @@ def test_checkout_receipt_replays_and_rejects_different_payload(monkeypatch):
     assert checkout(db, monkeypatch) == first
     assert sum(isinstance(r, BillingInvoiceModel) for r in db.rows) == 1
     with pytest.raises(AdminError, match="IDEMPOTENCY_CONFLICT"):
-        service(db).checkout_slots("org", 3, "MOMO", "key", **quote_fields(db, 3))
+        service(db).checkout_slots("org", 3, "VNPAY", "key", **quote_fields(db, 3))
     with pytest.raises(AdminError, match="PAYMENT_ATTEMPT_ALREADY_OPEN"):
         checkout(db, monkeypatch, "other")
 
@@ -200,13 +200,21 @@ def test_failed_and_late_payments_do_not_change_capacity(monkeypatch):
     assert next(r for r in late.rows if isinstance(r, BillingInvoiceModel)).state == "PAID"
 
 
+def test_momo_checkout_is_rejected_before_database_access():
+    with pytest.raises(AdminError, match="PAYMENT_PROVIDER_NOT_AVAILABLE"):
+        service(object()).checkout_slots(
+            "org", 1, "MOMO", "key", expected_amount_vnd=1000,
+            price_id="price", period_end=NOW, quoted_at=NOW,
+        )
+
+
 def test_provider_unavailable_fails_before_writes():
     db = MemoryDB()
     svc = CapacityCommerceService(
         db, "manager", SimpleNamespace(billing_real_payments_enabled=False), clock=lambda: NOW
     )
     with pytest.raises(AdminError, match="PAYMENT_PROVIDER_NOT_AVAILABLE"):
-        svc.checkout_slots("org", 1, "MOMO", "key", **quote_fields(db, 1))
+        svc.checkout_slots("org", 1, "VNPAY", "key", **quote_fields(db, 1))
     assert len(db.rows) == 2
 
 
@@ -273,6 +281,8 @@ def test_purchase_queries_include_all_capacity_providers_and_classify_kind():
     db = QueryDB()
     svc = service(db)
     items = svc.purchases("org")["items"]
+    historical = next(item for item in items if item["invoice_id"] == "momo-addon")
+    assert historical["provider"] == "MOMO"
     assert {item["invoice_id"] for item in items} == {
         "admin-start",
         "admin-renew",
@@ -310,10 +320,10 @@ def test_checkout_locks_and_refreshes_subscription_before_quote(monkeypatch):
     db.scalar = scalar
     monkeypatch.setattr(
         capacity_commerce,
-        "create_momo_checkout",
+        "create_vnpay_checkout",
         lambda *a, **kw: {"checkout_url": "https://example.test/pay", "expires_at": NOW},
     )
-    service(db).checkout_slots("org", 2, "MOMO", "key", **fields)
+    service(db).checkout_slots("org", 2, "VNPAY", "key", **fields)
     assert len(calls) == 3
     assert calls[0]._for_update_arg is not None
     assert calls[0].get_execution_options().get("populate_existing") is True
@@ -358,8 +368,8 @@ def test_late_provider_error_does_not_undo_early_callback(monkeypatch):
         settle(db)
         raise ProviderError("PAYMENT_PROVIDER_UNAVAILABLE", 503)
 
-    monkeypatch.setattr(capacity_commerce, "create_momo_checkout", early_callback)
-    result = service(db).checkout_slots("org", 2, "MOMO", "key", **quote_fields(db))
+    monkeypatch.setattr(capacity_commerce, "create_vnpay_checkout", early_callback)
+    result = service(db).checkout_slots("org", 2, "VNPAY", "key", **quote_fields(db))
     assert result["state"] == "PAID" and db.subscription.addon_slots == 4
 
 
@@ -408,7 +418,7 @@ def test_paid_callback_after_canceled_invoice_applies_once(monkeypatch):
         for r in db.rows
         if isinstance(r, SubscriptionEventModel) and r.kind == "CAPACITY_PAYMENT_CONFIRMED"
     )
-    assert confirmed.actor_ref == "provider:momo"
+    assert confirmed.actor_ref == "provider:vnpay"
 
 
 def test_confirmed_quote_is_charged_and_replayed_after_expiry(monkeypatch):
@@ -417,20 +427,20 @@ def test_confirmed_quote_is_charged_and_replayed_after_expiry(monkeypatch):
     calls = []
     monkeypatch.setattr(
         capacity_commerce,
-        "create_momo_checkout",
+        "create_vnpay_checkout",
         lambda *a, **kw: (
             calls.append(kw) or {"checkout_url": "https://example.test/pay", "expires_at": NOW}
         ),
     )
     result = service(db, NOW + timedelta(minutes=4)).checkout_slots(
-        "org", 2, "MOMO", "key", **fields
+        "org", 2, "VNPAY", "key", **fields
     )
     assert result["amount_vnd"] == fields["expected_amount_vnd"] == calls[0]["amount_vnd"]
     event = next(r for r in db.rows if isinstance(r, SubscriptionEventModel))
     assert event.payload["quoted_at"] == NOW.isoformat()
     assert event.payload["confirmed_at"] == (NOW + timedelta(minutes=4)).isoformat()
     assert (
-        service(db, NOW + timedelta(minutes=10)).checkout_slots("org", 2, "MOMO", "key", **fields)
+        service(db, NOW + timedelta(minutes=10)).checkout_slots("org", 2, "VNPAY", "key", **fields)
         == result
     )
     assert len(calls) == 1
@@ -454,10 +464,10 @@ def test_changed_quote_refused_without_side_effects(monkeypatch, change):
     else:
         fields["price_id"] = "other"
     monkeypatch.setattr(
-        capacity_commerce, "create_momo_checkout", lambda *a, **kw: pytest.fail("provider called")
+        capacity_commerce, "create_vnpay_checkout", lambda *a, **kw: pytest.fail("provider called")
     )
     with pytest.raises(AdminError, match="CAPACITY_QUOTE_CHANGED"):
-        service(db, now).checkout_slots("org", 2, "MOMO", "key", **fields)
+        service(db, now).checkout_slots("org", 2, "VNPAY", "key", **fields)
     assert not any(
         isinstance(
             r,
@@ -479,7 +489,7 @@ def test_checkout_schema_requires_aware_quote_and_rejects_extra_fields():
 
     valid = dict(
         addon_slots=1,
-        provider="MOMO",
+        provider="VNPAY",
         expected_amount_vnd=1000,
         price_id="price",
         period_end=NOW,

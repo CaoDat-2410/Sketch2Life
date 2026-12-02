@@ -590,15 +590,11 @@ def runtime_settings(svc=Depends(service)):
     def execute():
         svc.identity()
         settings = get_settings()
-        momo_ready = settings.momo_payment_configured
-        vnpay_ready = settings.vnpay_payment_configured
+        vnpay_enabled = settings.billing_real_payments_enabled and settings.vnpay_payment_configured
         return {
             "environment": settings.env,
-            "real_payments_enabled": settings.billing_real_payments_enabled
-            and (momo_ready or vnpay_ready),
-            "momo_checkout_enabled": settings.billing_real_payments_enabled and momo_ready,
-            "momo_sandbox_enabled": settings.momo_sandbox_enabled,
-            "vnpay_checkout_enabled": settings.billing_real_payments_enabled and vnpay_ready,
+            "real_payments_enabled": vnpay_enabled,
+            "vnpay_checkout_enabled": vnpay_enabled,
             "vnpay_sandbox_enabled": settings.vnpay_sandbox_enabled,
             "monthly_auto_renew_enabled": False,
             "billing_sandbox_enabled": settings.env in {"local", "test"}

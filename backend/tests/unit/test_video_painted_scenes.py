@@ -93,24 +93,40 @@ def test_a_scene_gets_its_background_and_its_cut_props() -> None:
     ]
 
 
-def test_a_rejected_picture_is_painted_again_with_another_seed() -> None:
+def test_a_rejected_prop_is_painted_again_with_another_seed() -> None:
+    painter = Painter()
+
+    pictures = made(painter, Check({"prop": 1}))
+
+    assert len(pictures.props) == 1 and len(painter.batches) == 2
+    first, second = painter.batches[0][1], painter.batches[1][0]
+    assert [item.kind for item in painter.batches[1]] == ["prop"]
+    assert first.seed != second.seed and first.text == second.text
+
+
+def test_a_background_with_no_accepted_alternative_does_not_retry() -> None:
     painter = Painter()
 
     pictures = made(painter, Check({"background": 1}))
 
-    assert pictures.background is not None and len(painter.batches) == 2
-    first, second = painter.batches[0][0], painter.batches[1][0]
-    assert [item.kind for item in painter.batches[1]] == ["background"]
-    assert first.seed != second.seed and first.text == second.text
-
-
-def test_after_three_tries_the_scene_goes_without_that_picture() -> None:
-    painter = Painter()
-
-    pictures = made(painter, Check({"background": 3}))
-
     assert pictures.background is None and len(pictures.props) == 1
-    assert len(painter.batches) == 3
+    assert len(painter.batches) == 1
+
+
+def test_a_refused_closing_background_reuses_accepted_paint_without_retrying() -> None:
+    class RefusesTheCove(Check):
+        def check_picture(self, picture, kind, asked):
+            return ("OFF_REQUEST",) if "cove" in asked else super().check_picture(picture, kind, asked)
+
+    painter = Painter()
+    studio = PictureStudio(painter, RefusesTheCove())
+    accepted, refused = studio.scenes([
+        ("d" * 64, DIRECTION, "day"),
+        ("d" * 64, {"background_en": "An underwater cove."}, "evening"),
+    ])
+
+    assert len(painter.batches) == 1
+    assert accepted.background is not None and refused.background is accepted.background
 
 
 @pytest.mark.parametrize(
@@ -474,3 +490,32 @@ def test_every_scene_of_the_longest_video_is_prepared_at_once() -> None:
     from sketch2life.application.video_pipeline.age_profile import MAX_SCENES
 
     assert LayersScenePreparation(studio=PictureStudio(Painter(), Check())).parallel >= MAX_SCENES
+
+
+def test_picture_check_failure_stops_other_checks_and_rejected_prop_retries():
+    class FailingSecond(Check):
+        def check_picture(self, picture, kind, asked):
+            self.seen.append((kind, asked))
+            if len(self.seen) == 1:
+                return ("OFF_REQUEST",)
+            raise VideoPipelineError("VIDEO_PICTURE_CHECK_FAILED")
+
+    painter, check = Painter(), FailingSecond()
+    direction = {"background_en": "A sunny garden.", "props": [
+        {"name_en": "red flower", "side": "left", "size": "large"},
+        {"name_en": "blue flower", "side": "right", "size": "large"},
+    ]}
+    PictureStudio(painter, check).scene("d" * 64, direction, "day")
+    assert len(check.seen) == 2
+    assert len(painter.batches) == 1
+
+
+def test_failed_part_reader_does_not_start_painter_or_picture_check_for_batch():
+    from dataclasses import replace
+
+    reader, painter, check = Reader(error=True), Painter(), Check()
+    preparation = LayersScenePreparation(reader=reader, studio=PictureStudio(painter, check))
+    result = preparation.prepare_many([replace(job(), direction=DIRECTION)])
+    assert result[0].background == "SET"
+    assert len(reader.crops) == 1
+    assert painter.batches == [] and check.seen == []

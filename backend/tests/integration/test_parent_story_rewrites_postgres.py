@@ -63,6 +63,7 @@ from sketch2life.infrastructure.story_run_lite import tables as story_tables
 from sketch2life.infrastructure.uploads.resolvers import parent_scope_ref
 from sketch2life.interfaces.http.app import create_app
 from sketch2life.interfaces.http.be1_runtime import get_verified_adult
+from tests.integration.parent_activity_fixture import append_activity_selection
 from tests.unit.test_story_output import valid_story
 
 ISSUER = "synthetic-t2d-issuer"
@@ -398,6 +399,11 @@ def cancel(api: RewriteApi, owner: str, run_id: str) -> Any:
 def first_story(api: RewriteApi, owner: str, run_id: str, *, key: str | None = None) -> None:
     """Confirm the subject, then make the first story the way the legacy route does."""
     assert subject_route(api, owner, run_id).status_code == 202
+    with api.sessions().begin() as db:
+        append_activity_selection(
+            db, principal_of(owner), run_id, key=uuid4().hex, selection_no=1,
+            created_at=datetime.now(UTC),
+        )
     with api.sessions()() as db:
         repository = SqlParentStoryRunRepository(db)
         reservation = repository.reserve_story_revision(
@@ -431,101 +437,6 @@ def story_run(api: RewriteApi, owner: str | None = None, *, hold_slot: bool = Tr
     return seeded.run_id
 
 
-def _append_activity_selection(
-    db: Any,
-    owner: str,
-    run_id: str,
-    *,
-    key: str,
-    selection_no: int,
-    created_at: datetime,
-    activity_snapshot: dict[str, Any] | None = None,
-    activity_snapshot_sha256: str | None = None,
-) -> tuple[int, dict[str, Any]]:
-    principal = principal_of(owner)
-    actor_scope_ref = parent_scope_ref(principal)
-    activity_ref = {
-        "lesson_id": str(uuid4()),
-        "version_id": str(uuid4()),
-        "content_sha256": "f" * 64,
-        "activity_index": 0,
-    }
-    snapshot = activity_snapshot or {
-        "schema": "sketch2life.parent-activity-pin.v1",
-        "activity_ref": activity_ref,
-        "title": "Synthetic plant activity",
-        "objective": "Notice leaves",
-        "materials_text": "",
-        "preparation_text": "",
-        "instructions_text": "Look closely",
-        "observation_notes": "",
-        "safety_notes": "Adult supervision",
-        "activity_kind": "outdoor",
-        "source": "PUBLIC",
-        "lesson_title": "Synthetic lesson",
-        "lesson_topic": "Synthetic topic",
-        "selected_at": created_at.isoformat(),
-    }
-    if activity_snapshot is not None:
-        activity_ref = dict(activity_snapshot["activity_ref"])
-    run = db.execute(
-        select(story_tables.story_runs).where(story_tables.story_runs.c.run_id == run_id)
-    ).mappings().one()
-    expected_revision = int(run["revision"])
-    receipt_id = str(uuid4())
-    new_version = int(run["version"]) + 1
-    key_hash = sha(key.encode("utf-8"))
-    fingerprint = _sha256_json(
-        {"expected_revision": expected_revision, "activity_ref": activity_ref}
-    )
-    db.execute(
-        story_tables.story_command_receipts.insert().values(
-            receipt_id=receipt_id,
-            actor_scope_kind="PARENT_ACCOUNT",
-            actor_scope_ref=actor_scope_ref,
-            operation="SELECT_ACTIVITY",
-            idempotency_scope_kind="STORY_RUN",
-            idempotency_scope_ref=run_id,
-            idempotency_key_sha256=key_hash,
-            request_fingerprint_sha256=fingerprint,
-            state="FINAL",
-            response_status=200,
-            response_resource_version=new_version,
-            response_body={
-                "selection_no": selection_no,
-                "activity_ref": activity_ref,
-                "understanding_revision": 1,
-            },
-            resource_ref=run_id,
-            resource_version=new_version,
-            state_version=1,
-            created_at=created_at,
-            finalized_at=created_at,
-        )
-    )
-    db.execute(
-        story_tables.activity_selections.insert().values(
-            selection_id=str(uuid4()),
-            run_id=run_id,
-            selection_no=selection_no,
-            target_understanding_revision=1,
-            source_kind="LESSON_ACTIVITY",
-            lesson_id=activity_ref["lesson_id"],
-            version_id=activity_ref["version_id"],
-            content_sha256=activity_ref["content_sha256"],
-            activity_index=activity_ref["activity_index"],
-            activity_snapshot=snapshot,
-            activity_snapshot_sha256=(
-                activity_snapshot_sha256 or _sha256_json(snapshot)
-            ),
-            command_receipt_id=receipt_id,
-            actor_scope_kind="PARENT_ACCOUNT",
-            actor_scope_ref=actor_scope_ref,
-            created_at=created_at,
-        )
-    )
-    return expected_revision, activity_ref
-
 
 def seed_failed_first_story(
     api: RewriteApi,
@@ -545,9 +456,9 @@ def seed_failed_first_story(
     selection_time = now - timedelta(seconds=2)
     old_selection_key = f"first-story-selection-{uuid4().hex}"
     with api.sessions().begin() as db:
-        selection_expected_revision, activity_ref = _append_activity_selection(
+        selection_expected_revision, activity_ref = append_activity_selection(
             db,
-            owner,
+            principal_of(owner),
             seeded.run_id,
             key=old_selection_key,
             selection_no=1,
@@ -724,7 +635,6 @@ def test_the_worker_gets_the_constant_instruction_and_the_hint_only_as_data(
     with_hint, without_hint = api.generator.inputs
     for worker_input in (with_hint, without_hint):
         assert worker_input["rewrite_instruction"] == REWRITE_NEUTRAL_INSTRUCTION_V1
-        assert worker_input["rewrite_instruction_version"] == "rewrite-neutral.v1"
         assert worker_input["confirmed_subject"] == SUBJECT
         assert worker_input["adult_confirmed_idea"] == TYPED
         assert worker_input["child_age_months"] == 60
@@ -1288,9 +1198,9 @@ def test_stale_first_story_generation_inputs_refuse_recovery(
                 snapshot_hash = _sha256_json(snapshot)
             elif stale_field == "activity_hash":
                 snapshot_hash = "e" * 64
-            _append_activity_selection(
+            append_activity_selection(
                 db,
-                api.parent,
+                principal_of(api.parent),
                 seeded.run_id,
                 key=f"stale-selection-{uuid4().hex}",
                 selection_no=2,
@@ -1483,7 +1393,10 @@ def test_a_plain_confirmation_is_202_and_moves_to_preparation_review(api: Rewrit
     assert projected["candidate"]["decision"] == "CONFIRMED_BY_ADULT"
     assert projected["candidate"]["candidate_subject"] == SUBJECT
     # Confirmation is a separate review record; it does not rewrite the immutable VLM snapshot.
-    assert understanding_rows(api, seeded.run_id)[0]["result_snapshot"]["result"]["decision"] == "REVIEW_REQUIRED"
+    assert (
+        understanding_rows(api, seeded.run_id)[0]["result_snapshot"]["result"]["decision"]
+        == "REVIEW_REQUIRED"
+    )
     assert api.analyzer.calls == []
     (receipt,) = receipt_rows(api, seeded.run_id, "CONFIRM_SUBJECT")
     assert receipt["response_status"] == 202

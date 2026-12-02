@@ -34,6 +34,5 @@ QUOTA_OPERATIONS = frozenset({
     ("post", "/api/be1/v1/organizations/{organization_id}/video-quota/allocations"),
     ("post", "/api/be1/v1/organizations/{organization_id}/video-quota/allocations/reclaim"),
     ("get", "/api/be1/v1/organizations/{organization_id}/video-quota/me"),
-    ("post", "/api/payment-callbacks/v1/momo/ipn"),
     ("get", "/api/payment-callbacks/v1/vnpay/ipn"),
 })

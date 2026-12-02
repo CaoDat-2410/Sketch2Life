@@ -12,8 +12,7 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 END = START + timedelta(days=30)
 SETTINGS = SimpleNamespace(
     billing_real_payments_enabled=True,
-    momo_payment_configured=True,
-    vnpay_payment_configured=False,
+    vnpay_payment_configured=True,
 )
 
 
@@ -44,8 +43,7 @@ def test_quote_uses_pinned_price_and_half_up_proration():
     assert result["remaining_time_ratio"] == "0.5"
     assert result["resulting_capacity"] == 14
     assert result["period_end"] == END.isoformat()
-    assert result["momo_checkout_enabled"] is True
-    assert result["vnpay_checkout_enabled"] is False
+    assert result["vnpay_checkout_enabled"] is True
     assert result["synthetic_sandbox_price"] is True
 
 

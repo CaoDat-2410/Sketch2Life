@@ -15,7 +15,6 @@ from sketch2life.domain.billing_capacity import prorated_vnd
 from sketch2life.domain.platform_admin import AdminError
 from sketch2life.infrastructure.billing.providers import (
     ProviderError,
-    create_momo_checkout,
     create_vnpay_checkout,
     vnpay_order_info,
 )
@@ -95,7 +94,6 @@ def capacity_quote(
         "amount_vnd": amount,
         "formula": "quantity × slot price × remaining time / period duration; VND half-up",
         "quoted_at": instant.isoformat(),
-        "momo_checkout_enabled": bool(enabled and settings.momo_payment_configured),
         "vnpay_checkout_enabled": bool(enabled and settings.vnpay_payment_configured),
         "synthetic_sandbox_price": True,
     }
@@ -115,6 +113,9 @@ class CapacityCommerceService(QuotaCommerceService):
         quoted_at: datetime,
         client_ip: str = "127.0.0.1",
     ) -> dict[str, Any]:
+        if provider != "VNPAY":
+            raise AdminError("PAYMENT_PROVIDER_NOT_AVAILABLE", 503)
+
         payload = {
             "organization_id": organization_id,
             "addon_slots": addon_slots,
@@ -171,9 +172,7 @@ class CapacityCommerceService(QuotaCommerceService):
                 or expected_amount_vnd != amount
             ):
                 raise AdminError("CAPACITY_QUOTE_CHANGED", 409)
-            if provider == "MOMO" and not 1_000 <= amount <= 50_000_000:
-                raise AdminError("MOMO_AMOUNT_OUT_OF_RANGE", 422)
-            if provider == "VNPAY" and not 1 <= amount <= 999_999_999:
+            if not 1 <= amount <= 999_999_999:
                 raise AdminError("VNPAY_AMOUNT_OUT_OF_RANGE", 422)
             open_attempt = self.db.scalar(
                 select(BillingPaymentAttemptModel)
@@ -185,6 +184,7 @@ class CapacityCommerceService(QuotaCommerceService):
                     BillingInvoiceModel.owner_kind == "ORGANIZATION",
                     BillingInvoiceModel.owner_ref == organization_id,
                     BillingInvoiceModel.state == "PENDING",
+                    BillingPaymentAttemptModel.provider == "VNPAY",
                     capacity_invoice_filter(),
                     BillingPaymentAttemptModel.state.in_(("REQUESTING", "OPEN", "UNKNOWN")),
                 )
@@ -207,22 +207,18 @@ class CapacityCommerceService(QuotaCommerceService):
                 revision=1,
             )
             order_ref = "S2L" + uuid4().hex
-            order_info = vnpay_order_info(order_ref) if provider == "VNPAY" else None
-            request_ref = str(uuid4()) if provider == "MOMO" else None
+            order_info = vnpay_order_info(order_ref)
             checkout_now = self.clock()
             if checkout_now.tzinfo is None:
                 checkout_now = checkout_now.replace(tzinfo=UTC)
-            transaction_date = (
-                checkout_now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%Y%m%d%H%M%S")
-                if provider == "VNPAY"
-                else None
+            transaction_date = checkout_now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime(
+                "%Y%m%d%H%M%S"
             )
             attempt = BillingPaymentAttemptModel(
                 attempt_id=str(uuid4()),
                 invoice_id=invoice_id,
                 provider=provider,
                 provider_order_ref=order_ref,
-                provider_request_ref=request_ref,
                 provider_transaction_date=transaction_date,
                 provider_order_info=order_info,
                 state="REQUESTING",
@@ -259,29 +255,19 @@ class CapacityCommerceService(QuotaCommerceService):
             self.db.add(receipt)
             self.db.commit()
             try:
-                if provider == "MOMO":
-                    checkout = create_momo_checkout(
-                        self.settings,
-                        invoice_id=invoice_id,
-                        amount_vnd=amount,
-                        order_ref=order_ref,
-                        request_id=cast(str, request_ref),
-                    )
-                else:
-                    checkout = create_vnpay_checkout(
-                        self.settings,
-                        invoice_id=invoice_id,
-                        amount_vnd=amount,
-                        order_ref=order_ref,
-                        order_info=cast(str, order_info),
-                        client_ip=client_ip,
-                        transaction_date=cast(str, transaction_date),
-                    )
+                checkout = create_vnpay_checkout(
+                    self.settings,
+                    invoice_id=invoice_id,
+                    amount_vnd=amount,
+                    order_ref=order_ref,
+                    order_info=order_info,
+                    client_ip=client_ip,
+                    transaction_date=transaction_date,
+                )
             except ProviderError as exc:
                 uncertain = exc.code in {
                     "PAYMENT_PROVIDER_UNAVAILABLE",
                     "PAYMENT_PROVIDER_INVALID_RESPONSE",
-                    "MOMO_RESPONSE_SIGNATURE_INVALID",
                 }
                 # A provider callback can race the checkout response. Re-read under
                 # row locks so a verified settlement is never downgraded to UNKNOWN

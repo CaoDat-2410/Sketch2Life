@@ -826,12 +826,47 @@ def test_a_database_failure_on_a_read_is_a_503_with_a_rollback_too() -> None:
     assert session.rolled_back
 
 
+def test_teacher_direction_with_private_data_blocks_before_the_story_is_reserved() -> None:
+    def probe(_p: Any, _r: Any, _u: Any) -> Any:
+        understanding, input_row, idea, features = _basis(_pin())
+        input_row["context_snapshot"]["teacher_direction"] = "Học lớp Mầm 2 trường Hoa Sen."
+        return understanding, input_row, idea, features
+
+    session = _teacher_session()
+    with pytest.raises(ParentStoryRunError) as error:
+        _starter(session, probe=probe, teacher=True).start_if_ready(RUN_ID, PRINCIPAL, NOW)
+
+    assert error.value.code == "STORY_INPUT_PRIVATE_DATA"
+    assert session.writes == []
+    assert session.rolled_back
+
+
+def test_private_selected_profile_text_keeps_the_run_at_preparation_review() -> None:
+    def probe(_p: Any, _r: Any, _u: Any) -> Any:
+        understanding, input_row, idea, features = _basis()
+        input_row["context_snapshot"]["selected_entries"] = [
+            {"kind": "OBSERVATION", "text": "Bé Lan ở số 12 đường Lê Lợi."},
+        ]
+        return understanding, input_row, idea, features
+
+    session = _Session()
+    with pytest.raises(ParentStoryRunError) as error:
+        _starter(session, probe=probe).start_if_ready(RUN_ID, PRINCIPAL, NOW)
+
+    assert error.value.code == "STORY_INPUT_PRIVATE_DATA"
+    assert session.writes == []
+    assert session.rolled_back
+
+
 def test_a_teacher_context_with_no_direction_still_uses_the_pinned_activity() -> None:
     """A run can lack direction text and still use its independently pinned plan activity."""
 
     def probe(_p: Any, _r: Any, _u: Any) -> Any:
         understanding, input_row, idea, features = _basis(_pin())
-        input_row["context_snapshot"] = {"age_months": 60}
+        input_row["context_snapshot"] = {
+            "age_months": 60, "teacher_direction": "",
+            "activity_title": "Quan sát lá", "objectives": ["Nhận biết màu"],
+        }
         return understanding, input_row, idea, features
 
     session = _teacher_session()
@@ -883,7 +918,9 @@ def test_parent_context_stays_outside_the_dev_story_worker_shape() -> None:
     assert empty is not None and "context_entries" not in empty.worker_input
 
 
-def test_teacher_first_story_passes_lesson_notes_to_story_and_director(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_teacher_first_story_passes_lesson_notes_to_story_and_director(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _learning_switched_on(monkeypatch)
     monkeypatch.setattr(story_first_start, "pinned_lesson_notes", lambda *_: "Fish swim.")
     reservation = _teacher_starter(_teacher_session()).start_if_ready(RUN_ID, PRINCIPAL, NOW)

@@ -71,7 +71,6 @@ _SANDBOX_SETTINGS = SimpleNamespace(
     env="test",
     billing_sandbox_enabled=True,
     billing_real_payments_enabled=False,
-    momo_payment_configured=False,
     vnpay_payment_configured=False,
     video_quota_included_units_parent=s13_system_demo_data.PARENT_QUOTA_UNITS,
     video_quota_included_units_organization=s13_system_demo_data.ORGANIZATION_QUOTA_UNITS,

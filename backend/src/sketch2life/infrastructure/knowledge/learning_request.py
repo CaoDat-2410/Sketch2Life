@@ -66,12 +66,12 @@ def build_learning_request(
         except KnowledgeCardError:
             facts = []  # a card that cannot serve this child never blocks the story
     return {
-        **({"direction": True} if pipeline else {}),
+        **({"direction": True, "plot": True} if pipeline else {}),
         "schema_version": REQUEST_SCHEMA,
-        "scene_count": band.scene_count,
+        "scene_count": 5 if pipeline else band.scene_count,
         "scene_seconds": band.scene_seconds,
         "max_words": band.max_words,
-        "fact_count": fact_count,
+        "fact_count": min(fact_count, 5) if pipeline else fact_count,
         "facts": facts,
         "fact_source": source,
         "motion_hints": motion,

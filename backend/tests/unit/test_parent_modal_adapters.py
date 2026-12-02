@@ -51,8 +51,11 @@ class _Storage:
 
 
 class _DrawingClient:
-    def __init__(self, *, failure: Exception | None = None) -> None:
+    def __init__(
+        self, *, failure: Exception | None = None, fields: dict[str, object] | None = None
+    ) -> None:
         self.failure = failure
+        self.fields = fields or {}
         self.calls = 0
 
     def invoke(self, prepared: object) -> ModalFunctionResult:
@@ -73,6 +76,10 @@ class _DrawingClient:
                 "visible_features": ["hai cặp cánh", "thân nhỏ"],
                 "confidence": 0.91,
                 "adult_confirmation_required": True,
+                "is_drawing": True,
+                "has_text": False,
+                "text": "",
+                **self.fields,
             },
         }
         return ModalFunctionResult(
@@ -181,7 +188,13 @@ def test_drawing_adapter_preserves_terminal_vs_unknown_outcomes(
 def test_story_adapter_keeps_model_provenance_and_hides_staging() -> None:
     client = _StoryClient()
     generator = ModalParentStoryGenerator(client=client)  # type: ignore[arg-type]
-    result = generator.generate({"confirmed_subject": "con bướm"})
+    result = generator.generate(
+        {
+            "schema_version": "sketch2life.story-generation-input.v3",
+            "role": "PARENT",
+            "confirmed_subject": "con bướm",
+        }
+    )
 
     assert client.calls == 1
     assert result.call_id == "fc-test-story"
@@ -206,4 +219,39 @@ def test_story_adapter_preserves_terminal_vs_unknown_outcomes(
     generator = ModalParentStoryGenerator(client=_StoryClient(failure=modal_error))  # type: ignore[arg-type]
 
     with pytest.raises(expected):
-        generator.generate({"confirmed_subject": "con bướm"})
+        generator.generate(
+            {
+                "schema_version": "sketch2life.story-generation-input.v3",
+                "role": "PARENT",
+                "confirmed_subject": "con bướm",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"is_drawing": False, "visible_features": []}, "DRAWING_NOT_A_DRAWING"),
+        ({"has_text": True, "text": "lop 2", "candidate_subject": ""}, "DRAWING_PERSONAL_DATA"),
+        ({"has_text": "no"}, "DRAWING_ANALYSIS_FAILED"),
+    ],
+)
+def test_drawing_adapter_applies_the_input_check(fields: dict[str, object], code: str) -> None:
+    drawing = _png()
+    analyzer = ModalParentDrawingAnalyzer(
+        _Storage(drawing),
+        client=_DrawingClient(fields=fields),  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(DrawingAnalysisFailure) as failure:
+        analyzer.analyze(
+            DrawingAnalysisRequest(
+                run_id="run-1",
+                input_revision=1,
+                derived_asset_ref="normalized/drawing.png",
+                derived_sha256=hashlib.sha256(drawing).hexdigest(),
+                derived_size_bytes=len(drawing),
+            )
+        )
+
+    assert failure.value.code == code
