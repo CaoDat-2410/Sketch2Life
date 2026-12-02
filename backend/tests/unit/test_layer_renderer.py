@@ -149,9 +149,9 @@ def test_every_template_draws_and_no_label_covers_what_is_taught(event: Event) -
     shown = list(renderer.frames(_scene(event)))
 
     if event.template == "name":
-        assert shown[12].tobytes() != plain[12].tobytes()  # the name ring is visible
-        assert shown[-8].tobytes() == plain[-8].tobytes()  # ring has gone; no name label
-        assert renderer.report.rings > 0 and renderer.report.labels == 0
+        assert all(ImageChops.difference(a, b).getbbox() is None
+                   for a, b in zip(shown, plain, strict=True))
+        assert renderer.report.rings == renderer.report.labels == 0
     else:
         assert shown[-8].tobytes() != plain[-8].tobytes()
         assert renderer.report.labels > 0
@@ -213,13 +213,9 @@ def test_a_taught_part_keeps_its_halo_ring_and_label(monkeypatch) -> None:
     assert renderer.report.labels == renderer.report.frames
 
 
-@pytest.mark.parametrize(
-    "event",
-    [_event("name", end=8_000), _event("part", label="chân", boxes=LEGS, end=8_000)],
-    ids=lambda event: event.template,
-)
-def test_a_ring_goes_after_two_seconds_however_long_the_fact_is_shown(event: Event) -> None:
+def test_a_part_ring_goes_after_two_seconds() -> None:
     renderer = _renderer()
+    event = _event("part", label="chân", boxes=LEGS, end=8_000)
 
     list(renderer.frames(_scene(event, duration=8_000)))
 
@@ -236,12 +232,14 @@ def test_a_picture_that_could_not_be_shown_draws_no_ring_around_the_whole_subjec
 
 
 @pytest.mark.parametrize("box", [LEGS[0], LEGS[3], EARS[0]], ids=["left", "right", "top"])
-def test_the_camera_moves_in_without_cutting_the_subject(box) -> None:
+def test_teaching_a_part_keeps_the_subject_at_its_original_scale(box) -> None:
     renderer = _renderer()
 
     list(renderer.frames(_scene(_event("part", label="chân", boxes=(box,)))))
 
-    assert renderer.report.zoom > 1.0 and renderer.report.cut_by_camera == 0
+    assert renderer.report.zoom == 1.0 and renderer.report.outside_frame == 0
+    assert len({(right - left, bottom - top)
+                for left, top, right, bottom in renderer.report.subject_boxes}) == 1
 
 
 @pytest.mark.parametrize("boxes", [LEGS, EARS + ((0.2, 0.0, 0.4, 0.2),)], ids=["below", "above"])
@@ -303,3 +301,156 @@ def test_frames_become_an_mp4_of_the_scene_length(tmp_path: Path) -> None:
     frames, seconds = imageio_ffmpeg.count_frames_and_secs(str(target))
 
     assert frames == 24 and seconds == pytest.approx(2.0, abs=0.1)
+
+
+def test_unmasked_dog_ear_and_nose_labels_track_the_head_above_subtitles(monkeypatch):
+    from sketch2life.domain.layer_stage import Stage
+    from sketch2life.infrastructure.story_video.layers.setting import setting_for
+
+    pointers, pills = [], []
+    draw_line = ImageDraw.ImageDraw.line
+    draw_pill = ImageDraw.ImageDraw.rounded_rectangle
+
+    def record_pointer(draw, xy, *args, **kwargs):
+        if kwargs.get("fill") == (214, 100, 0) and len(xy) == 2:
+            pointers.append(xy)
+        return draw_line(draw, xy, *args, **kwargs)
+
+    def record_pill(draw, xy, *args, **kwargs):
+        if kwargs.get("outline") == (255, 188, 0):
+            pills.append(xy)
+        return draw_pill(draw, xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "line", record_pointer)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rounded_rectangle", record_pill)
+
+    for facing in ("left", "right"):
+        for part, action, count in (("tai", "cross", 2), ("mũi", "bob", 0)):
+            pointers.clear()
+            pills.clear()
+            renderer = _renderer(facing=facing, masks=(), family="legs")
+            setting = setting_for(Stage("garden", action=action), 1, renderer.size,
+                                  key="dog", facing=facing)
+            event = _event("count" if count else "part", label=part, count=count)
+            for _ in renderer.frames(_scene(event), setting):
+                pass
+
+            boxes = renderer.report.subject_boxes
+            assert len(set(boxes)) > 1
+            assert len(pointers) == len(pills) == len(boxes)
+            for (left, top, right, bottom), (start, end), (x0, y0, x1, y1) in zip(
+                boxes, pointers, pills, strict=True
+            ):
+                wide, tall = right - left, bottom - top
+                from_front = (end[0] - left if facing == "left" else right - end[0]) / wide
+                if part == "tai":
+                    assert 0.08 < from_front < 0.30
+                    assert top <= end[1] <= top + 0.15 * tall
+                    assert y1 <= top + 1
+                else:
+                    assert 0.0 <= from_front <= 0.5
+                    assert top <= end[1] <= top + 0.65 * tall
+                assert 0 <= x0 < x1 <= renderer.size[0]
+                assert 0 <= y0 < y1 <= renderer.size[1] * 0.78
+                assert abs(start[0] - end[0]) + abs(start[1] - end[1]) < 0.45 * tall
+
+            full_width = pills[-1][2] - pills[-1][0]
+            picture = renderer._subject
+            renderer._subject = picture.resize((picture.width // 2, picture.height // 2))
+            renderer.last_frame(_scene(event), setting)
+            assert pills[-1][2] - pills[-1][0] == pytest.approx(full_width)
+
+
+def test_stored_dog_labels_and_counts_hold_and_unlocated_ears_point_to_the_drawing(monkeypatch):
+    from sketch2life.domain.layer_beats import scene_beats
+    from sketch2life.domain.layer_scene import Subject, plan_scene
+
+    # Reuse the spoken facts from story-check-8 with a short ear clause and no ear masks.
+    legs = "Chó có bốn chân đứng thẳng."
+    ears = "Chó có hai tai cụp."
+    nose = "Chó có mũi đen."
+    facts = [
+        {"kind": "PART", "part": part, "text": text, "key_terms": [part]}
+        for part, text in (("chân", legs), ("tai", ears), ("mũi", nose))
+    ]
+    subject = Subject("chó", parts={"chân": LEGS}, countable=frozenset({"chân"}))
+    scene = plan_scene(
+        beats=scene_beats(
+            [(legs, 300, 1500), (ears, 1750, 3100), (nose, 4080, 5650)],
+            facts, visible_parts=True,
+        ),
+        subject=subject, duration_ms=6400, age_months=60, is_first=False, is_last=False,
+    )
+
+    pointers = []
+    draw_line = ImageDraw.ImageDraw.line
+
+    def record_pointer(draw, xy, *args, **kwargs):
+        if kwargs.get("fill") == (214, 100, 0) and len(xy) == 2:
+            pointers.append(xy)
+        return draw_line(draw, xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "line", record_pointer)
+    ear_event = scene.events[1]
+    renderer = _renderer()
+    renderer.last_frame(_scene(ear_event, duration=ear_event.end_ms))
+
+    assert ear_event.count == 2 and not ear_event.boxes
+    assert renderer.report.numbers_shown == [1, 2]
+    assert pointers
+    ((start_x, start_y), (end_x, end_y)), = pointers
+    left, top, right, bottom = renderer.report.subject_boxes[-1]
+    assert left <= start_x <= right
+    assert start_y < top
+    assert top <= end_y <= top + 0.15 * (bottom - top)
+    assert max(start_y, end_y) < 360 * 0.78
+    for event, sentence_end in zip(scene.events, (1500, 3100, 5650), strict=True):
+        assert event.end_ms - event.start_ms >= 2000
+        assert event.end_ms >= sentence_end
+    assert all(a.end_ms <= b.start_ms for a, b in zip(scene.events, scene.events[1:], strict=False))
+
+
+def test_first_entrance_fades_the_entire_drawing_at_once() -> None:
+    from dataclasses import replace
+
+    renderer = _renderer()
+    scene = _scene(reveal=True)
+    layer, (x, y) = renderer.rest_layer()
+    solid = layer.getchannel("A").point(lambda value: 255 if value == 255 else 0)
+    assert solid.getbbox()
+    background = renderer.still(scene, 0)
+    halfway = renderer.still(scene, 325)
+    visible = renderer.still(replace(scene, reveal=False), 325)
+    expected = Image.blend(background, visible, 0.5)
+    box = (x, y, x + layer.width, y + layer.height)
+    difference = ImageChops.difference(halfway.crop(box), expected.crop(box)).convert("L")
+    assert difference.getextrema()[1] <= 1
+    assert ImageChops.difference(background, visible).getbbox() is not None
+
+
+def test_part_label_keeps_its_side_as_a_highlight_ring_extends_above_the_subject() -> None:
+    renderer = _renderer()
+    draw = ImageDraw.Draw(Image.new("RGB", renderer.size))
+    shown = (52, 80, 360, 250)
+    for top in (62, 56):
+        tail = (268, top, 345, 162)
+        ring = (250, top - 20, 364, 184)
+        renderer._label(draw, "đuôi", tail, shown, spot=0, reserve=ring)
+
+    assert renderer.report.label_spots == [0, 0]
+    assert renderer.report.label_over_taught == 0
+
+
+def test_part_label_size_is_independent_of_subject_scale_and_above_captions(monkeypatch):
+    drawn = []
+    def capture(self, draw, text, shown_text, free, font, box, pad):
+        drawn.append((font, box, free))
+    monkeypatch.setattr(LayerRenderer, "_draw_pill", capture)
+    for scale in (0.58, 0.68, 1.0):
+        renderer = LayerRenderer(_art(), size=(1280, 720), subject_scale=scale)
+        renderer._part_pill(ImageDraw.Draw(Image.new("RGB", (1280, 720))), "body",
+                            (500, 300, 700, 550), (500, 300), 0, 0)
+    assert len({font.size for font, _, _ in drawn}) == 1
+    assert drawn[0][1][3] - drawn[0][1][1] >= 28
+    for _, _, (left, top, right, bottom) in drawn:
+        assert 0 <= left < right <= 1280 and 0 <= top < bottom <= 720 * 0.78

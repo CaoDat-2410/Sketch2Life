@@ -73,11 +73,19 @@ def test_the_request_carries_the_age_numbers_and_only_controlled_interest_tags()
 
     assert block is not None
     names = ("scene_count", "scene_seconds", "max_words", "fact_count")
-    assert tuple(block[name] for name in names) == (5, 10, 25, 5)
+    assert tuple(block[name] for name in names) == (5, 7, 23, 5)
     assert block["fact_source"] == "AI_DRAFT" and block["facts"] == []
     sent = str(block)
     assert "Minh" not in sent and "0900000000" not in sent and "tên" not in sent
     assert all(len(tag) <= 40 for tag in block["interest_tags"])
+
+
+@pytest.mark.parametrize(("age", "words"), [(36, 23), (84, 32), (114, 32)])
+def test_pipeline_requests_a_five_scene_plot_and_keeps_the_age_word_cap(age, words) -> None:
+    block = _build(pipeline=True, context={"age_months": age}, lesson_notes="Gà có mỏ.")
+
+    assert block["plot"] is True and block["direction"] is True
+    assert (block["scene_count"], block["max_words"], block["fact_source"]) == (5, words, "LESSON")
 
 
 def test_an_approved_card_gives_the_facts_motion_and_setting() -> None:

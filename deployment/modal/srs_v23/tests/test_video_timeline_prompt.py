@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -27,23 +28,29 @@ DATA = {
 def test_the_rules_are_separate_lines() -> None:
     prompt = video_timeline.system_prompt(DATA)
 
-    assert "\n\nQuy tắc về lời kể và lời thoại" in prompt
+    assert "\n\nNarration and dialogue rules" in prompt
     assert "\n- narration:" in prompt and "\n- dialogue:" in prompt
-    assert "\n\nQuy tắc về hình ảnh:" in prompt
-    assert "\n\nVí dụ định dạng" in prompt
+    assert "\n\nVisual rules:" in prompt
+    assert "\n\nFormat example" in prompt
+
+
+def test_instruction_lines_are_english_except_quoted_examples() -> None:
+    instructions = video_timeline.system_prompt(DATA).split("Format example.", 1)[0]
+    without_examples = re.sub(r"(?<!\w)'[^']*'", "", instructions)
+    assert without_examples.isascii()
 
 
 def test_the_rejected_rule_is_on_its_own_line() -> None:
     prompt = video_timeline.user_prompt({**DATA, "previous_error": "LINE_TOO_MANY_WORDS"})
 
-    assert "\nLần trước bị từ chối vì quy tắc: LINE_TOO_MANY_WORDS." in prompt
+    assert "\nThe previous output violated LINE_TOO_MANY_WORDS. Correct that issue." in prompt
 
 
 def test_the_word_limit_is_also_stated_in_characters() -> None:
     prompt = video_timeline.system_prompt(DATA)
 
-    assert "tối đa 7 từ (không quá 38 ký tự)" in prompt
-    assert "mỗi lời tối đa 3 từ (không quá 16 ký tự)" in prompt
+    assert "up to 7 words and 38 characters" in prompt
+    assert "each up to 3 words and 16 characters" in prompt
 
 
 def test_only_a_retry_samples() -> None:
@@ -63,4 +70,4 @@ def test_a_single_subject_cannot_have_an_interaction() -> None:
 
 
 def test_the_prompt_says_an_interaction_needs_two_different_subjects() -> None:
-    assert "actor và target phải là hai entity_id khác nhau" in video_timeline.system_prompt(DATA)
+    assert "actor and target must be different entity_ids" in video_timeline.system_prompt(DATA)

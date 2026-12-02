@@ -2,8 +2,9 @@
 
 A picture is used only when the painter made it, the vision check found nothing in it and, for a
 prop, it can be cut from its paper: by name when a cutter (SAM 3) is given, else, and whenever its
-mask is no good, by the colour of the paper. A rejected one is painted again with another seed;
-after the last try, or when painting or looking fails, the scene keeps what is drawn on the CPU.
+mask is no good, by the colour of the paper. A prop named by an approved code is not painted at
+all: the engine draws it (``things.prop_picture``). A rejected background can reuse an accepted
+painting from another scene of the drawing. Failed props are omitted after their retries.
 The same picture is painted and looked at once however many scenes ask for it.
 """
 
@@ -32,6 +33,7 @@ from sketch2life.infrastructure.story_video.layers.art import (
     drawn_mask,
     paper_mask,
 )
+from sketch2life.infrastructure.story_video.layers.things import prop_code, prop_picture
 
 _LOG = logging.getLogger(__name__)
 TRIES: Final = 3
@@ -41,6 +43,7 @@ _LEAST_AREA: Final = 0.01  # of the picture; a smaller named cut is a speck
 # A named cut holding less of what is drawn took only a piece (in P0a, a flower head without its
 # stem): it is not used.
 _KEPT_OF_DRAWN: Final = 0.8
+_DRAWN_TALL: Final = 360  # pixels; an approved prop code is drawn this tall and placed smaller
 
 
 @dataclass(frozen=True)
@@ -55,11 +58,16 @@ class PaintedProp:
 class ScenePictures:
     background: Image.Image | None = None  # RGB
     props: tuple[PaintedProp, ...] = ()
+    # Every prop painted for the video's other scenes: a story's goal may be shown from them.
+    reserve: tuple[PaintedProp, ...] = ()
+
+
+_PictureKey = tuple[str, str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
 class _Wanted:
-    key: tuple[str, str, str, str]  # drawing, kind, words, light
+    key: _PictureKey  # drawing, kind, words, light
     asked: str
 
     def request(self, attempt: int) -> PictureRequest:
@@ -75,6 +83,8 @@ def _wanted(
     listed = [_Wanted((drawing_sha256, "background", background, light), background)]
     for prop in direction.get("props", ()):
         name = str(prop["name_en"])
+        if prop_code(name) is not None:
+            continue  # an approved code is drawn by the engine: never painted, never missing
         # A prop is painted on white paper; the scene's light is laid on it when it is drawn.
         listed.append(_Wanted((drawing_sha256, "prop", name, "day"), name))
     return listed
@@ -148,7 +158,7 @@ class PictureStudio:
         self._checker = checker
         self._cutter = cutter
         self._lock = threading.Lock()
-        self._kept: dict[tuple, Future[Image.Image | None]] = {}
+        self._kept: dict[_PictureKey, Future[Image.Image | None]] = {}
 
     def ahead(self, drawing_sha256: str, direction: Mapping[str, Any], light: str) -> None:
         """Ask for a scene's first paintings; they are looked at when the scene is prepared."""
@@ -160,9 +170,43 @@ class PictureStudio:
     def scene(
         self, drawing_sha256: str, direction: Mapping[str, Any], light: str
     ) -> ScenePictures:
-        wanted = _wanted(drawing_sha256, direction, light)
-        mine: dict[tuple, _Wanted] = {}
-        futures: dict[tuple, Future[Image.Image | None]] = {}
+        return self.scenes([(drawing_sha256, direction, light)])[0]
+
+    def scenes(self, jobs: list[tuple[str, Mapping[str, Any], str]]) -> list[ScenePictures]:
+        wanted = [_wanted(drawing, direction, light) for drawing, direction, light in jobs]
+        pictures = self._pictures([item for group in wanted for item in group])
+        accepted = [
+            (index, group[0].key[0], picture)
+            for index, group in enumerate(wanted)
+            if (picture := pictures[group[0].key]) is not None
+        ]
+        scenes = []
+        for index, ((drawing, direction, _light), (background, *others)) in enumerate(zip(jobs, wanted, strict=True)):
+            asked = iter(others)
+            listed = []
+            for prop in direction.get("props", ()):
+                code = prop_code(str(prop["name_en"]))
+                picture = (
+                    pictures[next(asked).key] if code is None
+                    else prop_picture(code, _DRAWN_TALL)
+                )
+                if picture is not None:
+                    listed.append(
+                        PaintedProp(code or prop["name_en"], prop["side"], prop["size"], picture)
+                    )
+            props = tuple(listed)
+            scenery = pictures[background.key]
+            if scenery is None:
+                nearby = [(abs(index - position), position, picture)
+                          for position, owner, picture in accepted if owner == drawing]
+                if nearby:
+                    scenery = min(nearby, key=lambda item: item[:2])[2]
+            scenes.append(ScenePictures(scenery, props))
+        return scenes
+
+    def _pictures(self, wanted: list[_Wanted]) -> dict[_PictureKey, Image.Image | None]:
+        mine: dict[_PictureKey, _Wanted] = {}
+        futures: dict[_PictureKey, Future[Image.Image | None]] = {}
         with self._lock:
             for item in wanted:
                 future = self._kept.get(item.key)
@@ -174,14 +218,7 @@ class PictureStudio:
                 futures[item.key] = future
         if mine:
             self._make(mine, futures)
-        pictures = {key: future.result() for key, future in futures.items()}
-        background, *others = wanted
-        props = tuple(
-            PaintedProp(prop["name_en"], prop["side"], prop["size"], picture)
-            for prop, item in zip(direction.get("props", ()), others, strict=True)
-            if (picture := pictures[item.key]) is not None
-        )
-        return ScenePictures(pictures[background.key], props)
+        return {key: future.result() for key, future in futures.items()}
 
     def _masks(self, props: list[tuple[_Wanted, bytes, Image.Image]]) -> list[Any]:
         """The named cut of every accepted prop, asked for in one call; none without a cutter."""
@@ -195,13 +232,30 @@ class PictureStudio:
             return [None] * len(props)
         return list(masks) if len(masks) == len(props) else [None] * len(props)
 
+    def _check(self, pictures: list[tuple[_Wanted, bytes, Image.Image]]) -> list[tuple[str, ...] | None]:
+        if not pictures:
+            return []
+        asked = [(png, item.key[1], item.asked) for item, png, _picture in pictures]
+        batch = getattr(self._checker, "check_pictures", None)
+        groups = [asked] if batch is not None else [[item] for item in asked]
+        checked: list[tuple[str, ...] | None] = []
+        for group in groups:
+            try:
+                answers = batch(group) if batch is not None else [self._checker.check_picture(*group[0])]
+                checked.extend(answers if len(answers) == len(group) else [None] * len(group))
+            except VideoPipelineError as error:
+                _LOG.warning("layers_picture_unchecked code=%s", error.code)
+                checked.extend([None] * (len(asked) - len(checked)))
+                break
+        return checked
+
     def _make(
-        self, mine: dict[tuple, _Wanted], futures: Mapping[tuple, Future[Image.Image | None]]
+        self, mine: dict[_PictureKey, _Wanted], futures: Mapping[_PictureKey, Future[Image.Image | None]]
     ) -> None:
         """Paint and look until each of these pictures is accepted or has had every try."""
 
         waiting = list(mine.values())
-        failed: set[tuple] = set()  # not looked at to the end: asked for again next time
+        failed: set[_PictureKey] = set()  # not looked at to the end: asked for again next time
         try:
             for attempt in range(TRIES):
                 if not waiting:
@@ -214,16 +268,17 @@ class PictureStudio:
                     break
                 rejected = []
                 props: list[tuple[_Wanted, bytes, Image.Image]] = []
+                decoded = []
                 for item, png in zip(waiting, painted, strict=True):
-                    kind = item.key[1]
                     picture = _decoded(png)
-                    try:
-                        problems = (
-                            ("UNUSABLE",) if picture is None
-                            else self._checker.check_picture(png, kind, item.asked)
-                        )
-                    except VideoPipelineError as error:
-                        _LOG.warning("layers_picture_unchecked code=%s", error.code)
+                    if picture is None:
+                        rejected.append(item)
+                    else:
+                        decoded.append((item, png, picture))
+                answers = self._check(decoded)
+                for (item, png, picture), problems in zip(decoded, answers, strict=True):
+                    kind = item.key[1]
+                    if problems is None:
                         failed.add(item.key)
                         continue
                     if problems:
@@ -236,6 +291,9 @@ class PictureStudio:
                         futures[item.key].set_result(picture)
                     else:
                         props.append((item, png, picture))
+                if any(answer is None for answer in answers):
+                    failed.update(item.key for item in rejected)
+                    break
                 for (item, _png, picture), mask in zip(props, self._masks(props), strict=True):
                     cut = _cut(picture, mask)
                     if cut is None:
@@ -243,7 +301,8 @@ class PictureStudio:
                         rejected.append(item)
                     else:
                         futures[item.key].set_result(cut)
-                waiting = rejected
+                # A new background call would put the whole video back behind the painter's queue.
+                waiting = [item for item in rejected if item.key[1] == "prop"]
         finally:
             with self._lock:
                 for key in mine:

@@ -7,6 +7,7 @@ setting. The timeline still passes ``parse_timeline``, so the same text and timi
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Final
 
 from sketch2life.application.video_pipeline.age_profile import AgeBandProfile
@@ -18,6 +19,7 @@ from sketch2life.application.video_pipeline.story_timeline import (
     parse_timeline,
 )
 from sketch2life.application.video_pipeline.timeline_planner import assign_timing
+from sketch2life.domain.learning_script import fits_voice, scene_seconds_for
 
 # FEAT-094 phase 5: subjects hung in front of tree trunks when the background had nowhere to stand.
 GROUND_CLAUSE: Final = " Open flat ground in the lower third."
@@ -35,21 +37,29 @@ _ANIMAL: Final = re.compile(
 # "On paper" gave the backgrounds a white page edge, and one clip then grew a hand over the page.
 STYLE_PREFIX: Final = "Full-frame crayon illustration to every edge, waxy strokes. Empty scenery with nothing alive:"
 
-# Narration only, one adult voice (BR-24); 10 s scenes (plan 6.2). The caption rates are the age
+# Narration only, one adult voice (BR-24); scenes of up to seven seconds for the youngest band.
+# Caption rates are the age
 # bands'. The speech rate is what the voice measured in the live runs (about 16 letters a second);
 # it only plans the line windows, and the measured audio places every line (FEAT-098).
 LEARNING_PROFILES: Final = (
-    AgeBandProfile("36-71", 36, 71, 5, 10, 25, 0, 0, 3, 14.0, 18.0, 14.0),
+    AgeBandProfile("36-71", 36, 71, 5, 7, 23, 0, 0, 3, 14.0, 18.0, 14.0),
     AgeBandProfile("72-107", 72, 107, 6, 10, 32, 0, 0, 3, 14.0, 18.0, 18.0),
     AgeBandProfile("108-120", 108, 120, 7, 10, 32, 0, 0, 3, 14.0, 18.0, 18.0),
 )
 
 
-def learning_profile(age_months: int) -> AgeBandProfile:
+def learning_profile(age_months: int, *, scene_count: int | None = None) -> AgeBandProfile:
     for profile in LEARNING_PROFILES:
         if profile.min_months <= age_months <= profile.max_months:
-            return profile
+            # Five-scene plots keep the speech and caption rules of their age band.
+            return replace(profile, scene_count=5) if scene_count == 5 else profile
     raise ValueError("AGE_MONTHS_OUT_OF_RANGE")
+
+
+def profile_for_learning_source(source: VideoSource) -> AgeBandProfile:
+    scenes = (source.learning or {}).get("scenes", [])
+    directed = len(scenes) == 5 and all(scene.get("direction") for scene in scenes)
+    return learning_profile(source.age_months, scene_count=5 if directed else None)
 
 
 def _background(setting: str) -> str:
@@ -67,7 +77,7 @@ def timeline_from_learning(source: VideoSource) -> StoryTimeline:
     learning = source.learning
     if not learning:
         raise TimelineError("TIMELINE_SCRIPT_MISSING")
-    profile = learning_profile(source.age_months)
+    profile = profile_for_learning_source(source)
     subject_ids = [item.entity_id for item in source.subjects]
     main = next((item.entity_id for item in source.subjects if item.role == "main"), None)
     if main is None:
@@ -88,8 +98,14 @@ def timeline_from_learning(source: VideoSource) -> StoryTimeline:
             for scene in learning["scenes"]
         ],
     }
+    # The five-scene video of the youngest band gives each scene the length its narration needs.
+    seconds = (
+        scene_seconds_for([scene["narration"] for scene in learning["scenes"]], profile.scene_seconds)
+        if fits_voice(profile.scene_count, profile.scene_seconds)
+        else None
+    )
     return parse_timeline(
-        assign_timing(profile, draft), profile=profile, entity_ids=subject_ids, main_entity_id=main
+        assign_timing(profile, draft, seconds=seconds), profile=profile, entity_ids=subject_ids, main_entity_id=main
     )
 
 
@@ -99,5 +115,6 @@ __all__ = [
     "PLAIN_SETTING",
     "STYLE_PREFIX",
     "learning_profile",
+    "profile_for_learning_source",
     "timeline_from_learning",
 ]

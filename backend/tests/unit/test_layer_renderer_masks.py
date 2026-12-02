@@ -7,9 +7,11 @@ from PIL import ImageChops, ImageDraw
 
 from sketch2life.benchmark.part_masks.scoring_set import draw_subject, load_recipe
 from sketch2life.domain.layer_scene import Event, LayerScene
+from sketch2life.domain.layer_stage import Stage
 from sketch2life.infrastructure.story_video.layers.art import cut_subject, paper_mask
-from sketch2life.infrastructure.story_video.layers.parts import cropped
+from sketch2life.infrastructure.story_video.layers.parts import cropped, part_boxes_from_masks
 from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer
+from sketch2life.infrastructure.story_video.layers.setting import setting_for
 
 SIZE, FPS = (640, 360), 12
 
@@ -102,3 +104,123 @@ def test_masks_take_the_place_of_boxes_for_the_labels() -> None:
     list(made.frames(scene))
 
     assert made.report.rig == "ok" and made.report.rings > 0
+
+
+def test_count_badges_follow_the_stepping_legs(monkeypatch: pytest.MonkeyPatch) -> None:
+    tags = []
+    rounded_rectangle = ImageDraw.ImageDraw.rounded_rectangle
+
+    def record_tag(draw, xy, *args, **kwargs):
+        tags.append(xy)
+        return rounded_rectangle(draw, xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rounded_rectangle", record_tag)
+    art, masks = prepared("dog")
+    made = LayerRenderer(art, family="legs", masks=masks, size=SIZE, fps=FPS)
+    legs = tuple(sorted(part_boxes_from_masks(masks, (0, 0, *art.image.size))["chân"]))
+    count = Event("count", 0, 2_400, "chân", legs, 4)
+    setting = setting_for(Stage("road", action="cross"), 1, SIZE, key="count")
+    scene, _ = made._ready(LayerScene(4_000, "travel", "none", (count,)), setting)
+    changed = False
+    # All four badges are visible during the hold and fade. Afterward the report
+    # retains their last visible positions while the dog walks on.
+    for ms in (1_150, 1_350, 1_550, 1_750, 1_940, 2_025):
+        layer, x, y, corner = made._pose(scene, ms, made.report.motion_scale)
+        tags.clear()
+        made.report.number_points.clear()
+        made._frame(scene, ms, made.report.motion_scale)
+        assert list(made.report.number_points) == [1, 2, 3, 4]
+        alpha = layer.getchannel("A")
+        for index, box in enumerate(legs, 1):
+            point = made.report.number_points[index]
+            original = made._foot_point(box, corner, None)
+            changed |= abs(original[0] - point[0]) > 2
+            px, py = round(point[0] - x), round(point[1] - y)
+            assert alpha.crop((px - 5, py - 5, px + 6, py + 6)).getbbox()
+        [(left, top, right, bottom)] = tags
+        assert 0 <= left < right <= SIZE[0]
+        assert 0 <= top < bottom <= SIZE[1] * 0.78
+        assert alpha.crop((int(left - x), int(top - y), int(right - x) + 1,
+                           int(bottom - y) + 1)).getbbox() is None
+        radius = made.report.number_radius
+        for badge_x, badge_y in made.report.number_places.values():
+            assert (right < badge_x - radius or left > badge_x + radius
+                    or bottom < badge_y - radius or top > badge_y + radius)
+    assert changed
+
+
+def test_stage_travel_plants_feet_and_keeps_the_cut_continuous() -> None:
+    from test_layer_bend import BLUE, GREEN, PAPER, RED, animal, where
+
+    from sketch2life.infrastructure.story_video.layers.art import SubjectArt
+
+    sketch = animal()
+    made = LayerRenderer(
+        SubjectArt(sketch.image, paper=PAPER), family="legs", masks=sketch.parts,
+        size=SIZE, fps=24, facing="right",
+    )
+    travel = LayerScene(5_000, "travel", "none", ())
+    stage = setting_for(Stage("road", action="cross"), 1, SIZE, key="gait", facing="right")
+    scene, count = made._ready(travel, stage)
+    assert made.report.rig == "ok" and made._stage_walk is not None
+    start, walk = made._stage_walk
+    planted = {}
+    checks = 0
+    previous_corner = None
+    for frame in range(count):
+        ms = frame * 1000 / made.fps
+        seconds = (ms - start) / 1000
+        layer, x, y, corner = made._pose(scene, ms, 1.0)
+        if previous_corner is not None:
+            assert max(abs(a - b) for a, b in zip(corner, previous_corner, strict=True)) <= 5
+        previous_corner = corner
+        for leg, colour in enumerate((RED, BLUE)):
+            offset, lift = walk.foot(leg, seconds)
+            if lift > 0:
+                planted.pop(leg, None)
+                continue
+            foot = where(layer, colour)
+            _, _, _, bottom = foot.getbbox()
+            left, _, right, _ = foot.crop((0, bottom - 3, foot.width, bottom)).getbbox()
+            point = ((left + right) / 2 + x, bottom + y)
+            if leg in planted and offset == planted[leg][0]:
+                assert max(abs(a - b) for a, b in zip(point, planted[leg][1], strict=True)) <= 2
+                checks += 1
+            planted[leg] = (offset, point)
+    assert checks > 60
+
+    last, _, _, last_corner = made._pose(scene, made._last_ms(scene), 1.0)
+    end = made.end_position(scene, stage)
+    rest = setting_for(Stage("forest", action="stay"), 2, SIZE, key="gait", facing="right")
+    rest_scene, _ = made._ready(travel, rest, start_at=end)
+    first, _, _, first_corner = made._pose(rest_scene, 0, 1.0)
+    assert first_corner == last_corner
+    assert first.tobytes() == last.tobytes()
+    idle, _, _, idle_corner = made._pose(rest_scene, 800, 1.0)
+    assert idle_corner == first_corner
+    assert where(idle, GREEN).tobytes() != where(first, GREEN).tobytes()
+    assert where(idle, RED).tobytes() == where(first, RED).tobytes()
+    assert where(idle, BLUE).tobytes() == where(first, BLUE).tobytes()
+
+
+def test_filling_cutout_holes_matches_edge_connected_flood_fill() -> None:
+    from PIL import Image, ImageDraw
+
+    from sketch2life.infrastructure.story_video.layers.cutout import filled_in
+
+    mask = Image.new("L", (40, 30))
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle((0, 3, 11, 18), outline=255)
+    draw.rectangle((15, 2, 30, 24), outline=255)
+    draw.rectangle((18, 6, 24, 15), outline=255)
+    draw.point((0, 3), fill=0)  # diagonal connection still encloses the hole
+    draw.point((30, 12), fill=0)  # an edge connection opens the larger hole
+    draw.line((37, 0, 37, 20), fill=180)
+    draw.point((5, 8), fill=128)
+
+    framed = Image.new("L", (42, 32))
+    framed.paste(mask, (1, 1))
+    ImageDraw.floodfill(framed, (0, 0), 128)
+    expected = framed.crop((1, 1, 41, 31)).point(lambda pixel: 0 if pixel == 128 else 255)
+
+    assert filled_in(mask).tobytes() == expected.tobytes()

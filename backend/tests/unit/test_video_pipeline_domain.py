@@ -38,7 +38,7 @@ from sketch2life.application.video_pipeline.story_timeline import (
     TimelineError,
     parse_timeline,
 )
-from sketch2life.application.video_pipeline.video_plan import build_video_plan, nearest_model_frames
+from sketch2life.application.video_pipeline.video_plan import build_video_plan
 
 PROFILE = profile_for_age_months(48)  # 36-71: 5 scenes x 6 s
 ENTITIES = {"main", "sec-1", "sec-2"}
@@ -167,11 +167,29 @@ def test_narration_and_dialogue_share_one_voice_and_cannot_overlap() -> None:
     assert error.value.code == "SCENE_1_VOICE_OVERLAP"
 
 
-def test_clauses_split_at_punctuation_and_keep_words() -> None:
-    clauses = split_clauses("Rùa con bò ra khỏi hang, rồi nhìn quanh. Trời thật đẹp!")
+_LONG_CLAUSES = ("Rùa con bò ra khỏi hang rồi nhìn quanh,", "một chú sẻ đang đậu trên cành cao.")
 
-    assert clauses == ["Rùa con bò ra khỏi hang,", "rồi nhìn quanh.", "Trời thật đẹp!"]
+
+def test_clauses_split_at_punctuation_and_keep_words() -> None:
+    clauses = split_clauses(" ".join([*_LONG_CLAUSES, "Trời thật đẹp!"]))
+
+    assert clauses == [*_LONG_CLAUSES, "Trời thật đẹp!"]
     assert split_clauses("Chào nhé.") == ["Chào nhé."]
+    assert split_clauses("Vì mưa rơi rất to, chó Héo đứng nép bên nhà.") == [
+        "Vì mưa rơi rất to, chó Héo đứng nép bên nhà."
+    ]
+
+
+def test_short_comma_openings_stay_with_the_sentence() -> None:
+    text = "Trên đường, chó Héo dừng lại khi mưa rơi. Bên ngôi nhà, chó Héo dừng lại."
+    assert split_clauses(text) == [
+        "Trên đường, chó Héo dừng lại khi mưa rơi.",
+        "Bên ngôi nhà, chó Héo dừng lại.",
+    ]
+    line = type(_parse().scenes[0].narration)(text, 0, 5_000)
+    cues = build_cues([LineAudio(line, "narration", 0)])
+    assert [cue.text for cue in cues] == split_clauses(text)
+    assert cue_words_match_script([line], cues)
 
 
 def test_caption_wrap_is_two_short_lines() -> None:
@@ -184,12 +202,15 @@ def test_caption_wrap_is_two_short_lines() -> None:
 def test_cues_use_the_measured_clause_audio_and_match_the_script_words() -> None:
     timeline = _parse()
     narration = timeline.scenes[0].narration
-    line = type(narration)("Rùa con bò ra khỏi hang, rồi nhìn quanh.", narration.start_ms, narration.end_ms)
-    placed = LineAudio(line=line, lane="narration", placed_start_ms=narration.start_ms, clause_durations_ms=(1_600, 1_300))
+    line = type(narration)(" ".join(_LONG_CLAUSES), narration.start_ms, narration.end_ms)
+    placed = LineAudio(
+        line=line, lane="narration", placed_start_ms=narration.start_ms,
+        clause_durations_ms=(1_600, 1_300),
+    )
 
     cues = build_cues([placed])
 
-    assert [cue.text for cue in cues] == ["Rùa con bò ra khỏi hang,", "rồi nhìn quanh."]
+    assert [cue.text for cue in cues] == list(_LONG_CLAUSES)
     assert cues[0].start_ms == narration.start_ms
     assert cues[1].start_ms == narration.start_ms + 1_600 + CLAUSE_GAP_MS
     assert cue_words_match_script([line], cues)
@@ -198,7 +219,7 @@ def test_cues_use_the_measured_clause_audio_and_match_the_script_words() -> None
 def test_cues_without_audio_share_the_line_window_by_word_count() -> None:
     timeline = _parse()
     narration = timeline.scenes[0].narration
-    line = type(narration)("Rùa con bò ra khỏi hang, rồi nhìn quanh.", 1_000, 5_000)
+    line = type(narration)(" ".join(_LONG_CLAUSES), 1_000, 5_000)
 
     cues = build_cues([LineAudio(line=line, lane="narration", placed_start_ms=1_000)])
 
@@ -207,7 +228,7 @@ def test_cues_without_audio_share_the_line_window_by_word_count() -> None:
 
 
 def test_dialogue_cues_carry_the_speaker_label_once() -> None:
-    line = type(_parse().scenes[0].narration)("Chào bạn lá, hôm nay đẹp quá.", 1_000, 4_000, "rua")
+    line = type(_parse().scenes[0].narration)(" ".join(_LONG_CLAUSES), 1_000, 4_000, "rua")
 
     cues = build_cues([LineAudio(line=line, lane="dialogue", placed_start_ms=1_000)], speaker_labels={"rua": "Rùa"})
 
@@ -281,10 +302,6 @@ def test_window_fit_decisions() -> None:
     assert fit_window(6_000, 4_000).decision == "SHORTEN_TEXT"
 
 
-def test_model_frames_are_one_plus_eight_k() -> None:
-    assert [nearest_model_frames(n) for n in (144, 145, 150, 153)] == [145, 145, 153, 153]
-
-
 def test_the_video_plan_is_frame_exact_and_keeps_the_leaf_ladder() -> None:
     timeline = _parse()
     plan = build_video_plan(timeline, story_sha256="a" * 64, main_entity_id="main")
@@ -295,7 +312,6 @@ def test_the_video_plan_is_frame_exact_and_keeps_the_leaf_ladder() -> None:
     assert plan.scenes[4].ladders[0].end == 0.0
     assert {scene.seed for scene in plan.scenes} and all(0 <= scene.seed < 2**31 for scene in plan.scenes)
     assert len(plan.line_placements()) == 5
-    assert plan.scenes[0].model_frames % 8 == 1
 
 
 def test_a_cue_stays_long_enough_to_read_without_passing_the_next_cue() -> None:

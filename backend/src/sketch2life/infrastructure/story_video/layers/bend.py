@@ -16,13 +16,15 @@ from typing import Final
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from sketch2life.domain.layer_rig import STEP_SECONDS, SWING_LIMIT, Walk, facing_of
+from sketch2life.domain.layer_rig import SWING, Walk, facing_of
 from sketch2life.infrastructure.story_video.layers.cutout import (
     Colour,
+    binary,
     claim_strokes,
     clean_masks,
     components,
     fill_hidden,
+    fill_with_torso_texture,
     filled_in,
     ink_of,
     pieces_of,
@@ -31,7 +33,7 @@ from sketch2life.infrastructure.story_video.layers.cutout import (
 from sketch2life.infrastructure.story_video.layers.parts import PartMask, part_boxes_from_masks
 
 _MOVING: Final = {"legs": ("leg",), "wheels": ("wheel",), "swim": ("tail", "fin"),
-                  "wings": ("wing",)}
+                  "wings": ("wing",), "person": ("leg", "arm")}
 _SMALLEST: Final = 0.0015  # a part holds at least this share of the drawn pixels
 _LARGEST: Final = 0.6  # and at most this share of the subject
 _GROW: Final = 3  # soft stroke edges go along with their part
@@ -46,7 +48,6 @@ _OUTSIDE: Final = 0.05  # and the share of its pixels that may lie further out
 _FOOT: Final = 0.9  # below this share of a leg everything moves with the foot
 _LIFT: Final = 0.09  # how much a stepping leg shortens
 _KNEE: Final = 0.10  # how far the knee comes forward at the top of a step (share of the leg)
-_NOD: Final = math.radians(4)
 _TAIL: Final = math.radians(14)
 _FIN: Final = math.radians(10)
 _WAVE_LAG: Final = 1.6  # radians the tip is behind the root
@@ -55,6 +56,23 @@ _FLAP: Final = math.radians(15)
 _FOLD: Final = 0.3
 _WING_RISE: Final = 0.08  # how far a folding wing tip rises (share of its height)
 _WING_SECONDS: Final = 0.7
+WING_SECONDS: Final = _WING_SECONDS
+_UPSTROKE: Final = 0.62  # share of a wing beat spent rising; the stroke down is quicker
+_TIP_LAG: Final = 0.16  # share of a beat the wing tip is behind the shoulder
+_TUCK_BACK: Final = 0.30  # a flying bird's feet trail this far behind (share of the leg)
+_TUCK_UP: Final = 2.0  # and are drawn up this much (as a full step lift)
+_DANGLE: Final = 0.08
+_HEAD_SHARE: Final = 0.3  # the front of a swimmer that does not bend
+_BODY_LAG: Final = 1.4  # radians the tail end is behind the middle of the body
+BODY_WAVE: Final = 0.07  # the tail end swings by this share of the swimmer's height
+TAIL_SECONDS: Final = _TAIL_SECONDS
+_STEP_SECONDS: Final = 0.85  # one left and one right step of a person
+_ARM_SWING: Final = 0.20  # radians an arm dips and lifts with the steps
+_ARM_IDLE: Final = 0.035  # the arm that does not wave still breathes a little
+_ARM_RAISE: Final = 0.45  # radians the waving arm is raised
+_HAND_SHAKE: Final = 0.28  # radians the waving hand goes to either side
+_HAIL_SECONDS: Final = 0.5
+_LEG_CELL: Final = 4
 _STEP: Final = 16  # the size of a warped cell
 _ELSEWHERE: Final = (180, 90, 270, 45, 135, 225, 315)  # degrees
 _REACH: Final = 0.05  # how far (share of the width) an outline is followed from a leg's mask
@@ -68,7 +86,7 @@ Point = tuple[float, float]
 
 @dataclass(frozen=True, slots=True)
 class Bend:
-    kind: str  # leg, wheel, tail, fin, wing, head
+    kind: str  # leg, wheel, tail, fin, wing
     image: Image.Image  # premultiplied, cropped from the drawing
     origin: tuple[int, int]
     pivot: Point
@@ -76,6 +94,7 @@ class Bend:
     radii: tuple[float, float] = (0.0, 0.0)  # wheels
     folds: bool = False  # a wing held along an upright edge folds towards it
     height: float = 0.0
+    foreground_wing: bool = False
 
 
 def _ease(value: float) -> float:
@@ -84,11 +103,14 @@ def _ease(value: float) -> float:
 
 
 # ----------------------------------------------------------------- the movements, backwards
-def _leg(piece: Bend, across: float, lift: float, forward: float) -> Source:
+def _leg(piece: Bend, across: float, lift: float, forward: float, rise: float = 0.0) -> Source:
     """The foot ``across`` pixels further, ``lift`` (0 to 1) off the ground, the knee leading."""
 
-    level, whole = piece.pivot[1], piece.length * _FOOT
-    raised = _LIFT * lift * piece.length
+    # The cut can meet the torso below the estimated hip. Keep the upper collar
+    # fixed and start the deformation smoothly below it.
+    level = max(piece.pivot[1], piece.origin[1]) + min(6.0, 0.10 * piece.length)
+    whole = max(1.0, piece.pivot[1] + piece.length * _FOOT - level)
+    raised = _LIFT * lift * piece.length - rise
     knee = forward * _KNEE * lift * piece.length
 
     def source(x: float, y: float) -> tuple[float, float]:
@@ -97,14 +119,15 @@ def _leg(piece: Bend, across: float, lift: float, forward: float) -> Source:
             share = min(max((down - level) / whole, 0.0), 1.0)
             down = y + raised * share * share
         share = min(max((down - level) / whole, 0.0), 1.0)
-        return x - across * share - knee * math.sin(math.pi * share), down
+        started = _ease(share / 0.22)
+        return x - started * (across * share + knee * math.sin(math.pi * share)), down
 
     return source
 
 
-def _wheel(piece: Bend, angle: float) -> Source:
+def _turn(piece: Bend, angle: float) -> Source:
     cos, sin = math.cos(angle), math.sin(angle)
-    squash = piece.radii[1] / piece.radii[0]
+    squash = piece.radii[1] / piece.radii[0] if piece.kind == "wheel" else 1.0
     px, py = piece.pivot
 
     def source(x: float, y: float) -> tuple[float, float]:
@@ -124,6 +147,100 @@ def _swing(piece: Bend, degrees: float, phase: float, lag: float) -> Source:
         u, v = x - px, y - py
         share = min(math.hypot(u, v) / reach, 1.0)
         angle = degrees * _ease(share) * math.sin(phase - lag * share)
+        cos, sin = math.cos(angle), math.sin(angle)
+        return px + cos * u + sin * v, py - sin * u + cos * v
+
+    return source
+
+
+def undulating(picture: Image.Image, facing: str, reach: float, phase: float) -> Image.Image:
+    """A swimmer's body bending as it swims: the head steady, the tail end swinging by ``reach``
+    pixels, the bend running from the head to the tail. Taller by the margin on both sides."""
+
+    if reach < 0.25:
+        return picture
+    width, height = picture.size
+    margin = math.ceil(reach) + 1
+
+    def drop(x: float) -> float:
+        behind = (width - x if facing == "right" else x) / max(width, 1)
+        share = min(max((behind - _HEAD_SHARE) / (1 - _HEAD_SHARE), 0.0), 1.0)
+        return reach * share * share * math.sin(phase - _BODY_LAG * share)
+
+    columns = [*range(0, width, _STEP), width]
+    mesh = []
+    for left, right in zip(columns, columns[1:], strict=False):
+        a, b = -margin - drop(left), -margin - drop(right)
+        tall = height + 2 * margin
+        mesh.append(((left, 0, right, tall), (left, a, left, a + tall, right, b + tall, right, b)))
+    return picture.transform(
+        (width, height + 2 * margin), Image.Transform.MESH, mesh, Image.Resampling.BICUBIC
+    )
+
+
+def bowing(picture: Image.Image, reach: float) -> Image.Image:
+    """A plant bent by the wind: its foot planted, its top ``reach`` pixels aside (positive: to
+    the right), curving more the higher up. Wider by the margin on both sides."""
+
+    if abs(reach) < 0.25:
+        return picture
+    width, height = picture.size
+    box = picture.getbbox() or (0, 0, width, height)
+    top, foot = box[1], box[3]
+    margin = math.ceil(abs(reach)) + 1
+
+    def aside(y: float) -> float:
+        share = min(max((foot - y) / max(foot - top, 1), 0.0), 1.0)
+        return reach * share * share
+
+    rows = [*range(0, height, _STEP), height]
+    mesh = []
+    for upper, lower in zip(rows, rows[1:], strict=False):
+        a, b = -margin - aside(upper), -margin - aside(lower)
+        wide = width + 2 * margin
+        mesh.append((
+            (0, upper, wide, lower), (a, upper, b, lower, b + wide, lower, a + wide, upper),
+        ))
+    return picture.transform(
+        (width + 2 * margin, height), Image.Transform.MESH, mesh, Image.Resampling.BICUBIC
+    )
+
+
+def _hail(piece: Bend, lift: float, shake: float, phase: float) -> Source:
+    """An arm raised from the shoulder by ``lift``, its hand shaking by ``shake``."""
+
+    px, py = piece.pivot
+    reach = max(piece.length, 1.0)
+
+    def source(x: float, y: float) -> tuple[float, float]:
+        u, v = x - px, y - py
+        share = min(math.hypot(u, v) / reach, 1.0)
+        angle = lift * _ease(share / .3) + shake * _ease(share) * math.sin(phase - .8 * share)
+        cos, sin = math.cos(angle), math.sin(angle)
+        return px + cos * u + sin * v, py - sin * u + cos * v
+
+    return source
+
+
+def wing_beat(turns: float) -> float:
+    """How far a wing is open (0 to 1) through one beat: a slow rise, then a quick stroke down."""
+
+    part = turns % 1.0
+    if part < _UPSTROKE:
+        return _ease(part / _UPSTROKE)
+    return 1 - _ease((part - _UPSTROKE) / (1 - _UPSTROKE))
+
+
+def _flap(piece: Bend, sweep: float, turns: float) -> Source:
+    """Opened about the shoulder by up to ``sweep``, the tip a little behind the shoulder."""
+
+    px, py = piece.pivot
+    reach = max(piece.length, 1.0)
+
+    def source(x: float, y: float) -> tuple[float, float]:
+        u, v = x - px, y - py
+        share = min(math.hypot(u, v) / reach, 1.0)
+        angle = sweep * wing_beat(turns - _TIP_LAG * share * share)
         cos, sin = math.cos(angle), math.sin(angle)
         return px + cos * u + sin * v, py - sin * u + cos * v
 
@@ -159,8 +276,9 @@ def _warp(canvas: Image.Image, piece: Bend, source: Source, pad: int) -> None:
     bottom = min(canvas.height - pad, oy + piece.image.height + pad)
     if right <= left or bottom <= top:
         return
+    step = _LEG_CELL if piece.kind == "leg" else _STEP
     columns = [*range(left, right, _STEP), right]
-    rows = [*range(top, bottom, _STEP), bottom]
+    rows = [*range(top, bottom, step), bottom]
     corners = {}
     for y in rows:
         for x in columns:
@@ -206,7 +324,11 @@ class BendingRig:
         shortest = min((piece.length for piece in self.pieces if piece.kind == "leg"), default=0.0)
         return shortest * self.stride
 
-    def walking(self, walk: Walk | None, seconds: float) -> Image.Image:
+    def walking(
+        self, walk: Walk | None, seconds: float, *, rise: float = 0.0,
+        tail_seconds: float = 0.0, tail_amount: float = 0.0,
+        bent: list[tuple[Bend, Source]] | None = None,
+    ) -> Image.Image:
         forward = -1.0 if self.facing == "left" else 1.0
         poses: list[Source | None] = []
         legs = sorted(
@@ -218,41 +340,42 @@ class BendingRig:
             for position, (_x, index) in enumerate(legs)
         }
         for index, piece in enumerate(self.pieces):
-            if walk is None:
-                poses.append(None)
-            elif piece.kind == "leg":
+            if piece.kind == "tail" and tail_amount > 1e-4:
+                phase = 2 * math.pi * tail_seconds / _TAIL_SECONDS
+                poses.append(_swing(piece, _TAIL * tail_amount, phase, _WAVE_LAG))
+            elif piece.kind == "leg" and walk is not None:
                 offset, lift = walk.foot(number[index], seconds)
-                across = forward * (offset - walk.body(seconds))
-                still = abs(across) < 1e-3 and lift == 0.0
-                pose = _leg(piece, across, lift * self.stride, forward)
-                poses.append(None if still else pose)
-            elif piece.kind == "tail":
-                active = 0 < seconds < walk.moving_seconds
-                poses.append(_swing(piece, _TAIL, 2 * math.pi * seconds / _TAIL_SECONDS, _WAVE_LAG) if active else None)
-            else:  # the head nods once a step while the body moves
-                nodding = 0 < seconds < walk.moving_seconds
-                phase = 4 * math.pi * seconds / STEP_SECONDS
-                poses.append(_swing(piece, _NOD, phase, 0.0) if nodding else None)
-        return self._compose(poses)
+                # The fixed crossing clock can ask for more reach than the cut can bend.
+                reach = math.tan(SWING) * piece.length * self.stride
+                across = forward * min(max(offset - walk.body(seconds), -reach), reach)
+                still = abs(across) < 1e-3 and lift == 0.0 and rise == 0.0
+                pose = None if still else _leg(piece, across, lift * self.stride, forward, rise)
+                poses.append(pose)
+            else:
+                poses.append(None)
+        return self._compose(poses, bent)
 
-    def wagging(self, seconds: float, amount: float) -> Image.Image:
-        poses = [
-            _swing(piece, _TAIL * amount, 2 * math.pi * seconds / _TAIL_SECONDS, _WAVE_LAG)
-            if piece.kind == "tail" else None
-            for piece in self.pieces
-        ]
-        return self._compose(poses)
+    def wagging(
+        self, seconds: float, amount: float, *, bent: list[tuple[Bend, Source]] | None = None,
+    ) -> Image.Image:
+        return self.walking(None, 0.0, tail_seconds=seconds, tail_amount=amount, bent=bent)
 
-    def rolling(self, distance: float) -> Image.Image:
-        """Wheels turned by the way travelled: rolling, never slipping (positive: to the right)."""
+    def rolling(self, distance: float, *, lift: float = 0.0, pitch: float = 0.0) -> Image.Image:
+        """Wheels turned by the way travelled: rolling, never slipping (positive: to the right).
+
+        The body rides on its springs: ``lift`` pixels up and tipped by ``pitch`` (rise per pixel
+        across), while the wheels stay on the road.
+        """
 
         poses: list[Source | None] = []
         for piece in self.pieces:
             angle = distance / (sum(piece.radii) / 2)
-            poses.append(_wheel(piece, angle) if abs(angle) > 1e-6 else None)
-        return self._compose(poses)
+            poses.append(_turn(piece, angle) if abs(angle) > 1e-6 else None)
+        return self._compose(poses, sprung=(lift, pitch))
 
-    def waving(self, seconds: float, amount: float) -> Image.Image:
+    def waving(
+        self, seconds: float, amount: float, *, bent: list[tuple[Bend, Source]] | None = None,
+    ) -> Image.Image:
         """Tail and fins beating, or wings flapping. ``amount`` 0 is the drawing as it is."""
 
         poses: list[Source | None] = []
@@ -261,28 +384,87 @@ class BendingRig:
                 poses.append(None)
             elif piece.kind == "wing":
                 turn = 2 * math.pi * seconds / _WING_SECONDS
-                if piece.folds:
+                if piece.foreground_wing:
+                    # A side-view wing opens above the back about its shoulder.
+                    side = 1 if piece.pivot[0] > piece.origin[0] + piece.image.width / 2 else -1
+                    sweep = side * math.radians(68) * amount
+                    poses.append(_flap(piece, sweep, seconds / _WING_SECONDS))
+                elif piece.folds:
                     poses.append(_fold(piece, amount * (0.5 - 0.5 * math.cos(turn))))
                 else:
                     poses.append(_swing(piece, _FLAP * amount, turn, 0.0))
+            elif piece.kind == "leg":
+                # In the air the feet are drawn up and trail behind; they only dangle a little.
+                phase = 2 * math.pi * seconds / (2 * _WING_SECONDS) + index * math.pi / 2
+                forward = -1 if self.facing == "left" else 1
+                dangle = 1 + _DANGLE * math.sin(phase)
+                poses.append(_leg(
+                    piece, -forward * _TUCK_BACK * piece.length * amount * dangle,
+                    _TUCK_UP * amount, forward,
+                ))
             else:
                 turn = 2 * math.pi * seconds / _TAIL_SECONDS + index * math.pi / 3
                 degrees = _TAIL if piece.kind == "tail" else _FIN
                 poses.append(_swing(piece, degrees * amount, turn, _WAVE_LAG))
-        return self._compose(poses)
+        return self._compose(poses, bent)
 
-    def _compose(self, poses: Sequence[Source | None]) -> Image.Image:
+    def person_motion(
+        self, seconds: float, step: float, wave: float,
+        *, bent: list[tuple[Bend, Source]] | None = None,
+    ) -> Image.Image:
+        """Steps with the arms balancing them; a wave raises one hand and shakes it."""
+
+        poses: list[Source | None] = []
+        stride = 2 * math.pi * seconds / _STEP_SECONDS
+        arms = [piece for piece in self.pieces if piece.kind != "leg"]
+        hailing = max(arms, key=lambda piece: piece.pivot[0], default=None) if wave else None
+        for piece in self.pieces:
+            side = -1 if piece.pivot[0] < self.size[0] / 2 else 1
+            if piece.kind == "leg":
+                phase = side * math.sin(stride)
+                poses.append(_leg(piece, .16 * piece.length * phase * step,
+                                  max(0.0, phase) * step * 1.7, side) if step else None)
+            elif piece is hailing:
+                shake = 2 * math.pi * seconds / _HAIL_SECONDS
+                poses.append(_hail(piece, -side * _ARM_RAISE * wave, _HAND_SHAKE * wave, shake))
+            elif step or wave:
+                # One hand dips as the other lifts, against the lean of the step.
+                reach = _ARM_SWING * step if step else _ARM_IDLE * wave
+                poses.append(_swing(piece, reach, stride, .45))
+            else:
+                poses.append(None)
+        return self._compose(poses, bent)
+
+    def _compose(
+        self, poses: Sequence[Source | None], bent: list[tuple[Bend, Source]] | None = None,
+        *, sprung: tuple[float, float] = (0.0, 0.0),
+    ) -> Image.Image:
         width, height = self.size
         canvas = Image.new("RGBA", (width + 2 * self.pad, height + 2 * self.pad), (0, 0, 0, 0))
-        canvas.alpha_composite(self.base, (self.pad, self.pad))
+        lift, pitch = sprung
+        riding = abs(lift) > 1e-3 or abs(pitch) > 1e-6
+
+        def body(picture: Image.Image) -> None:
+            if not riding:
+                canvas.alpha_composite(picture, (self.pad, self.pad))
+                return
+            canvas.alpha_composite(picture.transform(
+                canvas.size, Image.Transform.AFFINE,
+                (1, 0, -self.pad, pitch, 1, lift - self.pad - pitch * (self.pad + width / 2)),
+                Image.Resampling.BICUBIC,
+            ))
+
+        body(self.base)
         for piece, pose in zip(self.pieces, poses, strict=True):
             if pose is None:
                 ox, oy = piece.origin
                 canvas.alpha_composite(piece.image.convert("RGBA"), (ox + self.pad, oy + self.pad))
             else:
                 _warp(canvas, piece, pose, self.pad)
+                if bent is not None:
+                    bent.append((piece, pose))
         if self.front is not None:
-            canvas.alpha_composite(self.front, (self.pad, self.pad))
+            body(self.front)
         return canvas
 
 
@@ -388,14 +570,14 @@ def _furthest(piece: Bend, forward: float, stride: float = 1.0) -> list[Source]:
     """The poses furthest from the drawing that a part is ever put in."""
 
     if piece.kind == "leg":
-        reach = math.tan(SWING_LIMIT * 0.6) * piece.length * stride
+        reach = math.tan(SWING) * piece.length * stride
         return [
             _leg(piece, side * reach, lift * stride, forward)
             for side in (-1, 1) for lift in (0.0, 1.0)
         ]
     if piece.kind == "wing" and piece.folds:
         return [_fold(piece, 1.0)]
-    degrees = {"wing": _FLAP, "tail": _TAIL, "fin": _FIN, "head": _NOD}[piece.kind]
+    degrees = {"wing": _FLAP, "tail": _TAIL, "fin": _FIN, "arm": .40}[piece.kind]
     return [_swing(piece, side * degrees, math.pi / 2, 0.0) for side in (-1, 1)]
 
 
@@ -415,17 +597,25 @@ def _gait(masks: Sequence[Image.Image]) -> tuple[int, ...]:
     touch move together, or they would come apart where they cross.
     """
 
+    bounds = [mask.getbbox() or (0, 0, 0, 0) for mask in masks]
     groups = [[0]]
     for index in range(1, len(masks)):
         one, other = masks[index - 1], masks[index]
-        shorter = min(box[3] - box[1] for box in (one.getbbox(), other.getbbox()))
+        shorter = min(bounds[index - 1][3] - bounds[index - 1][1],
+                      bounds[index][3] - bounds[index][1])
         if _count(ImageChops.darker(_wider(one, 2), other)) >= _TOUCHING * shorter:
             groups[-1].append(index)
         else:
             groups.append([index])
-    if [len(group) for group in groups] == [2, 2]:
-        return (0, 0, 2, 2)
-    return tuple(group[0] for group in groups for _leg_of in group)
+    if len(groups) == 4:
+        feet = [box[3] for box in bounds]
+        front_order, rear_order = feet[0] - feet[1], feet[2] - feet[3]
+        if abs(front_order) >= 2 and abs(rear_order) >= 2 and front_order * rear_order > 0:
+            return (0, 1, 3, 2)
+    # A touching group steps as a unit, opposite the next group.
+    if len(groups) != len(masks):
+        return tuple(index % 2 for index, group in enumerate(groups) for _leg_of in group)
+    return tuple(range(len(masks)))
 
 
 def _loose(picture: Image.Image, paper: Colour, least: int) -> int:
@@ -496,6 +686,8 @@ def build_bending_rig(
     found: Sequence[PartMask],
     paper: Colour,
     facing: str | None = None,
+    *,
+    bird: bool = False,
 ) -> tuple[BendingRig | None, str]:
     """``(rig, "ok")``, or ``(None, why the parts stay still)``.
 
@@ -510,11 +702,16 @@ def build_bending_rig(
     subject = subject.convert("RGBA")
     if family == "legs":
         found = claim_strokes(subject, found, paper, max(4, round(_REACH * subject.width)))
+    elif family == "person":
+        found = claim_strokes(subject, found, paper, 2)
     cleaned = clean_masks(subject, found, paper)
-    moving = [part for part in cleaned if part.concept in _MOVING[family]]
+    concepts = ("wing", "leg") if bird and family == "wings" else _MOVING[family]
+    moving = [part for part in cleaned if part.concept in concepts]
     if not moving:
         return None, "NO_PARTS"
-    if facing == "front":
+    if family == "person":
+        facing = "front"
+    elif facing == "front":
         facing = None
     elif facing not in ("left", "right"):
         facing = facing_of(part_boxes_from_masks(cleaned, (0, 0, *subject.size), grow=0))
@@ -529,8 +726,26 @@ def build_bending_rig(
     solid = subject.getchannel("A").point([0] * 128 + [255] * 128)
     any_there = subject.getchannel("A").point([0] + [255] * 255)  # also the faintest edge
     ink = ink_of(subject, paper)
+    interior = solid.filter(ImageFilter.MinFilter(13)) if bird else None
+    if interior is not None:
+        # A slightly shifted segmentation can leave a doubled black wing outline at rest.
+        red, green, blue = subject.convert("RGB").split()
+        dark = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(
+            [255] * 110 + [0] * 146
+        )
+        for index, part in enumerate(moving):
+            if part.concept != "wing":
+                continue
+            overlap = ImageChops.darker(part.mask, interior)
+            if _count(overlap) <= .85 * _count(part.mask):
+                continue
+            nearby = _wider(part.mask, max(3, round(subject.width * .02)))
+            outline = ImageChops.darker(ImageChops.darker(dark, nearby), interior)
+            moving[index] = PartMask(
+                part.concept, ImageChops.lighter(part.mask, _wider(outline, 1)), part.hidden
+            )
     claimed = Image.new("L", subject.size, 0)
-    for part in cleaned:
+    for part in (*cleaned, *moving):
         claimed = ImageChops.lighter(claimed, part.mask)
     if family != "wheels":
         for index, part in enumerate(moving):
@@ -559,11 +774,14 @@ def build_bending_rig(
     failures: list[str] = []
     for part in moving:
         mask = part.mask
+        required = family != "wings" or part.concept == "wing"
         if _count(mask) < max(20, _SMALLEST * drawn):
-            failures.append("PART_TOO_SMALL")
+            if required:
+                failures.append("PART_TOO_SMALL")
             continue
         if _count(mask) > _LARGEST * _count(solid):
-            failures.append("PART_TOO_BIG")
+            if required:
+                failures.append("PART_TOO_BIG")
             continue
         contact = ImageChops.darker(_wider(mask, _NEAR), still)
         if part.concept == "leg":  # a leg is held at its upper end only
@@ -573,8 +791,8 @@ def build_bending_rig(
             contact = ImageChops.darker(contact, upper)
         if part.concept == "wheel":
             failed = _round_and_alone(mask)
-        elif part.concept == "leg":
-            failed = None  # judged on its steps, once all legs are made
+        elif part.concept == "leg" or (family == "person" and part.concept == "arm"):
+            failed = None  # thin attached limbs meet the main drawing at their joints
         else:
             edge = _wider(mask, 2)
             least = _THROUGH * _count(mask)
@@ -584,18 +802,36 @@ def build_bending_rig(
             )
             failed = "PART_CUT_THROUGH" if torn else None
         if failed:
-            failures.append(failed)
+            if required:
+                failures.append(failed)
             continue
+        # A wing drawn over the trunk is attached near the shoulder only.
+        foreground_wing = (
+            part.concept == "wing" and interior is not None
+            and _count(ImageChops.darker(mask, interior)) > .85 * _count(mask)
+        )
         piece = _shaped(subject, part.concept, mask, contact, centre, part.hidden)
-        if part.concept not in ("wheel", "leg") and _comes_off(piece, contact, forward):
-            failures.append("PART_COMES_OFF")
+        if foreground_wing and (bounds := mask.getbbox()) is not None:
+            left, top, right, bottom = bounds
+            inset = .18 if facing == "left" else .82
+            root = round(left + (right - left) * inset)
+            collar = mask.crop((root, top, root + 1, bottom)).getbbox()
+            if collar:
+                level = top + (collar[1] + collar[3]) / 2
+                piece = replace(piece, pivot=(root, level), foreground_wing=True)
+        if (
+            part.concept not in ("wheel", "leg") and not piece.foreground_wing
+            and _comes_off(piece, contact, forward)
+        ):
+            if required:
+                failures.append("PART_COMES_OFF")
             continue
         if part.concept == "leg":
             legs.append((piece.pivot[0], mask))
         pieces.append(piece)
         removed = ImageChops.lighter(removed, mask)
     if not pieces or (family in ("legs", "wings") and failures):
-        return None, failures[0]
+        return None, failures[0] if failures else "NO_PARTS"
     if family == "legs":
         for part in cleaned:
             if part.concept != "tail":
@@ -607,17 +843,6 @@ def build_bending_rig(
             tail = _shaped(subject, "tail", part.mask, contact, centre)
             if not _comes_off(tail, contact, forward):
                 pieces.append(tail)
-                removed = ImageChops.lighter(removed, part.mask)
-        for part in cleaned:
-            if part.concept != "head":
-                continue
-            others = ImageChops.subtract(still, part.mask)
-            contact = ImageChops.darker(_wider(part.mask, _NEAR), others)
-            if contact.getbbox() is None:
-                continue
-            head = _shaped(subject, "head", part.mask, contact, centre)
-            if not _comes_off(head, contact, forward):
-                pieces.append(head)
                 removed = ImageChops.lighter(removed, part.mask)
     gone = removed
     if family != "wheels":
@@ -631,6 +856,25 @@ def build_bending_rig(
     base.putalpha(ImageChops.subtract(subject.getchannel("A"), gone))
     # Behind a moved part the body goes on; a wheel leaves the paper inside it.
     behind = removed if family == "wheels" else ImageChops.darker(removed, filled_in(body))
+    wing_hole = Image.new("L", subject.size)
+    if interior is not None:
+        for piece in pieces:
+            if piece.kind != "wing":
+                continue
+            # Restore torso color under the wing, using the full opaque footprint
+            # for a foreground wing that can swing clear of its original position.
+            wing = Image.new("L", subject.size)
+            wing.paste(piece.image.getchannel("a"), piece.origin)
+            silhouette = solid if piece.foreground_wing else interior
+            wing_hole = ImageChops.lighter(wing_hole, ImageChops.darker(binary(wing), silhouette))
+    if interior is not None and wing_hole.getbbox() is not None:
+        # Sample the actual body, even when the part reader has missed or overclaimed it.
+        torso = ImageChops.darker(interior, binary(base.getchannel("A")))
+        body_torso = ImageChops.darker(torso, body)
+        if _count(body_torso) > .50 * _count(torso):
+            torso = body_torso
+        base = fill_with_torso_texture(base, wing_hole, torso)
+        behind = ImageChops.subtract(behind, wing_hole)
     base = fill_hidden(base, behind)
     front = None
     if family == "wheels":
@@ -639,7 +883,8 @@ def build_bending_rig(
             front = subject.copy()
             front.putalpha(ImageChops.darker(subject.getchannel("A"), over))
     reach = max(max(piece.image.size) for piece in pieces)
-    pad = max(8, math.ceil(0.35 * reach))
+    margin = .85 if any(piece.foreground_wing for piece in pieces) else .35
+    pad = max(8, math.ceil(margin * reach))
     rig = BendingRig(family, subject.size, base, tuple(pieces), facing, pad, front)
     if family != "legs":
         return rig, "ok"

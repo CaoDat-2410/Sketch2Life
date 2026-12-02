@@ -208,7 +208,7 @@
       "candidate": "Qwen/Qwen3.8-27B-FP8@c3a462cc3d38cf351f3b26cbd763469eeb74ef81",
       "candidate_status": "FEAT-101 source contract; no live inference or deployment has been run.",
       "enabled": false,
-      "inputs": "One painted background or prop picture and the English words it was painted from; no child drawing",
+      "inputs": "One or more painted backgrounds or props with their English painting prompts; no child drawing",
       "human_gate": "A picture that fails or cannot be checked is not used",
       "quota_owner": "AI Policy compute ledger under accepted video request",
       "implementation_status": "Dispatched by the video worker only with the story pipeline; remains disabled pending deployment and runtime verification."

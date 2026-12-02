@@ -70,8 +70,8 @@ def test_the_schema_fixes_the_scene_count_and_closes_the_enums() -> None:
 def test_the_prompt_states_the_age_numbers_and_the_format_rules() -> None:
     prompt = timeline.system_prompt(_request())
 
-    assert "đúng 5 cảnh" in prompt and "tối đa 9 từ" in prompt and "tối đa 1 lời thoại" in prompt
-    assert "KHÔNG nhắc tên nhân vật" in prompt and "consume" in prompt
+    assert "exactly 5 scenes" in prompt and "up to 9 words" in prompt and "up to 1 short lines" in prompt
+    assert "without naming characters" in prompt and "consume" in prompt
     assert "\n" in prompt and "\\n" not in prompt  # real newlines, not escaped ones
     assert "Chú thỏ và củ cà rốt" in prompt  # the format example
 

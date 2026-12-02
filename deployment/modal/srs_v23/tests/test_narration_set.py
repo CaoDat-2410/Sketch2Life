@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -81,11 +82,13 @@ def test_another_voice_model_speaks_again(tmp_path) -> None:
 
 def test_kept_clauses_are_removed_after_two_hours(tmp_path) -> None:
     asked(tmp_path, ["Câu cũ."], Voice())
+    # Near the present: exFAT cannot store a date before 1980.
+    old = time.time() - 3 * 3600
     for path in tmp_path.rglob("*.wav"):
-        os.utime(path, (1_000.0, 1_000.0))
+        os.utime(path, (old, old))
     again = Voice()
 
-    asked(tmp_path, ["Câu khác."], again, now=1_000.0 + narration_set.TTL_SECONDS + 1)
+    asked(tmp_path, ["Câu khác."], again, now=time.time())
 
     assert len(list(tmp_path.rglob("*.wav"))) == 1
 

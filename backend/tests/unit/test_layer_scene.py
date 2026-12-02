@@ -71,10 +71,8 @@ def test_pieces_are_numbered_from_left_to_right_whatever_order_they_were_found_i
     subject = _subject(parts={"chân": found})
 
     count = _plan([_beat("Hươu có bốn chân.", part="chân")], subject).events[0]
-    recap = _plan([_beat("Tạm biệt.", None)], subject, last=True, age=60)
 
     assert count.boxes == LEGS
-    assert next(event for event in recap.events if event.template == "count").boxes == LEGS
 
 
 @pytest.mark.parametrize(
@@ -125,10 +123,8 @@ def test_strokes_that_are_not_separate_pieces_are_never_numbered() -> None:
     shell = _subject(name="con rùa", parts={"mai": LEGS[:2]}, countable=frozenset())
 
     told = _plan([_beat("Rùa có hai mai.", part="mai")], shell).events[0]
-    recap = _plan([_beat("Tạm biệt rùa.", None)], shell, age=48, last=True)
 
     assert (told.template, told.wanted) == ("part", "count")
-    assert recap.invitation is None and [event.template for event in recap.events] == ["part"]
 
 
 def test_a_fact_without_a_named_part_counts_only_the_part_that_follows_the_number() -> None:
@@ -151,7 +147,7 @@ def test_a_fact_without_a_named_part_counts_only_the_part_that_follows_the_numbe
     assert (other.template, other.boxes) == ("name", ())
 
 
-def test_the_event_starts_when_its_word_is_spoken_and_ends_when_the_next_one_starts() -> None:
+def test_a_part_event_starts_at_its_word_and_stays_for_the_longer_hold() -> None:
     first = _beat("Đôi tai giúp hươu nghe rõ.", part="tai", start=500, end=4_500)
     second = _beat("Nhìn kìa, hươu có bốn chân.", part="chân", start=5_000, end=9_000)
 
@@ -163,7 +159,8 @@ def test_the_event_starts_when_its_word_is_spoken_and_ends_when_the_next_one_sta
     assert events[1].start_ms == pytest.approx(
         5_000 + 4_000 * second.text.find("bốn") / len(second.text), abs=1
     )
-    assert events[0].end_ms == events[1].start_ms and events[1].end_ms == 10_000
+    assert events[0].end_ms == first.end_ms
+    assert events[1].end_ms == events[1].start_ms + 2000
 
 
 def test_a_sentence_without_a_fact_shows_no_template() -> None:
@@ -176,22 +173,11 @@ def test_the_first_scene_reveals_the_drawing_and_names_it() -> None:
     assert scene.reveal and [event.template for event in scene.events] == ["name"]
 
 
-def test_the_last_scene_goes_over_the_parts_again() -> None:
-    scene = _plan([_beat("Tạm biệt hươu.", None)], last=True)
+@pytest.mark.parametrize("age", [48, 60])
+def test_the_last_scene_has_no_unspoken_part_recap(age: int) -> None:
+    scene = _plan([_beat("Tạm biệt hươu.", None)], age=age, last=True)
 
-    assert [event.label for event in scene.events] == ["chân", "tai"]
-    assert scene.invitation is None
-    assert all(event.end_ms <= 10_000 for event in scene.events)
-
-
-def test_a_young_child_is_invited_to_count_once_with_a_checked_number() -> None:
-    scene = _plan([_beat("Tạm biệt hươu.", None)], age=48, last=True)
-
-    assert scene.invitation is not None
-    begin, end = scene.invitation
-    assert end - begin == 1_500
-    counted = [event for event in scene.events if event.template == "count"]
-    assert len(counted) == 1 and counted[0].count == 4 and counted[0].start_ms == end
+    assert scene.events == () and scene.invitation is None
 
 
 def test_no_invitation_when_nothing_can_be_counted_for_this_age() -> None:
@@ -233,3 +219,46 @@ def test_walking_words_start_a_movement(sentence):
     )
 
     assert [(event.template, event.motion) for event in scene.events] == [("move", "travel")]
+
+
+def test_part_overlay_holds_for_two_seconds_when_its_trigger_is_late() -> None:
+    first = _beat("Hươu có bốn chân.", part="chân", start=500, end=2500)
+    later = _beat("Hươu có hai tai.", None, start=2600, end=5000)
+    events = _plan([first, later]).events
+    assert len(events) == 1 and events[0].template == "count"
+    assert events[0].end_ms == events[0].start_ms + 2000
+
+
+def test_part_overlay_requires_the_part_to_be_spoken() -> None:
+    assert _plan([_beat("Hươu có hai tai.", part="chân")]).events == ()
+
+
+def test_fact_without_matching_part_is_not_assigned_to_an_unrelated_clause() -> None:
+    from sketch2life.domain.layer_beats import scene_beats
+
+    clauses = [("Hươu có hai tai.", 0, 2000), ("Hươu đi trong vườn.", 2000, 4000)]
+    facts = [{"kind": "PART", "part": "chân", "key_terms": ["chân"]}]
+    assert all(beat.kind is None for beat in scene_beats(clauses, facts))
+
+
+@pytest.mark.parametrize("kind", ["PART", "USE"])
+def test_a_short_motion_label_holds_for_two_seconds(kind: str) -> None:
+    fact = _beat("Hươu chạy rất nhanh trên cỏ.", kind=kind, part="chân", start=700, end=2_300)
+    story = _beat("Hươu thấy yên tâm rồi.", kind=None, start=2_500, end=4_500)
+    (event,) = _plan([fact, story]).events
+
+    assert event.template == "move" and event.label == "chạy"
+    assert fact.start_ms <= event.start_ms < fact.end_ms
+    assert event.end_ms == event.start_ms + 2000
+
+
+def test_a_count_through_a_comma_holds_until_the_whole_sentence_ends() -> None:
+    from sketch2life.domain.layer_beats import scene_beats
+
+    clauses = [("Chó có hai tai cụp,", 200, 1100), ("nằm ở hai bên đầu.", 1140, 4200)]
+    facts = [{"kind": "PART", "part": "tai", "key_terms": ["tai"]}]
+
+    (event,) = _plan(scene_beats(clauses, facts, visible_parts=True), Subject("chó")).events
+    assert event.template == "count"
+    assert 200 <= event.start_ms < 1100
+    assert event.end_ms == 4200

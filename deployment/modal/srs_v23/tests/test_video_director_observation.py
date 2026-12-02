@@ -8,7 +8,7 @@ def test_observation_is_narrated_without_inserting_the_template():
     }}
     plan = director._Plan(base, facts)
     scene = {"story_1": "The green subject walks along the path."}
-    result = director._narration(plan, 1, scene, facts_only=False)
+    result = director._narration(plan, 1, plan.story_of(1, scene), [])
     assert "green" in result
     assert facts[0]["text"] not in result
     assert "?" not in result
@@ -19,7 +19,7 @@ def test_checked_fact_is_still_inserted():
     plan = director._Plan({"confirmed_subject": "subject", "learning": {
         "scene_count": 1, "max_words": 25, "fact_source": "CHECKED",
     }}, facts)
-    result = director._narration(plan, 1, {"story_1": "It walks along the path."}, facts_only=False)
+    result = director._narration(plan, 1, ["It walks along the path."], [])
     assert result.startswith(facts[0]["text"])
 
 

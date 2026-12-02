@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from sketch2life.application.video_pipeline.age_profile import FPS, MAX_SCENES
 from sketch2life.application.video_pipeline.ports import (
@@ -34,22 +34,51 @@ from sketch2life.application.video_pipeline.ports import (
 from sketch2life.domain.layer_places import place_for
 from sketch2life.domain.layer_profiles import PROFILES, STILL, profile_for_subject
 from sketch2life.domain.layer_rig import PART_CONCEPTS, antennae_among, facing_of
-from sketch2life.domain.layer_scene import LayerScene, Subject, plan_scene
+from sketch2life.domain.layer_scene import Beat, LayerScene, Subject, plan_scene
 from sketch2life.domain.layer_stage import SceneWords, plan_stages
 from sketch2life.infrastructure.story_video.layers.art import (
     SubjectArt,
+    bird_beak,
+    bird_subject_mask,
+    clean_subject_mask,
     cut_subject,
+    outlined_subject_mask,
+    person_parts,
+    photo_paper_bounds,
+    photo_subject_mask,
+    plant_subject_mask,
+    vehicle_subject,
     window_around,
 )
 from sketch2life.infrastructure.story_video.layers.backdrop import Picture, backdrop_for
 from sketch2life.infrastructure.story_video.layers.bend import build_bending_rig
-from sketch2life.infrastructure.story_video.layers.cutout import clean_masks
+from sketch2life.infrastructure.story_video.layers.cutout import (
+    clean_masks,
+    fill_joint_gaps,
+    pieces_of,
+)
 from sketch2life.infrastructure.story_video.layers.encoder import encode_mp4
-from sketch2life.infrastructure.story_video.layers.painted import PictureStudio, ScenePictures
-from sketch2life.infrastructure.story_video.layers.parts import PartMask, part_boxes_from_masks
-from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer, RenderReport
+from sketch2life.infrastructure.story_video.layers.goals import props_for
+from sketch2life.infrastructure.story_video.layers.painted import (
+    PaintedProp,
+    PictureStudio,
+    ScenePictures,
+)
+from sketch2life.infrastructure.story_video.layers.parts import (
+    PartMask,
+    binary,
+    cropped,
+    part_boxes_from_masks,
+)
+from sketch2life.infrastructure.story_video.layers.renderer import (
+    LayerRenderer,
+    RenderReport,
+    sized_subject,
+)
+from sketch2life.infrastructure.story_video.layers.safety_grid import check_asset_grid
 from sketch2life.infrastructure.story_video.layers.setting import Setting, setting_for
-from sketch2life.infrastructure.story_video.layers.things import things_for
+from sketch2life.infrastructure.story_video.layers.things import thing_picture, things_for
+from sketch2life.infrastructure.story_video.layers.verbs import travel_spans, travels
 from sketch2life.infrastructure.svg.recipe_guide import find_recipe
 
 _LOG = logging.getLogger(__name__)
@@ -66,7 +95,12 @@ _POLL_SECONDS: Final = 0.5  # how often a cancel is looked for while scenes are 
 _BY_FAMILY: Final = {
     "legs": ("travel", "dust"), "wheels": ("travel", "dust"),
     "swim": ("float", "bubbles"), "wings": ("float", "sparkles"),
+    "person": ("travel", "none"), "static": ("sway", "leaves"),
 }
+_QUADRUPEDS: Final = frozenset({
+    "cat", "cow", "deer", "dog", "elephant", "goat", "horse", "pig", "rabbit", "turtle", "unicorn",
+})
+_TRAVELLERS: Final = ("legs", "wheels", "person", "wings", "swim")  # a house or a plant stays
 _COUNTABLE: Final = frozenset(
     PART_CONCEPTS[name] for name in ("leg", "wheel", "wing", "fin", "antenna")
 )
@@ -102,29 +136,174 @@ def subject_of(assets: LayerAssets) -> Subject:
 
 
 def setting_of(
-    assets: LayerAssets, words: Sequence[SceneWords], index: int, size: tuple[int, int]
+    assets: LayerAssets, words: Sequence[SceneWords], index: int, size: tuple[int, int],
+    beats: Sequence[Beat] = (), duration_ms: int | None = None,
 ) -> Setting | None:
-    """Where one scene of a script is set; nothing for a scene the script does not have."""
+    """Where one scene of a script is set; nothing for a scene the script does not have.
+
+    ``beats`` are the scene's spoken clauses on its clock. While one of them says that the subject
+    walks, runs, swims or flies along, a subject that can travel does so, also in a scene the
+    script had set standing.
+    """
 
     stages = plan_stages(words, base_place=assets.place, family=assets.family, subject=assets.name)
     for scene, stage in zip(words, stages, strict=True):
         if scene.index == index:
-            return setting_for(
+            pictures = _with_goal(assets, words, index, size)
+            props = pictures.props if pictures and pictures.background is not None else ()
+            toy = next((
+                prop for prop in props
+                if any(word in prop.name.casefold() for word in ("ball", "b\u00f3ng"))
+                or (prop.size == "small" and any(
+                    word in prop.name.casefold() for word in ("toy", "\u0111\u1ed3 ch\u01a1i")
+                ))
+            ), None)
+            playing = any(word in scene.narration.casefold() for word in (
+                "ch\u01a1i", "\u0111\u00f9a", "l\u0103n b\u00f3ng", "play", "playing", "nudge"
+            ))
+            if assets.renderer._bird:
+                spoken = scene.narration.casefold()
+                playing = playing or any(word in spoken for word in ("m\u1ed5", "peck"))
+                if playing and toy is None and scene.part is None and (
+                    "ball" in spoken or "b\u00f3ng" in spoken
+                ):
+                    stage = replace(stage, action="play", goal="ball", things=("ball",))
+            if scene.part is None and toy is not None and playing:
+                stage = replace(stage, action="play", goal=toy.name)
+            if scene.directed and stage.action == "go_to":
+                target = next((prop for prop in props if prop.side == "right"), None)
+                if target is not None:
+                    stage = replace(stage, goal=target.name)
+                elif assets.family in ("person", "wings", "swim", "wheels") and stage.things:
+                    stage = replace(stage, goal=stage.things[0])
+                else:
+                    stage = replace(stage, action="cross")
+            spans = travel_spans(beats, duration_ms) if assets.family in _TRAVELLERS else ()
+            if spans and travels(stage.action):
+                stage = replace(stage, action="cross", goal=None)
+            elif stage.action != "go_to":
+                spans = ()
+            setting = setting_for(
                 stage, index, size, key=assets.drawing_sha256, facing=assets.facing,
                 pictures=assets.pictures, painted_things=assets.things,
-                painted=assets.pictured,
+                painted=pictures,
+                rain=scene.directed and scene.setting.casefold().startswith("rain "),
+                bird=assets.renderer._bird,
             )
+            if spans and setting.stage.action in ("cross", "go_to"):
+                setting = replace(setting, travel=spans)
+            return setting
+    return None
+
+
+def _with_goal(
+    assets: LayerAssets, words: Sequence[SceneWords], index: int, size: tuple[int, int],
+) -> ScenePictures | None:
+    """What was painted for a scene, with the thing the story sets out to find kept out of it
+    until the words say it is there, and standing in it from then on (see ``goals``). When no
+    painting of it was made, one drawn by the engine stands in.
+    """
+
+    pictures = assets.pictured
+    if pictures is None or pictures.background is None:
+        return pictures
+    props, goal, missing = props_for(words, index, pictures.props, pictures.reserve)
+    if missing and goal is not None:
+        told = " ".join(
+            scene.narration.casefold() for scene in words
+            if goal.there_from is not None and scene.index >= goal.there_from
+        )
+        yellow = goal.thing == "flower" and any(word in told for word in ("vàng", "yellow"))
+        painted = None if yellow else (assets.things or {}).get(goal.thing)
+        try:
+            picture = painted.convert("RGBA") if painted is not None else thing_picture(
+                "yellow flower" if yellow else goal.thing, round(size[1] * 0.45),
+            )
+        except KeyError:  # a thing the engine cannot draw: the scene goes without it
+            picture = None
+        if picture is not None:
+            props = (PaintedProp(goal.thing, "right", "large", picture), *props)
+    return replace(pictures, props=props)
+
+
+def _four_separate_legs(art: SubjectArt, masks: list[PartMask]) -> list[PartMask] | None:
+    """Recover a failed or incomplete cut from four distinct, grounded leg strokes."""
+
+    legs = [part.mask for part in masks if part.concept == "leg"]
+    if len(legs) not in (1, 2, 4) or art.whole_card:
+        return None
+    width, height = art.image.size
+    # Trace the silhouette at a bounded resolution so a large photo costs the same as a scan.
+    sample = art.image.getchannel("A")
+    sample.thumbnail((400, 400), Image.Resampling.LANCZOS)
+    solid = binary(sample)
+    w, h = solid.size
+    hints = [binary(mask.resize(solid.size, Image.Resampling.NEAREST)) for mask in legs]
+    hint_areas = [hint.histogram()[255] for hint in hints]
+    for level in range(58, 74, 2):
+        y = round(h * level / 100)
+        pieces = pieces_of(solid.crop((0, y, w, h)), 0.15)
+        if len(pieces) != 4:
+            continue
+        boxes = [box for piece in pieces if (box := piece.getbbox()) is not None]
+        if len(boxes) != len(pieces) or any(
+            top > 1 or bottom + y < 0.88 * h or right - left > 0.14 * w
+            for left, top, right, bottom in boxes
+        ):
+            continue
+        traced = []
+        for piece in pieces:
+            mask = Image.new("L", solid.size)
+            mask.paste(piece, (0, y))
+            traced.append(mask)
+        areas = [piece.histogram()[255] for piece in traced]
+        matched = [
+            {
+                index for index, piece in enumerate(traced)
+                if hint_area and ImageChops.darker(piece, hint).histogram()[255] >= min(
+                    0.4 * areas[index], 0.7 * hint_area
+                )
+            }
+            for hint, hint_area in zip(hints, hint_areas, strict=True)
+        ]
+        if any(not match for match in matched) or len(set().union(*matched)) < 2:
+            continue
+        recovered = [
+            PartMask("leg", mask.resize((width, height), Image.Resampling.NEAREST))
+            for mask in traced
+        ]
+        return [part for part in masks if part.concept != "leg"] + recovered
     return None
 
 
 def _moving_cut(
-    art: SubjectArt, family: str | None, offered: Sequence[list[PartMask]], facing: str | None
+    art: SubjectArt, family: str | None, offered: Sequence[list[PartMask]], facing: str | None,
+    subject: Image.Image, *, bird: bool = False,
 ) -> list[PartMask]:
     """The first cut whose parts can move; the first one, for pointing at, when none can."""
 
-    if len(offered) > 1:
+    def moves(masks: list[PartMask]) -> bool:
+        return build_bending_rig(subject, family, masks, art.paper, facing, bird=bird)[1] == "ok"
+
+    if family == "legs":
         for masks in offered:
-            if build_bending_rig(art.image, family, masks, art.paper, facing)[1] == "ok":
+            if sum(part.concept == "leg" for part in masks) >= 4 and moves(masks):
+                return masks
+        for masks in offered:
+            recovered = _four_separate_legs(art, masks)
+            if recovered and moves(recovered):
+                return recovered
+    if family == "person":
+        best, count = None, 0
+        for masks in offered:
+            rig, _ = build_bending_rig(subject, family, masks, art.paper, facing)
+            if rig is not None and len(rig.pieces) > count:
+                best, count = masks, len(rig.pieces)
+        if best is not None:
+            return best
+    elif len(offered) > 1:
+        for masks in offered:
+            if moves(masks):
                 return masks
     return list(offered[0]) if offered else []
 
@@ -190,6 +369,7 @@ class LayersScenePreparation:
         # A scene mostly waits for pictures, so none queues behind another.
         self.parallel = 1 if studio is None else MAX_SCENES
         self._reader = reader
+        self._parts_unavailable = False
         self._cutter = cutter
         self._pictures = pictures
         self._things = things or {}
@@ -198,16 +378,44 @@ class LayersScenePreparation:
         self._kept: dict[tuple, tuple[LayerAssets, bytes]] = {}
 
     def prepare(self, job: ScenePrepJob) -> PreparedScene:
-        assets, still = self.assets(
+        layers = self._job_assets(job)
+        pictured = None
+        if self._studio is not None and job.direction is not None:
+            pictured = self._studio.scene(job.drawing_sha256, job.direction, job.light)
+        return self._prepared(layers, pictured)
+
+    def prepare_many(self, jobs: Sequence[ScenePrepJob]) -> list[PreparedScene]:
+        if self._studio is None:
+            return [self.prepare(job) for job in jobs]
+        self._parts_unavailable = False
+        layers = [self._job_assets(job) for job in jobs]
+        if self._parts_unavailable:
+            return [self._prepared(assets, None) for assets in layers]
+        painted = self._studio.scenes([
+            (job.drawing_sha256, job.direction, job.light) for job in jobs if job.direction is not None
+        ])
+        # Every scene knows the props of the others: a story's goal is shown where it is reached.
+        every = tuple({
+            prop.name: prop for scene in painted for prop in scene.props
+        }.values())
+        pictures = iter([replace(scene, reserve=every) for scene in painted])
+        return [
+            self._prepared(assets, next(pictures) if job.direction is not None else None)
+            for job, assets in zip(jobs, layers, strict=True)
+        ]
+
+    def _job_assets(self, job: ScenePrepJob) -> tuple[LayerAssets, bytes]:
+        return self.assets(
             job.drawing_png, job.drawing_sha256, job.subject_boxes, job.subject_labels,
             job.main_entity_id,
         )
+
+    @staticmethod
+    def _prepared(layers: tuple[LayerAssets, bytes], pictured: ScenePictures | None) -> PreparedScene:
+        assets, still = layers
         background = BACKGROUND
-        if self._studio is not None and job.direction is not None:
-            # Outside the lock: other scenes' pictures are painted while these are waited for.
-            pictured = self._studio.scene(job.drawing_sha256, job.direction, job.light)
-            if pictured.background is not None or pictured.props:
-                assets, background = replace(assets, pictured=pictured), PAINTED
+        if pictured is not None and (pictured.background is not None or pictured.props):
+            assets, background = replace(assets, pictured=pictured), PAINTED
         return PreparedScene(keyframe_png=still, background=background, layers=assets)
 
     def prepare_ahead(self, job: ScenePrepJob) -> None:
@@ -247,10 +455,25 @@ class LayersScenePreparation:
                 drawing = opened.convert("RGB")
         except (OSError, ValueError):
             raise VideoPipelineError("VIDEO_SCENE_PREPARE_INPUT_INVALID") from None
-        from sketch2life.infrastructure.story_video.layers.art import (
-            clean_subject_mask, outlined_subject_mask, photo_paper_bounds, photo_subject_mask,
+        recipe = find_recipe([label]) if label else None
+        subject_id = None if recipe is None else recipe.subject_id
+        words = set(label.casefold().split())
+        person = bool(words & {"girl", "boy", "person", "child", "human", "woman", "man", "người"})
+        person = person or any(name in label.casefold() for name in ("bé gái", "bé trai"))
+        swimmer = subject_id in {"fish", "dolphin", "octopus", "seahorse", "whale"}
+        swimmer = swimmer or bool(words & {"fish", "shrimp", "jellyfish", "cá", "tôm", "sứa"})
+        plant = subject_id in {"corn", "flower", "leaf", "tree"}
+        plant_label = label.casefold().strip()
+        plant = plant or bool(words & {"plant", "flower", "tree"}) or (
+            plant_label.startswith(("cây ", "bông hoa")) and not plant_label.startswith("cây cầu")
         )
-
+        vehicle = subject_id in {
+            "ambulance", "bicycle", "bus", "car", "carriage",
+            "scooter", "tractor", "train", "truck",
+        } or label.casefold().strip() in {"car", "vehicle"}
+        if subject_id in _QUADRUPEDS:
+            person = swimmer = plant = vehicle = False
+        local_vehicle = vehicle_subject(drawing) if vehicle else None
         paper_bounds = photo_paper_bounds(drawing)
         left, top, right, bottom = (edge / _GRID for edge in box)
         spare_x, spare_y = (right - left) * _SPARE, (bottom - top) * _SPARE
@@ -266,18 +489,79 @@ class LayersScenePreparation:
         if region.width < 8 or region.height < 8:
             crop = paper_bounds
             region = drawing.crop(crop)
-        mask = clean_subject_mask(photo_subject_mask(region), crop, drawing.size, box, secondary, _GRID)
-        mask = outlined_subject_mask(region, mask)
-        art = cut_subject(region, mask)
-        frame = (0, 0, *region.size) if art.whole_card else mask.getbbox()
-        recipe = find_recipe([label]) if label else None
+        mask = clean_subject_mask(
+            photo_subject_mask(region), crop, drawing.size, box, secondary, _GRID
+        )
+        local_wheels: list[PartMask] = []
+        vehicle_facing = None
+        if local_vehicle is not None:
+            region = drawing
+            mask, local_wheels, vehicle_facing = local_vehicle
+        bird = subject_id in {
+            "chicken", "dove", "duck", "owl", "parrot", "peacock", "sparrow", "swan",
+        }
+        bird = bird or (subject_id not in _QUADRUPEDS and bool({"bird", "chim"} & words))
+        if local_vehicle is None:
+            drawn = mask
+            mask = bird_subject_mask(region, mask) if bird else outlined_subject_mask(region, mask)
+            if plant and not bird:
+                mask = plant_subject_mask(region, drawn, mask)
+        frame = mask.getbbox() or (0, 0, *region.size)
         reading, offered = self._parts(region, frame)
         family = None if reading is None or reading.family == "none" else reading.family
-        offered = [_with_feelers(masks, label) for masks in offered]
-        facing = _looks(offered, None if reading is None else reading.facing)
-        masks = _moving_cut(art, family, offered, facing)
-        subject_id = None if recipe is None else recipe.subject_id
-        if subject_id in PROFILES:
+        if bird:
+            family = "wings"
+        elif vehicle:
+            family = "wheels"
+        elif person:
+            family = "person"
+        elif swimmer and family is None:
+            family = "swim"
+        elif plant:
+            family = "static"
+        if local_wheels:
+            offered.append(local_wheels)
+        art = cut_subject(region, mask)
+        if not art.whole_card:  # no paper may show where two parts meet
+            art = replace(art, image=fill_joint_gaps(art.image, art.paper))
+        frame = (0, 0, *region.size) if art.whole_card else mask.getbbox()
+        offered = [
+            _with_feelers([part for part in cropped(masks, frame) if part.mask.getbbox()], label)
+            for masks in offered
+        ]
+        read_facing = None if reading is None else reading.facing
+        local_beak, bird_facing = bird_beak(art) if bird else (None, None)
+        named_facing = bird_facing or vehicle_facing or read_facing
+        facing = "front" if person else _looks(offered, named_facing)
+        if person:
+            local_limbs = person_parts(art)
+            if local_limbs:
+                offered = [
+                    [*parts, *(limb for limb in local_limbs if not any(
+                        part.concept == limb.concept for part in parts
+                    ))]
+                    for parts in offered
+                ]
+                offered.append(local_limbs)
+        # Four-legged animals and winged subjects share the established character size.
+        four_legs = family == "legs" and any(
+            sum(part.concept == "leg" for part in candidate) == 4 for candidate in offered
+        )
+        scale = 0.68 if (
+            family == "wings" or ((subject_id in _QUADRUPEDS or four_legs) and not art.whole_card)
+        ) else 1.0
+        masks = _moving_cut(
+            art, family, offered, facing, sized_subject(art, self._size, scale), bird=bird,
+        )
+        if local_beak is not None and not any(part.concept == "beak" for part in masks):
+            masks.append(local_beak)
+        if bird:
+            motion, effect = "float", "none"
+        elif family in ("person", "static"):
+            motion, effect = _BY_FAMILY[family]
+        elif swimmer and family == "swim":
+            motion, effect = _BY_FAMILY["swim"]
+        elif subject_id in PROFILES:
             motion, effect = profile_for_subject(subject_id)
         else:
             motion, effect = _BY_FAMILY.get(family or "", STILL)
@@ -294,11 +578,14 @@ class LayersScenePreparation:
         renderer = LayerRenderer(
             art,
             family=family,
+            bird=bird,
+            parts=parts,
             masks=masks,
             facing=facing,
             backdrop=backdrop_for(place, self._size, drawing_sha256, self._pictures),
             size=self._size,
             fps=FPS,
+            subject_scale=scale,
         )
         assets = LayerAssets(
             label, art, tuple(masks), parts, family, facing, motion, effect, place, renderer,
@@ -321,6 +608,7 @@ class LayersScenePreparation:
         try:
             reading = self._reader.read(crop)
         except VideoPipelineError as error:
+            self._parts_unavailable = True
             _LOG.warning("layers_parts_unavailable code=%s", error.code)
             return None, []
         if reading.family == "none" or self._cutter is None:
@@ -332,6 +620,7 @@ class LayersScenePreparation:
             else:
                 offered = several(crop, reading.parts, window)
         except VideoPipelineError as error:
+            self._parts_unavailable = True
             _LOG.warning("layers_parts_unavailable code=%s", error.code)
             return reading, []
         cuts = []
@@ -340,9 +629,8 @@ class LayersScenePreparation:
             for part in found:
                 whole = Image.new("L", region.size, 0)
                 whole.paste(part.mask, window[:2])
-                cut = whole.crop(frame)
-                if cut.getbbox() is not None:
-                    masks.append(PartMask(part.concept, cut))
+                if whole.getbbox() is not None:
+                    masks.append(PartMask(part.concept, whole))
             if masks:
                 cuts.append(masks)
         return reading, cuts
@@ -356,31 +644,43 @@ class LayersSceneRenderer:
     draws_part_labels = True  # beside the part, so the assembler adds none
     fits_voice = True  # a scene can be any length, so it ends soon after its voice
 
-    def __init__(self, *, encode: Encode = _encoded, processes: int = 1) -> None:
+    def __init__(
+        self, *, encode: Encode = _encoded, processes: int = 1,
+        asset_safety: Callable[[bytes], str] | None = None,
+    ) -> None:
+        self._asset_safety = asset_safety
         self._encode = encode
         # FEAT-101: above 1, ``render_many`` draws scenes in that many processes, kept warm.
         self._processes = processes
         self._pool: ProcessPoolExecutor | None = None
         self.last_report: RenderReport | None = None
         self._lock = threading.Lock()
-        # video -> (scene index, its last picture), for the next scene to turn from
-        self._ends: dict[tuple[str, str], tuple[int, Image.Image]] = {}
+
+    def check_safety_assets(self, jobs: Sequence[SceneRenderJob]) -> None:
+        if self._asset_safety is None:
+            raise VideoPipelineError("G3_UNKNOWN")
+        pictures = []
+        for job in jobs:
+            assets = _assets_of(job)
+            renderer = assets.renderer
+            setting = setting_of(assets, job.words, job.scene.index, renderer.size)
+            backdrop = setting.backdrop if setting is not None else renderer._backdrop
+            if backdrop is None:
+                pictures.append(renderer._background)
+            else:
+                pictures.append(backdrop.at(0))
+                if backdrop.front is not None:
+                    pictures.append(backdrop.front)
+            if setting is not None:
+                pictures.extend(prop.picture for prop in setting.things)
+        check_asset_grid(pictures, self._asset_safety)
 
     def render(self, job: SceneRenderJob) -> SceneClip:
-        assets = _assets_of(job)
-        key = (assets.drawing_sha256, job.storyboard_sha256)
-        index = job.scene.index
-        with self._lock:
-            before = self._ends.get(key)
-        after = before[1] if before is not None and before[0] == index - 1 else None
-        clip, end = self._one(job, after)
-        if end is not None:
-            with self._lock:
-                self._ends.pop(key, None)
-                if len(self._ends) >= _REMEMBERED:
-                    self._ends.pop(next(iter(self._ends)))
-                self._ends[key] = (index, end)
-        return clip
+        renderer, frames = self.frames_of(job)
+        video = self._encode(frames, size=renderer.size, fps=renderer.fps)
+        self.last_report = renderer.report
+        final = renderer.size == SIZE and renderer.fps == FPS
+        return SceneClip(job.scene.index, video, job.scene.target_frames, final=final)
 
     def render_many(
         self,
@@ -394,8 +694,6 @@ class LayersSceneRenderer:
 
         for job in jobs:
             _assets_of(job)
-        by_index = {job.scene.index: job for job in jobs}
-        pairs = [(job, by_index.get(job.scene.index - 1)) for job in jobs]
         clips: dict[int, SceneClip] = {}
 
         def finished(index: int, clip: SceneClip) -> None:
@@ -403,33 +701,38 @@ class LayersSceneRenderer:
             if on_done is not None:
                 on_done(index)
 
-        if self._processes > 1 and len(pairs) > 1:
+        if self._processes > 1 and len(jobs) > 1:
             try:
-                self._spread(pairs, finished, check)
+                self._spread(jobs, finished, check)
             except (BrokenProcessPool, OSError, pickle.PicklingError) as error:
                 _LOG.warning("layers_render_pool_lost error=%s", type(error).__name__)
                 self.close()
-        for job, before in pairs:
+        for job in jobs:
             if job.scene.index not in clips:
                 if check is not None:
                     check()
-                after = None if before is None else self.last_picture(before)
-                finished(job.scene.index, self._one(job, after)[0])
+                finished(job.scene.index, self.render(job))
         return [clips[job.scene.index] for job in jobs]
 
-    def frames_of(
-        self, job: SceneRenderJob, after: Image.Image | None = None
-    ) -> tuple[LayerRenderer, Iterable[Image.Image]]:
+    def frames_of(self, job: SceneRenderJob) -> tuple[LayerRenderer, Iterable[Image.Image]]:
         """A scene's own renderer and the frames it draws."""
 
         renderer, scene, setting = self._staged(job)
-        return renderer, renderer.frames(scene, setting, after=after)
+        enter, leave = _crossings_of(job, setting)
+        return renderer, renderer.frames(
+            scene, setting, enter=enter, leave=leave, start_ms=job.scene.start_ms,
+        )
 
     def last_picture(self, job: SceneRenderJob) -> Image.Image | None:
-        """What the next scene turns from; nothing for a scene without a setting."""
+        """The full closing frame, when this scene has a setting."""
 
         renderer, scene, setting = self._staged(job)
-        return None if setting is None else renderer.last_frame(scene, setting)
+        if setting is None:
+            return None
+        enter, leave = _crossings_of(job, setting)
+        return renderer.last_frame(
+            scene, setting, enter=enter, leave=leave, start_ms=job.scene.start_ms,
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -448,31 +751,14 @@ class LayersSceneRenderer:
             is_last=job.scene.index == job.scene_count,
         )
         renderer = copy.copy(assets.renderer)  # a scene's state stays out of the prepared one
-        setting = setting_of(assets, job.words, job.scene.index, renderer.size)
+        setting = setting_of(
+            assets, job.words, job.scene.index, renderer.size, job.beats, scene.duration_ms,
+        )
         return renderer, scene, setting
-
-    def _one(
-        self, job: SceneRenderJob, after: Image.Image | None
-    ) -> tuple[SceneClip, Image.Image | None]:
-        """One scene's clip, and the picture the next scene may turn from."""
-
-        renderer, scene, setting = self._staged(job)
-        last: list[Image.Image] = []
-
-        def shown() -> Iterable[Image.Image]:
-            for frame in renderer.frames(scene, setting, after=after):
-                last[:] = [frame]
-                yield frame
-
-        video = self._encode(shown(), size=renderer.size, fps=renderer.fps)
-        self.last_report = renderer.report
-        final = renderer.size == SIZE and renderer.fps == FPS
-        clip = SceneClip(job.scene.index, video, job.scene.target_frames, final=final)
-        return clip, last[0] if setting is not None and last else None
 
     def _spread(
         self,
-        pairs: Sequence[tuple[SceneRenderJob, SceneRenderJob | None]],
+        jobs: Sequence[SceneRenderJob],
         finished: Callable[[int, SceneClip], None],
         check: Callable[[], None] | None,
     ) -> None:
@@ -484,8 +770,7 @@ class LayersSceneRenderer:
                 )
             pool = self._pool
         waiting = {
-            pool.submit(_drawn_elsewhere, self._encode, job, before): job.scene.index
-            for job, before in pairs
+            pool.submit(_drawn_elsewhere, self._encode, job): job.scene.index for job in jobs
         }
         pending = set(waiting)
         try:
@@ -506,14 +791,16 @@ def _assets_of(job: SceneRenderJob) -> LayerAssets:
     return job.layers
 
 
-def _drawn_elsewhere(
-    encode: Encode, job: SceneRenderJob, before: SceneRenderJob | None
-) -> SceneClip:
-    """One scene in a process of its own; the picture it turns from is drawn there too."""
+def _crossings_of(job: SceneRenderJob, setting: Setting | None) -> tuple[bool, bool]:
+    """A scene never walks its subject out of or into the picture: the cut to the next setting
+    finds it already standing there, visible from the first frame to the last.
+    """
+    _assets_of(job)
+    return False, False
 
-    renderer = LayersSceneRenderer(encode=encode)
-    after = None if before is None else renderer.last_picture(before)
-    return renderer._one(job, after)[0]
+
+def _drawn_elsewhere(encode: Encode, job: SceneRenderJob) -> SceneClip:
+    return LayersSceneRenderer(encode=encode).render(job)
 
 
 __all__ = [

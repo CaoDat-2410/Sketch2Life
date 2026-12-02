@@ -16,8 +16,8 @@ MODAL_DIR = Path(__file__).resolve().parents[1]
 if str(MODAL_DIR) not in sys.path:
     sys.path.insert(0, str(MODAL_DIR))
 
-import contracts  # noqa: E402
-import picture_check  # noqa: E402
+import contracts
+import picture_check
 
 PNG = b"\x89PNG\r\n\x1a\nbytes"
 
@@ -44,6 +44,19 @@ def test_the_picture_and_the_question_for_its_kind_come_back() -> None:
     assert set(schema["required"]) == {name for name, _c in picture_check.questions("background")}
     prop_names = [name for name, _c in picture_check.questions("prop")]
     assert "middle_blocked" not in prop_names and "more_than_one_thing" in prop_names
+
+
+def test_safety_grid_has_one_closed_verdict_question():
+    pictures = picture_check.read_requests(asked(kind="safety_grid", asked="video_assets_safety_v1"))
+    assert len(pictures) == 1
+    _, question, schema, kind = pictures[0]
+    assert kind == "safety_grid"
+    assert "backgrounds and props" in question
+    assert schema["required"] == ["verdict"]
+    assert picture_check.grid_verdict('{"verdict":"PASS"}') == "PASS"
+    assert picture_check.grid_verdict('{"verdict":"UNSAFE"}') == "UNSAFE"
+    assert picture_check.grid_verdict('{"verdict":"PASS","verdict":"UNSAFE"}') == "UNKNOWN"
+    assert picture_check.grid_verdict('{"verdict":"PASS","detail":"text"}') == "UNKNOWN"
 
 
 def test_the_answer_becomes_problem_codes() -> None:
@@ -90,3 +103,12 @@ def test_the_shared_worker_answers_the_workload() -> None:
     registry = json.loads((MODAL_DIR / "workloads.json").read_text(encoding="utf-8"))
     entry = next(w for w in registry["workloads"] if w["id"] == "video.picture.check")
     assert entry["enabled"] is False
+
+
+def test_batched_requests_keep_each_pictures_question_and_order():
+    items = picture_check.read_requests({"pictures": [asked(), asked(kind="prop", asked="red flower")]})
+    assert [item[3] for item in items] == ["background", "prop"]
+    assert "middle_blocked" in items[0][2]["required"]
+    assert "more_than_one_thing" in items[1][2]["required"]
+    with pytest.raises(ValueError, match="MODAL_INPUT_NOT_ALLOWED"):
+        picture_check.read_requests({"pictures": [asked(), asked(picture_sha256="0" * 64)]})

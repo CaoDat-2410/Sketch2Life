@@ -10,6 +10,7 @@ Pure orchestration: every effect goes through a port, so the whole flow is teste
 from __future__ import annotations
 
 import contextlib
+import heapq
 import math
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -24,6 +25,8 @@ from sketch2life.application.video_pipeline.age_profile import (
     profile_for_age_months,
 )
 from sketch2life.application.video_pipeline.caption_plan import (
+    CLAUSE_GAP_MS,
+    Cue,
     LineAudio,
     build_cues,
     caption_prefix,
@@ -35,7 +38,7 @@ from sketch2life.application.video_pipeline.caption_plan import (
     to_webvtt,
 )
 from sketch2life.application.video_pipeline.learning_timeline import (
-    learning_profile,
+    profile_for_learning_source,
     timeline_from_learning,
 )
 from sketch2life.application.video_pipeline.narration_qc import (
@@ -64,6 +67,7 @@ from sketch2life.application.video_pipeline.ports import (
 from sketch2life.application.video_pipeline.staging_builder import StagingError, build_staging
 from sketch2life.application.video_pipeline.story_timeline import TimelineError, TimelineLine
 from sketch2life.application.video_pipeline.timeline_planner import (
+    LEAD_IN_MS,
     VideoTimelineGeneratorPort,
     plan_timeline,
 )
@@ -93,7 +97,6 @@ SENTENCE_PAUSE_MS = 60
 # FEAT-098: a learning scene is rendered as long as its voice, up to this; beyond it the last frame
 # is held.
 MAX_MOTION_SCENE_SECONDS = 12
-MAX_LABEL_CHARS = 24
 # FEAT-099: a renderer that makes any length ends a scene this long after its voice (time for the
 # movement to finish), and no scene is shorter than this.
 SCENE_TAIL_MS = 80
@@ -147,16 +150,18 @@ class _LineAudioResult:
     def slots(self, labels: dict[str, str], max_cps: float, sentence_pause_ms: int = 0) -> tuple[int, ...]:
         """Clock time of each clause, long enough for its voice and for reading its captions.
 
-        ``sentence_pause_ms`` is added after a clause that ends a sentence inside the line.
+        Sentence breaks can use quiet time already reserved for reading.
         """
 
         prefix = caption_prefix(self.lane, self.line.speaker_ref, labels)
         clauses = split_clauses(self.line.text)
-        return tuple(
-            clause_slot_ms(f"{prefix}{clause}" if position == 0 else clause, duration, max_cps=max_cps)
-            + (sentence_pause_ms if position < len(clauses) - 1 and clause.endswith((".", "!", "…")) else 0)
-            for position, (clause, duration) in enumerate(zip(clauses, self.clause_durations, strict=True))
-        )
+        slots = []
+        for position, (clause, duration) in enumerate(zip(clauses, self.clause_durations, strict=True)):
+            slot = clause_slot_ms(f"{prefix}{clause}" if position == 0 else clause, duration, max_cps=max_cps)
+            if position < len(clauses) - 1 and clause.endswith((".", "!", "…")):
+                slot = max(slot, duration + CLAUSE_GAP_MS + sentence_pause_ms)
+            slots.append(slot)
+        return tuple(slots)
 
 
 def _speaker_labels(source: VideoSource) -> dict[str, str]:
@@ -331,7 +336,10 @@ class VideoPipeline:
             if cancelled is not None and cancelled():
                 raise VideoPipelineCancelled()
 
-        profile = (learning_profile if source.learning else profile_for_age_months)(source.age_months)
+        profile = (
+            profile_for_learning_source(source)
+            if source.learning else profile_for_age_months(source.age_months)
+        )
         main = next((item.entity_id for item in source.subjects if item.role == "main"), None)
         if main is None:
             raise VideoPipelineError("VIDEO_MAIN_SUBJECT_MISSING")
@@ -368,11 +376,15 @@ class VideoPipeline:
         voice = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-voice")
         try:
             prep: dict[int, Future[PreparedScene]] = {}
-            first = plan.scenes[0]
-            prep[first.index] = c2.submit(self._prepare, first, source, labels, main, staged)
+            batch_prepare = getattr(self._preparation, "prepare_many", None)
             narration_future = voice.submit(self._narrate_all, plan, profile, source)
-            for scene in plan.scenes[1:]:
-                prep[scene.index] = c2.submit(self._prepare, scene, source, labels, main, staged)
+            if batch_prepare is not None:
+                prep_jobs = [_prep_job(scene, source, labels, main, staged) for scene in plan.scenes]
+                prepared_batch = c2.submit(lambda: _retried(lambda: batch_prepare(prep_jobs)))
+            else:
+                prepared_batch = None
+                for scene in plan.scenes:
+                    prep[scene.index] = c2.submit(self._prepare, scene, source, labels, main, staged)
 
             def check_step() -> None:
                 check_cancel()
@@ -382,10 +394,15 @@ class VideoPipeline:
             prepared: dict[int, PreparedScene] = {}
             frame_checks: dict[int, Future[tuple[str, ...]]] = {}
             look = getattr(self._scene_check, "check_keyframe", None)
-            for scene in plan.scenes:
+            batch = None
+            for position, scene in enumerate(plan.scenes):
                 check_step()
                 report(STAGE_PREPARING, scene.index, count)
-                item = prepared[scene.index] = prep[scene.index].result()
+                if batch is None and prepared_batch is not None:
+                    batch = prepared_batch.result()
+                    if len(batch) != count:
+                        raise VideoPipelineError("VIDEO_SCENE_PREPARE_OUTPUT_INVALID")
+                item = prepared[scene.index] = batch[position] if batch is not None else prep[scene.index].result()
                 if look is not None and item.background == "AI":
                     # Looked at on the checking container while the next frame is prepared.
                     frame_checks[scene.index] = looker.submit(look, source.drawing_png, item.keyframe_png)
@@ -404,21 +421,16 @@ class VideoPipeline:
                 check_step()
                 if not narration_future.done():
                     report(STAGE_NARRATING, None, count)
-                fit = self._fitted if getattr(self._renderer, "fits_voice", False) else self._lengthened
-                plan = fit(plan, profile, narration_future.result(), source)
-                spoken = _slots(narration_future.result(), profile, source)
+                line_audio = narration_future.result()
+                spoken = _slots(line_audio, profile, source)
+                if getattr(self._renderer, "fits_voice", False):
+                    plan, spoken = self._fitted(plan, spoken)
+                else:
+                    plan = self._lengthened(plan, spoken)
             clips: list[SceneClip] = []
             words = scene_words(source.learning or {})
-            jobs: dict[int, SceneRenderJob] = {}
-            checks: dict[int, Future[tuple[str, ...]]] = {}
-            # FEAT-101: a renderer that takes every scene together is asked once; a visual check
-            # looks at scenes one by one, so it keeps the loop.
-            many = None if self._scene_check else getattr(self._renderer, "render_many", None)
-            for scene in plan.scenes:
-                check_step()
-                if many is None:
-                    report(STAGE_RENDERING, scene.index, count)
-                job = SceneRenderJob(
+            jobs = {
+                scene.index: SceneRenderJob(
                     scene=scene,
                     keyframe_png=prepared[scene.index].keyframe_png,
                     storyboard_sha256=plan.story_sha256,
@@ -428,15 +440,29 @@ class VideoPipeline:
                     layers=prepared[scene.index].layers,
                     words=words,
                 )
-                jobs[scene.index] = job
-                if many is not None:
-                    continue
-                clip = _retried(lambda job=job: self._renderer.render(job), before_retry=check_cancel)
-                clips.append(clip)
-                if self._scene_check is not None:
-                    # Looked at on another container while the next scene renders (plan S10).
-                    checks[scene.index] = looker.submit(self._scene_check.check, clip, job.keyframe_png)
-            if many is not None:
+                for scene in plan.scenes
+            }
+            check_assets = getattr(self._renderer, "check_safety_assets", None)
+            if not callable(check_assets):
+                raise VideoPipelineError("G3_UNKNOWN")
+            check_step()
+            check_assets(tuple(jobs.values()))
+            checks: dict[int, Future[tuple[str, ...]]] = {}
+            # A batch-capable renderer gets all scenes unless per-scene checking is enabled.
+            many = None if self._scene_check else getattr(self._renderer, "render_many", None)
+            if many is None:
+                for index, job in jobs.items():
+                    check_step()
+                    report(STAGE_RENDERING, index, count)
+                    clip = _retried(
+                        lambda job=job: self._renderer.render(job), before_retry=check_cancel,
+                    )
+                    clips.append(clip)
+                    if self._scene_check is not None:
+                        checks[index] = looker.submit(
+                            self._scene_check.check, clip, job.keyframe_png,
+                        )
+            else:
                 drawn: set[int] = set()
 
                 def scene_drawn(index: int) -> None:
@@ -467,12 +493,12 @@ class VideoPipeline:
 
         report(STAGE_ASSEMBLING, None, count)
         check_cancel()
-        plan, chunks, cues = self._place(plan, profile, line_audio, source)
+        placements = spoken or _slots(line_audio, profile, source)
+        plan, chunks, cues = self._place(plan, profile, placements, source)
         video = self._assembler.assemble(
             AssembleJob(
                 plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues),
-                # FEAT-099: a renderer that names the part beside it must not be named over again.
-                part_labels={} if getattr(self._renderer, "draws_part_labels", False) else _part_labels(source),
+                # Part overlays use the renderer's spoken beats. Assembler labels have fixed timing.
             )
         )
 
@@ -629,13 +655,11 @@ class VideoPipeline:
     def _lengthened(
         self,
         plan: VideoPlan,
-        profile: AgeBandProfile,
-        line_audio: Sequence[_LineAudioResult],
-        source: VideoSource,
+        slots: _Slots,
     ) -> VideoPlan:
         """The plan with each scene as long as its voice, up to the longest rendered motion."""
 
-        needed = _frames_needed(plan, _slots(line_audio, profile, source))
+        needed = _frames_needed(plan, slots)
         longest = MAX_MOTION_SCENE_SECONDS * FPS
         extra = {
             scene.index: min(needed[scene.index], longest - scene.target_frames)
@@ -652,25 +676,13 @@ class VideoPipeline:
     def _fitted(
         self,
         plan: VideoPlan,
-        profile: AgeBandProfile,
-        line_audio: Sequence[_LineAudioResult],
-        source: VideoSource,
-    ) -> VideoPlan:
-        """The plan with each scene as long as its voice and a short tail, inside the SRS window."""
+        slots: _Slots,
+    ) -> tuple[VideoPlan, _Slots]:
+        """Fit to the voice, spreading any padding for the 30 s minimum across the clauses."""
 
-        slots = _slots(line_audio, profile, source)
-        frames = {}
-        for scene in plan.scenes:
-            needed_ms = _voice_end_ms(scene, slots) - scene.start_ms + SCENE_TAIL_MS
-            frames[scene.index] = min(
-                max(math.ceil(needed_ms * FPS / 1000), MIN_FITTED_SECONDS * FPS), MAX_SCENE_FRAMES
-            )
-        short = MIN_TOTAL_SECONDS * FPS - sum(frames.values())
-        if short > 0:
-            share = math.ceil(short / len(frames))
-            frames = {index: min(count + share, MAX_SCENE_FRAMES) for index, count in frames.items()}
+        frames, padded = _spread_fitted_padding(plan, slots)
         try:
-            return apply_durations(plan, frames)
+            return apply_durations(plan, frames), padded
         except ValueError as error:
             raise VideoPipelineError(f"VIDEO_NARRATION_{error}") from None
 
@@ -678,11 +690,10 @@ class VideoPipeline:
         self,
         plan: VideoPlan,
         profile: AgeBandProfile,
-        line_audio: Sequence[_LineAudioResult],
+        slots: _Slots,
         source: VideoSource,
-    ) -> tuple[VideoPlan, list[PlacedChunk], list]:
+    ) -> tuple[VideoPlan, list[PlacedChunk], list[Cue]]:
         labels = _speaker_labels(source)
-        slots = _slots(line_audio, profile, source)
         # Pass 1: what the voice still needs beyond the clip is held on the last frame.
         extra = _frames_needed(plan, slots)
         try:
@@ -726,6 +737,64 @@ class VideoPipeline:
 
 
 _Slots = dict[tuple[int, str], tuple[_LineAudioResult, tuple[int, ...]]]
+
+
+def _spread_fitted_padding(plan: VideoPlan, slots: _Slots) -> tuple[dict[int, int], _Slots]:
+    """Spend the minimum-length padding at the shortest sentence and scene gaps first."""
+    frames: dict[int, int] = {}
+    padding: dict[tuple[int, str, int], int] = {}
+    boundaries: list[tuple[int, int, str, int]] = []
+
+    def add_frame(gaps: list[tuple[int, int, str, int]]) -> None:
+        gap, index, line, clause = heapq.heappop(gaps)
+        frames[index] += 1
+        key = (index, line, clause)
+        added = padding.get(key, 0)
+        padding[key] = added + 1
+        frame_ms = round((added + 1) * 1000 / FPS) - round(added * 1000 / FPS)
+        if frames[index] < MAX_SCENE_FRAMES:
+            heapq.heappush(gaps, (gap + frame_ms, index, line, clause))
+
+    for scene in plan.scenes:
+        index = scene.index
+        needed_ms = _voice_end_ms(scene, slots) - scene.start_ms + SCENE_TAIL_MS
+        frames[index] = min(math.ceil(needed_ms * FPS / 1000), MAX_SCENE_FRAMES)
+        if frames[index] == MAX_SCENE_FRAMES:
+            continue
+        gaps = []
+        for line in scene.lines:
+            result, line_slots = slots[index, line.text]
+            for clause, (text, slot, speech) in enumerate(zip(
+                split_clauses(line.text), line_slots, result.clause_durations, strict=True
+            )):
+                gap = slot - speech
+                if clause == len(line_slots) - 1 and line == scene.lines[-1]:
+                    gap += SCENE_TAIL_MS + round(frames[index] * 1000 / FPS) - needed_ms
+                    if scene != plan.scenes[-1]:
+                        gap += LEAD_IN_MS
+                    gaps.append((gap, index, "", -1))  # Padding stays at the scene boundary.
+                elif text.endswith((".", "!", "…")):
+                    gaps.append((gap, index, line.text, clause))
+        heapq.heapify(gaps)
+        while frames[index] < MIN_FITTED_SECONDS * FPS:
+            add_frame(gaps)
+        boundaries.extend(gaps)
+
+    heapq.heapify(boundaries)
+    for _ in range(MIN_TOTAL_SECONDS * FPS - sum(frames.values())):
+        while boundaries and frames[boundaries[0][1]] == MAX_SCENE_FRAMES:
+            heapq.heappop(boundaries)
+        if not boundaries:
+            break
+        add_frame(boundaries)
+    padded = {
+        (index, line): (result, tuple(
+            slot + math.floor(padding.get((index, line, clause), 0) * 1000 / FPS)
+            for clause, slot in enumerate(line_slots)
+        ))
+        for (index, line), (result, line_slots) in slots.items()
+    }
+    return frames, padded
 
 
 def _slots(
@@ -783,18 +852,9 @@ def _beats(scene: ScenePlan, slots: _Slots, source: VideoSource) -> tuple[Beat, 
             begins = min(start - scene.start_ms, scene.duration_ms)
             clauses.append((text, begins, min(begins + speech, scene.duration_ms)))
             start += slot
-    return scene_beats(clauses, scene_facts(source.learning or {}, scene.index))
-
-
-def _part_labels(source: VideoSource) -> dict[int, str]:
-    """FEAT-094 D1: the name of the part a learning scene teaches (no arrows: part positions are unknown)."""
-
-    labels = {}
-    for scene in (source.learning or {}).get("scenes", ()):
-        part = " ".join(str(scene.get("part") or "").split())
-        if part and len(part) <= MAX_LABEL_CHARS:
-            labels[scene["scene_index"]] = part[0].upper() + part[1:]
-    return labels
+    learning = source.learning or {}
+    direction, _light = _painting_of(source, scene.index)
+    return scene_beats(clauses, scene_facts(learning, scene.index), visible_parts=direction is not None)
 
 
 __all__ = [

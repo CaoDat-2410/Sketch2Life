@@ -88,13 +88,18 @@ def run(source, renderer) -> None:
     ).run(source)
 
 
-def test_a_learning_video_tells_the_renderer_when_each_sentence_is_spoken() -> None:
+@pytest.mark.parametrize("directed", [False, True])
+def test_a_learning_video_tells_the_renderer_when_each_sentence_is_spoken(directed) -> None:
     renderer = _Timed()
+    source = learning_source()
+    if directed:
+        source.learning["scenes"][1]["direction"] = {"background_en": "A quiet meadow with grass.", "props": []}
 
-    run(learning_source(), renderer)
+    run(source, renderer)
 
     job = renderer.jobs[1]
-    assert job.age_months == learning_source().age_months
+    assert job.age_months == source.age_months
+    assert job.beats[0].visible_part is directed
     assert [beat.kind for beat in job.beats] == ["PART", None]
     assert job.beats[0].part == "chân" and job.beats[0].start_ms >= 0
     assert job.beats[0].end_ms <= job.beats[1].start_ms
@@ -110,13 +115,8 @@ def test_an_older_story_sends_no_sentence_timings() -> None:
     assert all(job.beats == () for job in renderer.jobs)
 
 
-@pytest.mark.parametrize(
-    ("renderer_names_parts", "labels"), [(True, {}), (False, {2: "Chân"})]
-)
-def test_a_part_is_named_once_by_the_renderer_or_by_the_assembler(
-    renderer_names_parts, labels
-) -> None:
-    """The ``layers`` renderer writes the name beside the part, so the corner stays free."""
+@pytest.mark.parametrize("renderer_names_parts", [True, False])
+def test_the_assembler_omits_part_labels_without_sentence_timing(renderer_names_parts) -> None:
 
     source = learning_source()
     source.learning["scenes"][1]["part"] = "chân"
@@ -128,8 +128,7 @@ def test_a_part_is_named_once_by_the_renderer_or_by_the_assembler(
         narration=_Narration(), assembler=assembler, validator=_Validator(),
     ).run(source)
 
-    assert dict(assembler.job.part_labels) == labels
-    assert LayersSceneRenderer.draws_part_labels is True
+    assert assembler.job.part_labels == {}
 
 
 def test_the_renderer_is_told_what_every_scene_of_the_script_says() -> None:
@@ -188,8 +187,8 @@ def test_a_scene_ends_soon_after_its_voice_when_the_renderer_can_make_any_length
 
     for job, scene in zip(jobs, result.plan.scenes, strict=True):
         spoken_until = max(beat.end_ms for beat in job.beats)
-        assert scene.hold_frames == 0 and 6_000 <= scene.duration_ms <= 10_000
-        assert 200 <= scene.duration_ms - spoken_until <= 1_000
+        assert scene.hold_frames == 0 and 5_000 <= scene.duration_ms <= 10_000
+        assert 80 <= scene.duration_ms - spoken_until <= 650
         assert all(line.start_ms == scene.start_ms + 100 for line in scene.lines)
     assert result.plan.total_frames == sum(scene.target_frames for scene in result.plan.scenes)
     assert all(
@@ -198,24 +197,54 @@ def test_a_scene_ends_soon_after_its_voice_when_the_renderer_can_make_any_length
     )
 
 
-def test_synthetic_fitted_narration_keeps_silence_below_a_quarter() -> None:
+@pytest.mark.parametrize("seconds_per_letter", [0.065, 0.1])
+def test_fitted_narration_distributes_thirty_second_padding_without_long_gaps(seconds_per_letter) -> None:
     assembler = _Assembler()
     result = VideoPipeline(
         timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=_Fits(),
-        narration=_Narration(), assembler=assembler, validator=_Validator(),
+        narration=_Narration(seconds_per_letter=seconds_per_letter),
+        assembler=assembler, validator=_Validator(),
     ).run(voiced(learning_source(), 5))
 
     chunks = assembler.job.chunks
-    assert 1 - sum(chunk.duration_ms for chunk in chunks) / result.plan.total_ms < 0.25
+    gaps = [chunks[0].start_ms, result.plan.total_ms - chunks[-1].start_ms - chunks[-1].duration_ms]
+    gaps.extend(
+        following.start_ms - current.start_ms - current.duration_ms
+        for current, following in zip(chunks, chunks[1:])
+    )
+    assert 30_000 <= result.plan.total_ms <= 90_000
+    assert result.plan.total_ms == 30_000
+    # The trimmed sine fixtures contain 1,140 or 1,700 ms of sound per sentence.
+    expected = {0.065: 1_140, 0.1: 1_700}[seconds_per_letter]
+    assert all(chunk.duration_ms == expected for chunk in chunks)
+    average = sum(gaps[1:]) / (len(gaps) - 1)
+    assert max(gaps) <= max(800, average + 85)
+    assert sum(gaps) == result.plan.total_ms - len(chunks) * expected
     assert all(any(cue.start_ms <= chunk.start_ms and cue.end_ms >= chunk.start_ms + chunk.duration_ms
                    for cue in result.cues) for chunk in chunks)
 
 
-def test_short_voices_still_give_a_video_of_thirty_seconds_and_six_second_scenes() -> None:
+def test_short_voices_keep_the_thirty_second_floor_with_evenly_spaced_scenes() -> None:
     _jobs, result = fitted(voiced(learning_source(), 2, 1))
 
-    assert result.plan.total_frames >= 30 * 24
-    assert all(scene.target_frames >= 6 * 24 for scene in result.plan.scenes)
+    assert result.plan.total_frames == 30 * 24
+    assert all(abs(scene.target_frames - 6 * 24) <= 2 for scene in result.plan.scenes)
+
+
+def test_enough_natural_speech_meets_both_silence_targets() -> None:
+    source = voiced(learning_source(), 7)
+    assembler = _Assembler()
+    result = VideoPipeline(
+        timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=_Fits(),
+        narration=_Narration(seconds_per_letter=0.1), assembler=assembler, validator=_Validator(),
+    ).run(source)
+
+    chunks = assembler.job.chunks
+    gaps = [chunks[0].start_ms, result.plan.total_ms - chunks[-1].start_ms - chunks[-1].duration_ms]
+    gaps.extend(next_chunk.start_ms - chunk.start_ms - chunk.duration_ms
+                for chunk, next_chunk in zip(chunks, chunks[1:]))
+    assert max(gaps) <= 800
+    assert sum(gaps) / result.plan.total_ms < 0.10
 
 
 def test_a_long_voice_lengthens_its_scene() -> None:
@@ -226,12 +255,13 @@ def test_a_long_voice_lengthens_its_scene() -> None:
                for job in jobs)
 
 
-def test_a_renderer_with_fixed_clips_keeps_the_ten_second_scenes() -> None:
+def test_a_renderer_with_fixed_clips_keeps_the_scenes_the_narration_sets() -> None:
     renderer = _Timed()
 
     run(voiced(learning_source(), 5), renderer)
 
-    assert all(job.scene.target_frames == 240 for job in renderer.jobs)
+    # Short narrations: five scenes of 6 s, the 30-second floor of the video.
+    assert all(job.scene.target_frames == 144 for job in renderer.jobs)
     assert LayersSceneRenderer.fits_voice is True
 
 
@@ -344,12 +374,10 @@ def test_an_unknown_route_is_refused() -> None:
 def test_scene_pictures_are_painted_only_with_the_story_pipeline_on_the_layers_engine() -> None:
     painting = build_modal_pipeline(engine="layers", paint=True)
     drawing = build_modal_pipeline(engine="layers")
-    model = build_modal_pipeline(paint=True)
 
     assert painting._preparation.parallel > 1
     assert type(painting._preparation._studio).__name__ == "PictureStudio"
     assert drawing._preparation._studio is None
-    assert type(model._preparation).__name__ == "ModalScenePreparation"
 
 
 def test_the_video_worker_service_is_told_about_the_story_pipeline() -> None:
@@ -359,15 +387,18 @@ def test_the_video_worker_service_is_told_about_the_story_pipeline() -> None:
     assert "SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}" in worker
 
 
-def test_the_video_model_stays_the_default_engine() -> None:
+def test_the_layers_engine_is_the_default_engine() -> None:
     fields = Settings.model_fields
 
-    assert fields["story_video_engine"].default == "ltx"
+    assert fields["story_video_engine"].default == "layers"
+    assert fields["story_video_engine"].annotation.__args__ == ("layers",)
     assert fields["story_video_part_route"].default == "off"
     assert "chain" in fields["story_video_part_route"].annotation.__args__
     pipeline = build_modal_pipeline()
-    assert type(pipeline._preparation).__name__ == "ModalScenePreparation"
-    assert type(pipeline._renderer).__name__ == "ModalSceneRenderer"
+    assert isinstance(pipeline._preparation, LayersScenePreparation)
+    assert isinstance(pipeline._renderer, LayersSceneRenderer)
+    with pytest.raises(ValueError, match="Unsupported video engine"):
+        build_modal_pipeline(engine="ltx")
 
 
 def test_the_layers_engine_is_chosen_by_name_and_checks_no_clip() -> None:
@@ -381,3 +412,115 @@ def test_the_layers_engine_is_chosen_by_name_and_checks_no_clip() -> None:
     assert off._preparation._reader is None and off._preparation._cutter is None
     assert cutting._preparation._reader is not None
     assert cutting._preparation._cutter is not None
+
+
+def _voice_gaps(lines):
+    source = learning_source()
+    for scene, line in zip(source.learning["scenes"], lines, strict=True):
+        scene["narration"] = line
+    assembler = _Assembler()
+    result = VideoPipeline(
+        timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=_Fits(),
+        # The owner's render contains 340 letters/digits spoken in 21.6 seconds.
+        narration=_Narration(seconds_per_letter=21.6 / 340),
+        assembler=assembler, validator=_Validator(),
+    ).run(source)
+    chunks = assembler.job.chunks
+    gaps = [chunks[0].start_ms, result.plan.total_ms - chunks[-1].start_ms - chunks[-1].duration_ms]
+    gaps.extend(
+        after.start_ms - before.start_ms - before.duration_ms
+        for before, after in zip(chunks, chunks[1:])
+    )
+    return result.plan.total_ms, gaps
+
+
+@pytest.mark.parametrize(
+    "fixture", ["round6-real-understanding.json", "round7c-alternate-understanding.json"]
+)
+def test_approved_dog_fallback_voice_and_backend_contract(fixture, monkeypatch):
+    import json
+
+    modal = Path(__file__).resolve().parents[3] / "deployment/modal/srs_v23"
+    monkeypatch.syspath_prepend(str(modal))
+    from story_writer.pipeline import safety_fallback
+
+    from sketch2life.domain.learning_script import check_learning_script
+
+    path = modal / "tests/fixtures" / fixture
+    subject = json.loads(path.read_text(encoding="utf-8"))["main_subject"]
+    request = {
+        "plot": True, "scene_count": 5, "scene_seconds": 6, "max_words": 23,
+        "fact_count": 0, "facts": [], "fact_source": "OBSERVATION",
+    }
+    story, block = safety_fallback({"confirmed_subject": subject["label"],
+                                    "visible_features": subject["visible_features"],
+                                    "adult_confirmed_idea": "Nhân vật tên là Na.",
+                                    "child_age_months": 60, "learning": request})
+    check_learning_script(story, block, request=request, subject=subject["label"])
+    lines = [scene["narration"] for scene in story["scenes"]]
+    speech_seconds = [sum(char.isalnum() for char in line) / (340 / 21.6) for line in lines]
+    assert all(seconds > 3 for seconds in speech_seconds), speech_seconds
+    assert sum(speech_seconds) >= 19.5, speech_seconds
+    total_ms, gaps = _voice_gaps(lines)
+    assert 30_000 <= total_ms <= 35_000
+    assert 1 - sum(gaps) / total_ms >= 0.65
+    assert max(gaps) <= 1_200
+    assert sum(gap > 900 for gap in gaps) <= 2, str(gaps)
+
+
+def test_fable_voice_budget_at_render_calibrated_rate() -> None:
+    lines = (
+        "Chó Mít xuất hiện ở khu vườn nhỏ. Mít muốn dạo chơi thật vui. "
+        "Nắng sớm trải nhẹ khắp mọi nơi đây.",
+        "Đến con đường nhỏ, chó Mít dừng lại. Chó có bốn chân. "
+        "Mít bỗng quên mất lối về quen thuộc.",
+        "Qua rừng thưa, chó Mít nhận ra lối về. Chó có chiếc đuôi cong. "
+        "Lối quen thuộc hiện ngay trước mặt.",
+        "Ở bãi cỏ, chó Mít đi thật vui. Mít nhẹ nhõm vì tìm được lối. Nỗi lo đã biến mất rồi.",
+        "Chiều xuống, chó Mít ở yên bên sân nhà. Mít yên tâm vì đã về. "
+        "Buổi dạo chơi thật vui và êm đềm.",
+    )
+    total_ms, gaps = _voice_gaps(lines)
+    assert 30_000 <= total_ms <= 90_000
+    assert max(gaps) <= 1_200
+    assert 1 - sum(gaps) / total_ms >= 0.65
+    assert sum(gap > 900 for gap in gaps) <= 2, (total_ms, gaps)
+
+
+def test_short_run_four_text_keeps_the_floor_and_caps_scene_transitions():
+    lines = (
+        "Béo đi vào sân. Đuôi Béo cong lên. Béo nhìn mặt trời.",
+        "Chó Béo đi vào bãi cỏ. Béo nhìn chiếc bóng bay.",
+        "Chó Béo đi ra khỏi bãi cỏ. Bóng bay đã bay lên cao. Béo thở phào nhẹ nhõm.",
+        "Chó Béo đi vào khu vực hồ. Mặt nước gợn sóng nhẹ. Béo trông rất hạnh phúc.",
+        "Chó Béo đi vào lối đi nhỏ. Lối đi lát đá sạch sẽ. Béo bước nhanh hơn.",
+    )
+    total_ms, gaps = _voice_gaps(lines)
+    assert total_ms == 30_000
+    # Entries are the two outer margins, then one gap per consecutive clause pair.
+    assert max(gaps[i] for i in (4, 6, 9, 12)) <= 1_050
+    assert sum(gaps) / total_ms >= 0.10  # The short input still needs the 30-second floor.
+
+
+def test_scene_lengths_follow_the_narration_and_the_video_is_at_most_35_seconds() -> None:
+    from sketch2life.application.video_pipeline.learning_timeline import timeline_from_learning
+    from sketch2life.domain.learning_script import SPEECH_LETTERS_PER_SECOND, VOICE_MARGIN_MS
+
+    source = learning_source()
+    lines = (
+        "Chó Mít xuất hiện ở khu vườn nhỏ.",
+        "Chú chó Mít thong thả bước dọc theo con đường nhỏ. Những chiếc lá vàng rơi nhẹ quanh chân chú.",
+        "Qua rừng thưa, chó Mít nhận ra lối về.",
+        "Chú chó Mít thong thả bước dọc theo con đường nhỏ. Những chiếc lá vàng rơi nhẹ quanh chân chú.",
+        "Chiều xuống, chó Mít ở yên bên sân nhà.",
+    )
+    for scene, line in zip(source.learning["scenes"], lines, strict=True):
+        scene["narration"] = line
+    timeline = timeline_from_learning(source)
+
+    lengths = [scene.end_ms - scene.start_ms for scene in timeline.scenes]
+    assert 30_000 <= sum(lengths) <= 35_000
+    assert len(set(lengths)) > 1 and lengths[1] > lengths[0]
+    for line, length in zip(lines, lengths, strict=True):
+        letters = sum(ch.isalnum() for ch in line)
+        assert letters / SPEECH_LETTERS_PER_SECOND * 1000 + VOICE_MARGIN_MS <= length, (line, length)

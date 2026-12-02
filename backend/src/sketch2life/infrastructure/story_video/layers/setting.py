@@ -20,7 +20,13 @@ from sketch2life.infrastructure.story_video.layers.backdrop import (
     painted_backdrop,
 )
 from sketch2life.infrastructure.story_video.layers.painted import PaintedProp, ScenePictures
-from sketch2life.infrastructure.story_video.layers.things import HANGING, thing_picture
+from sketch2life.infrastructure.story_video.layers.things import (
+    HANGING,
+    PROP_PLACE,
+    perch_picture,
+    prop_code,
+    thing_picture,
+)
 
 VIEW_SIZE: Final = {"wide": 0.62, "medium": 1.0, "close": 1.35}  # of the subject's usual size
 _ZOOM: Final = {"wide": 1.0, "medium": 1.18, "close": 1.7}  # into the picture behind
@@ -42,6 +48,12 @@ _HUNG_AT: Final = 0.30
 _PROP_HEIGHT: Final = {"small": 0.18, "medium": 0.30, "large": 0.45}
 _PROP_AT: Final = {"left": 0.16, "right": 0.82, "middle": 0.68}
 _PAINTED_GROUND: Final = 0.79
+# An approved prop code has its own height (``PROP_PLACE``), a little less or more by its size.
+_CODE_SIZE: Final = {"small": 0.8, "medium": 1.0, "large": 1.3}
+_SKY_AT: Final = 0.07  # the top of a thing of the sky, as a share of the frame's height
+_LYING_ABOVE: Final = 0.8  # how much of a thing lying on the ground is above the feet line
+_STAYING: Final = ("stay", "wag", "bob", "wave")  # the subject keeps its place
+_BESIDE_AT: Final = 0.70  # where a standing prop is while the subject stays: close beside it
 # No drawn thing stands in on a painting: a movement to a missing prop becomes one needing none.
 _WITHOUT_GOAL: Final = {"go_to": "cross", "land_on": "enter"}
 _NO_STRIP: Final = ("water", "sky")  # nothing grows in front of the feet there
@@ -52,6 +64,7 @@ class Placed:
     name: str
     picture: Image.Image  # RGBA
     corner: tuple[int, int]
+    anchored: bool = False
 
 
 @dataclass
@@ -66,8 +79,15 @@ class Setting:
     mirrored: bool  # the subject looks left, so the story runs to the left
     things: tuple[Placed, ...] = ()
     goal: tuple[float, float] | None = None  # shares of the frame, for a subject looking right
+    perch: tuple[float, float] | None = None  # screen coordinates as shares, after mirroring
     painted: bool = False  # the picture behind was painted for this scene
-    _kept: dict = field(default_factory=dict, repr=False)
+    rain: bool = False
+    # When the words say the subject travels: from, to (ms on the scene's clock) and the pace.
+    travel: tuple[tuple[int, int, str], ...] = ()
+    _kept: dict[str, Image.Image] = field(default_factory=dict, repr=False)
+    _front: tuple[Image.Image, tuple[int, int]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def _window(self, progress: float) -> tuple[float, float, float, float]:
         width, height = self.size
@@ -90,25 +110,43 @@ class Setting:
         """The picture behind the subject at one instant (a new image each time)."""
 
         still = all(layer.drift == 0 for layer in self.backdrop.layers) or self.blur > 0
-        key = None
-        if still and self.pan[0] == self.pan[1]:
-            key = "behind"
-            if key in self._kept:
-                return self._kept[key].copy()
-        picture = self._viewed(self.backdrop.at(0.0 if self.blur else seconds), progress)
+        if still:
+            plate = self._kept.get("plate")
+            if plate is None:
+                plate = self._kept["plate"] = self.backdrop.at(0.0)
+        else:
+            plate = self.backdrop.at(seconds)
+        fixed = still and self.pan[0] == self.pan[1]
+        if fixed and "behind" in self._kept:
+            return self._kept["behind"].copy()
+        picture = self._viewed(plate, progress)
         if self.blur > 0:
             picture = picture.filter(ImageFilter.GaussianBlur(self.blur))
-        if key:
-            self._kept[key] = picture
-            return picture.copy()
-        return picture
+        if fixed:
+            self._kept["behind"] = picture
+        return picture.copy() if fixed or picture is plate and still else picture
 
-    def front(self, progress: float) -> Image.Image | None:
-        """The strip of ground in front of the feet, seen the same way (not in a close view)."""
-
-        if self.backdrop.front is None or self.stage.view == "close":
+    def front(self, progress: float) -> tuple[Image.Image, tuple[int, int]] | None:
+        """The visible rows of foreground, resized with the same view as the scenery."""
+        picture = self.backdrop.front
+        if picture is None or self.stage.view == "close":
             return None
-        return self._viewed(self.backdrop.front, progress)
+        fixed = self.pan[0] == self.pan[1] or self.zoom <= 1.0001
+        if fixed and self._front is not None:
+            return self._front
+        if self.zoom > 1.0001:
+            source = self._kept.get("front_source")
+            if source is None:
+                source = self._kept["front_source"] = picture.convert("RGBa")
+            picture = self._viewed(source, progress)
+        bounds = picture.getbbox()
+        if bounds is None:
+            return None
+        # Pillow also resizes in premultiplied alpha for RGBA. Convert only the visible strip back.
+        result = picture.crop(bounds).convert("RGBA"), (bounds[0], bounds[1])
+        if fixed:
+            self._front = result
+        return result
 
     def shift(self, progress: float) -> int:
         """How far, in pixels, the things have moved with the picture behind them."""
@@ -146,18 +184,47 @@ def _standing(
     placed: list[Placed] = []
     targets: dict[str, tuple[float, float]] = {}
     free = ["right", "left", "middle"]
-    for index, prop in enumerate(props[: len(free)]):
+    # An explicit destination is placed first so the subject heads toward that prop.
+    def is_goal(prop: PaintedProp) -> bool:
+        return prop.name == stage.goal or (
+            stage.goal == "branch" and "branch" in prop.name.casefold()
+        )
+
+    ordered = sorted(props, key=lambda prop: not is_goal(prop))
+    for index, prop in enumerate(ordered[: len(free)]):
         side = "right" if index == 0 else (prop.side if prop.side in free else free[0])
         free.remove(side)
-        tall = max(8, round(height * _PROP_HEIGHT[prop.size] * _THING_VIEW[stage.view]))
+        code = prop_code(prop.name)
+        share, where = (_PROP_HEIGHT[prop.size], "stand") if code is None else PROP_PLACE[code]
+        if code is not None:
+            share *= _CODE_SIZE[prop.size]
+        tall = max(8, round(height * share * _THING_VIEW[stage.view]))
         wide = max(1, round(prop.picture.width * tall / prop.picture.height))
         if wide > width * 0.4:
             tall, wide = max(8, round(tall * width * 0.4 / wide)), round(width * 0.4)
         picture = prop.picture.resize((wide, tall), Image.Resampling.LANCZOS)
         if stage.light != "day":
             picture = _graded(picture, stage.light)
-        across = _PROP_AT[side]
-        top = round(height * (ground + 0.012)) - tall
+        across = 0.72 if stage.action == "play" and prop.name == stage.goal else _PROP_AT[side]
+        if code is not None and where == "stand" and index == 0 and stage.action in _STAYING:
+            across = _BESIDE_AT  # the subject does not go to it: it is already beside it
+        bounds = picture.getchannel("A").getbbox() or (0, 0, wide, tall)
+        is_ball = any(word in prop.name.casefold() for word in ("ball", "b\u00f3ng"))
+        on_line = is_ball or (stage.action == "play" and prop.name == stage.goal)
+        if stage.action == "land_on" and stage.goal == "branch" and is_goal(prop):
+            top = round(height * .49 - tall / 2)
+        elif where == "sky":
+            top = round(height * _SKY_AT)
+        elif where == "hang":
+            top = round(height * _HUNG_AT - tall / 2)
+        elif where == "lie":
+            # Flat on the ground and seen from a little above: it reaches just under the feet.
+            top = round(height * ground - _LYING_ABOVE * tall)
+        else:
+            top = (
+                round(height * ground) - bounds[3] if on_line
+                else round(height * (ground + 0.012)) - tall
+            )
         left = min(max(round(width * across - wide / 2), 0), width - wide)
         if mirrored:
             picture = ImageOps.mirror(picture)
@@ -166,6 +233,44 @@ def _standing(
         targets[side] = (across, (top + 0.2 * tall) / height)
     goal = next((targets[side] for side in ("right", "middle", "left") if side in targets), None)
     return tuple(placed), goal if stage.goal is not None else None
+
+
+def _perch_site(placed: Sequence[Placed], size: tuple[int, int]) -> tuple[float, float] | None:
+    branch = next((item for item in placed if "branch" in item.name.casefold()), None)
+    if branch is None:
+        return None
+    alpha = branch.picture.getchannel("A")
+    middle = alpha.width // 2
+    strip = alpha.crop((max(0, middle - 2), 0, middle + 3, alpha.height)).point(
+        [0] * 128 + [255] * 128,
+    )
+    if branch.anchored:
+        # The landing stretch is level and runs across the centre of the drawn branch.
+        support = alpha.crop((middle, 0, middle + 1, alpha.height)).point(
+            [0] * 128 + [255] * 128
+        ).getbbox()
+        if support is not None:
+            x, y = branch.corner
+            return (x + middle) / size[0], (y + support[1]) / size[1]
+    hit = strip.getbbox()
+    if hit is None:
+        return None
+    # Find the broad wooden surface in the middle, below any leafy sprig.
+    surface = hit[1]
+    reach = max(1, alpha.width // 7)
+    pixels = branch.picture.load()
+    across = range(max(0, middle - reach), min(alpha.width, middle + reach))
+    for y in range(surface, alpha.height):
+        wood = sum(
+            a > 128 and r > g + 12 and g > b + 12
+            for r, g, b, a in (pixels[x, y] for x in across)
+        )
+        if wood >= reach:
+            surface = y
+            break
+    left, top = branch.corner
+    width, height = size
+    return (left + middle) / width, (top + surface + 2) / height
 
 
 def setting_for(
@@ -178,6 +283,8 @@ def setting_for(
     pictures: Mapping[str, Sequence[Picture]] | None = None,
     painted_things: Mapping[str, Image.Image] | None = None,
     painted: ScenePictures | None = None,
+    rain: bool = False,
+    bird: bool = False,
 ) -> Setting:
     """The surroundings of one scene. ``key`` keeps one video's pictures the same from scene to
     scene; approved paintings (``pictures``, ``painted_things``) take the place of drawn ones.
@@ -187,7 +294,15 @@ def setting_for(
 
     painting = painted is not None and painted.background is not None
     props = () if painted is None else painted.props
-    if painting and stage.action in _WITHOUT_GOAL and (not props or stage.goal is None):
+    perch = stage.action == "land_on" and stage.goal == "branch"
+    anchored_branch = bird and (perch or "branch" in stage.things
+                                or any("branch" in prop.name.casefold() for prop in props))
+    if anchored_branch:
+        props = tuple(prop for prop in props if "branch" not in prop.name.casefold())
+    if (
+        painting and not perch and stage.action in _WITHOUT_GOAL
+        and (not props or stage.goal is None)
+    ):
         stage = replace(stage, action=_WITHOUT_GOAL[stage.action], goal=None)
     if painting:
         backdrop = painted_backdrop(painted.background, _PAINTED_GROUND, size, stage.place)
@@ -210,11 +325,35 @@ def setting_for(
     width, height = size
     placed: list[Placed] = []
     goal = None
-    props = () if painted is None else painted.props
     if props:
         standing, goal = _standing(props, stage, size, backdrop.ground_y, mirrored)
         placed.extend(standing)
-    for number, name in enumerate(() if props or painting else stage.things[: len(_SIDES)]):
+    drawn = () if props or painting else stage.things[: len(_SIDES)]
+    if anchored_branch:
+        drawn = tuple(name for name in drawn if name != "branch")
+        wide = max(8, round(width * .54))
+        tall = max(8, round(height * .26 * _THING_VIEW[stage.view]))
+        picture = perch_picture(wide, tall)
+        if stage.light != "day":
+            picture = _graded(picture, stage.light)
+        if mirrored:
+            picture = ImageOps.mirror(picture)
+        top = round(height * (.55 if perch else _HUNG_AT) - tall / 2)
+        left = 0 if mirrored else width - wide
+        placed.insert(0, Placed("branch", picture, (left, top), anchored=True))
+        if perch or stage.goal == "branch":
+            goal = (.73, .55 if perch else _HUNG_AT)
+    elif perch and "branch" not in drawn and not any("branch" in p.name.casefold() for p in props):
+        drawn = (*drawn, "branch")
+    if stage.action == "play" and stage.goal == "ball" and not any(p.name == "ball" for p in props):
+        ball = thing_picture("ball", max(8, round(height * .10)))
+        standing, goal = _standing(
+            (PaintedProp("ball", "right", "small", ball),),
+            stage, size, backdrop.ground_y, mirrored,
+        )
+        placed.extend(standing)
+        drawn = tuple(name for name in drawn if name != "ball")
+    for number, name in enumerate(drawn):
         tall = max(8, round(height * _HEIGHT[name] * _THING_VIEW[stage.view]))
         painted = (painted_things or {}).get(name)
         if painted is None:
@@ -226,8 +365,9 @@ def setting_for(
             picture = _graded(picture, stage.light)
         across = _SIDES[number]
         if name in HANGING:
-            top = round(height * _HUNG_AT - tall / 2)
-            target = (across, _HUNG_AT + 0.12 * tall / height)
+            hang_at = .49 if name == "branch" and perch else _HUNG_AT
+            top = round(height * hang_at - tall / 2)
+            target = (across, hang_at + 0.12 * tall / height)
         else:
             top = round(height * (backdrop.ground_y + 0.012)) - tall
             target = (across, (top + 0.2 * tall) / height)
@@ -250,7 +390,9 @@ def setting_for(
         mirrored=mirrored,
         things=tuple(placed),
         goal=goal,
+        perch=_perch_site(placed, size) if perch else None,
         painted=painting,
+        rain=rain,
     )
 
 

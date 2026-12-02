@@ -24,7 +24,8 @@ MIN_CUE_MS: Final = 1_200
 MAX_LINES: Final = 2
 MAX_LINE_CHARS: Final = 32
 CUE_GAP_MS: Final = 40  # between the end of one cue and the start of the next
-_CLAUSE_END = re.compile(r"(?<=[,;:.!?…])\s+|\s+[—–-]\s+")
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
+_CLAUSE_END = re.compile(r"(?<=[,;:])\s+|(?<= [—–-])\s+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,19 +56,30 @@ class CaptionError(ValueError):
 
 
 def split_clauses(text: str) -> list[str]:
-    """Clauses of a display text at punctuation; one-word clauses are merged into the next one."""
+    """Split at sentence and clause breaks, keeping short lead-ins with their sentence."""
 
-    parts = [part.strip() for part in _CLAUSE_END.split(" ".join(text.split())) if part.strip()]
-    merged: list[str] = []
-    for part in parts:
-        if merged and len(merged[-1].split()) < 2:
-            merged[-1] = f"{merged[-1]} {part}"
-        else:
-            merged.append(part)
-    if len(merged) > 1 and len(merged[-1].split()) < 2:
-        tail = merged.pop()
-        merged[-1] = f"{merged[-1]} {tail}"
-    return merged or [" ".join(text.split())]
+    normalized = " ".join(text.split())
+    clauses: list[str] = []
+    for sentence in _SENTENCE_END.split(normalized):
+        if _fits(sentence):
+            clauses.append(sentence)
+            continue
+        parts: list[str] = []
+        pending = ""
+        for part in _CLAUSE_END.split(sentence):
+            joined = f"{pending} {part}" if pending else part
+            if len(part.split()) <= 3 and part.endswith((",", ";", ":")):
+                pending = joined
+                continue
+            parts.append(joined)
+            pending = ""
+        if pending:
+            parts.append(pending)
+        if len(parts) > 1 and len(parts[-1].split()) < 2:
+            tail = parts.pop()
+            parts[-1] = f"{parts[-1]} {tail}"
+        clauses.extend(parts)
+    return clauses
 
 
 def wrap_caption(text: str, *, max_chars: int = MAX_LINE_CHARS) -> list[str]:

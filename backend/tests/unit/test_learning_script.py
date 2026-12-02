@@ -67,11 +67,29 @@ def _check(story: dict[str, Any] | None = None, learning: dict[str, Any] | None 
     )
 
 
+def test_directed_plot_can_keep_only_the_grounded_part_facts() -> None:
+    block = _learning()
+    block["facts"] = [FACTS[1]]
+    for scene in block["scenes"]:
+        if scene["fact_id"] != "beak":
+            scene["fact_id"] = None
+
+    checked = _check(learning=block, plot=True, facts=FACTS)
+
+    assert checked["facts"] == [FACTS[1]]
+    block["facts"] = []
+    block["scenes"][1]["fact_id"] = None
+    checked = _check(learning=block, plot=True, facts=FACTS)
+    assert learning_view(checked) is None
+    with pytest.raises(LearningScriptError, match="LEARNING_SHAPE_INVALID"):
+        _check(learning=_learning(), plot=True, facts=FACTS)
+
+
 @pytest.mark.parametrize(
     "months, expected",
     [
-        (36, (5, 25, 5)),
-        (71, (5, 25, 5)),
+        (36, (5, 23, 5)),
+        (71, (5, 23, 5)),
         (72, (6, 32, 6)),
         (107, (6, 32, 6)),
         (108, (7, 32, 7)),
@@ -82,7 +100,7 @@ def test_the_age_table_of_the_plan(months: int, expected: tuple[int, int, int]) 
     band = band_for_age_months(months)
 
     assert (band.scene_count, band.max_words, band.fact_count) == expected
-    assert band.scene_seconds == 10
+    assert band.scene_seconds == (7 if months <= 71 else 10)
     assert 30 <= band.scene_count * band.scene_seconds <= 90
 
 
@@ -260,3 +278,81 @@ def test_the_writers_stage_is_kept_when_it_comes_from_the_lists() -> None:
         "place": "farm", "light": "evening", "view": "wide", "things": ["tree"], "move": "enter"
     }
     assert all("stage" not in scene for scene in checked["scenes"][1:])
+
+
+def test_a_fish_lesson_plot_keeps_all_three_fact_kinds() -> None:
+    facts = [
+        {"id": "kind", "kind": "WHAT_IT_IS", "part": None,
+         "text": "Cá là động vật sống dưới nước.", "key_terms": ["động vật"]},
+        {"id": "fin", "kind": "PART", "part": "vây",
+         "text": "Cá có vây ở hai bên.", "key_terms": ["vây"]},
+        {"id": "use", "kind": "USE", "part": None,
+         "text": "Cá giúp giữ cân bằng môi trường.", "key_terms": ["môi trường"]},
+    ]
+    lines = ["Cá Mít xuất hiện.", *(fact["text"] for fact in facts), "Cá Mít đã về."]
+    learning = {**_learning(), "fact_source": "LESSON", "facts": facts}
+    for entry, fact in zip(learning["scenes"], [None, *facts, None], strict=True):
+        entry["fact_id"] = fact["id"] if fact else None
+        entry["part"] = fact["part"] if fact else None
+
+    checked = check_learning_script(_story(lines), learning, request=_request(plot=True), subject="con cá")
+
+    assert checked["facts"] == facts
+    assert learning_view(checked) == {
+        "fact_source": "LESSON", "verified": False, "points": [fact["text"] for fact in facts],
+    }
+
+
+# ---- scene length from the narration (owner decision 2026-12-02) ----
+
+_LONG = "Chó Mít đi qua khu vườn nhỏ và ngắm những bông hoa vàng rực rỡ."
+_SHORT = "Chó Mít đi vào vườn."
+
+
+def test_scene_length_follows_the_narration_inside_the_video_window() -> None:
+    from sketch2life.domain.learning_script import scene_seconds_for
+
+    mixed = scene_seconds_for([_SHORT, _LONG, _SHORT, _LONG, _SHORT], 7)
+    assert all(5 <= value <= 7 for value in mixed)
+    assert 30 <= sum(mixed) <= 35
+    assert mixed[1] >= mixed[0] and mixed[3] >= mixed[2]  # a long scene is never shorter than a short one
+    assert scene_seconds_for(["x"] * 5, 7) == [6] * 5  # short voices reach the 30-second floor
+    assert scene_seconds_for([_LONG * 3] * 5, 7) == [7] * 5  # a long voice is capped at the band's seven
+
+
+def test_each_scene_fits_its_own_voice_and_the_video_is_at_most_35_seconds() -> None:
+    from sketch2life.domain.learning_script import (
+        SPEECH_LETTERS_PER_SECOND,
+        VOICE_MARGIN_MS,
+        scene_seconds_for,
+    )
+
+    narrations = [
+        "Chó Mít xuất hiện ở khu vườn nhỏ. Mít muốn dạo chơi thật vui.",
+        "Đến con đường nhỏ, chó Mít dừng lại. Chó có bốn chân.",
+        "Qua rừng thưa, chó Mít nhận ra lối về.",
+        "Ở bãi cỏ, chó Mít đi thật vui. Mít nhẹ nhõm vì tìm được lối.",
+        "Chiều xuống, chó Mít ở yên bên sân nhà. Mít yên tâm vì đã về.",
+    ]
+    seconds = scene_seconds_for(narrations, 7)
+    assert sum(seconds) <= 35
+    for text, length in zip(narrations, seconds, strict=True):
+        letters = sum(ch.isalnum() for ch in text)
+        assert letters / SPEECH_LETTERS_PER_SECOND * 1000 + VOICE_MARGIN_MS <= length * 1000, (text, length)
+
+
+def test_the_checker_requires_the_derived_scene_lengths() -> None:
+    from sketch2life.domain.learning_script import LearningScriptError, fits_voice, scene_seconds_for
+
+    assert fits_voice(5, 7) and not fits_voice(5, 10) and not fits_voice(6, 10) and not fits_voice(7, 10)
+    story = _story()
+    derived = scene_seconds_for([scene["narration"] for scene in story["scenes"]], 7)
+    for scene, seconds in zip(story["scenes"], derived, strict=True):
+        scene["duration_ms"] = seconds * 1000
+    _check(story, max_words=23, scene_seconds=7)
+    # Seven seconds for every scene is no longer what the narration sets.
+    for scene in story["scenes"]:
+        scene["duration_ms"] = 7_000
+    with pytest.raises(LearningScriptError) as error:
+        _check(story, max_words=23, scene_seconds=7)
+    assert error.value.code == "LEARNING_SCENE_LENGTH"

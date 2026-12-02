@@ -213,7 +213,7 @@ def test_box_shares_become_pixels_of_the_picture() -> None:
     [
         {"id": "a", "png": b"GIF89a", "boxes": []},
         {"id": "../a", "png": png(), "boxes": []},
-        {"id": "a", "png": png(), "boxes": [{"concept": "arm", "box": [0, 0, 1, 1]}]},
+        {"id": "a", "png": png(), "boxes": [{"concept": "horn", "box": [0, 0, 1, 1]}]},
         {"id": "a", "png": png(), "boxes": [{"concept": "leg", "box": [0.5, 0, 0.2, 1]}]},
     ],
 )

@@ -187,10 +187,7 @@ class _Kept(_Runner):
 
 def test_final_clips_are_joined_as_they_are(tmp_path) -> None:
     plan, runner = _plan(), _Kept()
-    font = tmp_path / "font.ttf"
-    font.write_bytes(b"font")
-
-    FfmpegAssembler(runner=runner, subtitle_font=str(font)).assemble(_final_job(plan))
+    FfmpegAssembler(runner=runner, subtitle_font=str(TEST_FONT)).assemble(_final_job(plan))
 
     assert len(runner.commands) == 2  # the join and the sound
     assert runner.joined == [f"clip-{item.index}".encode() for item in plan.scenes]
@@ -216,7 +213,7 @@ def test_one_clip_that_needs_work_sends_every_clip_through_the_encoder(reason, t
         job = replace(job, clips=[replace(clip, frames=item.target_frames) for clip, item
                                   in zip(job.clips, plan.scenes, strict=True)])
 
-    FfmpegAssembler(runner=runner, label_font=str(font), subtitle_font=str(font)).assemble(job)
+    FfmpegAssembler(runner=runner, label_font=str(font), subtitle_font=str(TEST_FONT)).assemble(job)
 
     assert len(runner.commands) == len(plan.scenes) + 2
 
@@ -268,6 +265,9 @@ class _AllAtOnce:
     def __init__(self) -> None:
         self.asked: list[list[int]] = []
 
+    def check_safety_assets(self, jobs) -> None:
+        """Passes: the pipeline refuses a renderer without this check."""
+
     def render(self, job):
         raise AssertionError("asked one by one")
 
@@ -276,7 +276,7 @@ class _AllAtOnce:
         for job in reversed(jobs):
             check()
             on_done(job.scene.index)
-        return [SceneClip(job.scene.index, b"clip", job.scene.model_frames) for job in jobs]
+        return [SceneClip(job.scene.index, b"clip", job.scene.target_frames) for job in jobs]
 
 
 def test_the_pipeline_asks_for_every_scene_together_and_progress_only_goes_forward() -> None:

@@ -50,7 +50,7 @@ class Attempt:
     creative: bool = False
 
 
-_ATTEMPT: ContextVar[Attempt] = ContextVar("qwen_generation_attempt", default=Attempt())
+_ATTEMPT: ContextVar[Attempt] = ContextVar("qwen_generation_attempt", default=Attempt())  # noqa: B039 - Attempt is frozen.
 
 
 def current_attempt() -> Attempt:
@@ -151,6 +151,7 @@ class VllmTextModel:
         *,
         generation_config: Any = None,
         prefix_allowed_tokens_fn: Any = None,
+        force_greedy: bool = False,
         **options: Any,
     ) -> Any:
         if any(options.get(key) is not None for key in _IMAGE_INPUT_KEYS):
@@ -167,7 +168,7 @@ class VllmTextModel:
             value = options.get(name)
             return value if value is not None else getattr(config, name, None)
 
-        sampling = self._sampling(
+        sampling = {"temperature": 0.0} if force_greedy else self._sampling(
             do_sample=bool(setting("do_sample")),
             temperature=setting("temperature"),
             top_p=setting("top_p"),

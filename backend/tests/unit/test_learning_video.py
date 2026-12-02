@@ -37,7 +37,8 @@ def _learning_source(**changes: Any) -> Any:
 def test_every_age_band_fits_its_longest_narration_in_a_ten_second_scene(months: int, scenes: int) -> None:
     profile = learning_profile(months)
 
-    assert (profile.scene_count, profile.scene_seconds, profile.dialogue_max_lines) == (scenes, 10, 0)
+    seconds = 7 if months == 48 else 10
+    assert (profile.scene_count, profile.scene_seconds, profile.dialogue_max_lines) == (scenes, seconds, 0)
     longest_voice = profile.narration_max_words * 5.5 * 0.8 / ((profile.speech_cps_min + profile.speech_cps_max) / 2)
     assert longest_voice < 10 - 0.7
     assert profile.scene_seconds * 24 <= MAX_SCENE_FRAMES
@@ -49,7 +50,7 @@ def test_the_timeline_speaks_the_confirmed_text_with_open_ground_in_every_backgr
     timeline = timeline_from_learning(source)
 
     assert [scene.narration.text for scene in timeline.scenes] == NARRATIONS
-    assert timeline.total_ms == 50_000 and timeline.title == "Gà Vàng trong vườn"
+    assert 30_000 <= timeline.total_ms <= 35_000 and timeline.title == "Gà Vàng trong vườn"
     assert all(scene.dialogue == () and scene.interactions == () for scene in timeline.scenes)
     assert timeline.scenes[0].visual_prompt == "The chick pecks the ground gently."
     assert all(scene.background_prompt.endswith(GROUND_CLAUSE) for scene in timeline.scenes)
@@ -95,10 +96,23 @@ def test_a_learning_video_needs_no_second_writing_model() -> None:
 
     result = pipeline.run(_learning_source(), progress=None)
 
-    assert len(prompts) == 5 and result.plan.total_ms >= 50_000
+    assert len(prompts) == 5 and result.plan.total_ms >= 30_000
     spoken = [line.text for scene in result.plan.scenes for line in scene.lines]
     assert spoken == NARRATIONS
     assert " ".join(cue_text for cue_text in (cue.text for cue in result.cues)).split()[:3] == NARRATIONS[0].split()[:3]
+
+
+@pytest.mark.parametrize("age_months", [84, 114])
+def test_an_older_childs_five_scene_directed_script_reaches_the_renderer(age_months) -> None:
+    source = _learning_source(age_months=age_months)
+    for scene in source.learning["scenes"]:
+        scene["direction"] = {"background_en": scene["setting_en"], "props": []}
+    pipeline, _ = _pipeline()
+
+    result = pipeline.run(source)
+
+    assert len(result.plan.scenes) == 5
+    assert [scene.lines[0].text for scene in result.plan.scenes] == NARRATIONS
 
 
 def test_a_script_that_does_not_fit_the_childs_age_is_refused_with_a_code() -> None:
@@ -113,14 +127,17 @@ def test_a_script_that_does_not_fit_the_childs_age_is_refused_with_a_code() -> N
 
 def test_a_pause_separates_the_two_sentences_of_a_learning_scene() -> None:
     source = _learning_source()
-    source.learning["scenes"][0]["narration"] = "Gà Vàng là một loài chim, ai cũng biết. Bạn ấy sống ở sân vườn."
+    source.learning["scenes"][0]["narration"] = (
+        "Gà Vàng là một loài chim quen thuộc, ai cũng biết. "
+        "Bạn ấy sống ở sân vườn."
+    )
     pipeline, _ = _pipeline()
 
     pipeline.run(source)
 
     first, comma, second = pipeline._assembler.job.chunks[:3]
     assert second.start_ms - (comma.start_ms + comma.duration_ms) >= SENTENCE_PAUSE_MS
-    assert comma.start_ms - (first.start_ms + first.duration_ms) < SENTENCE_PAUSE_MS  # a comma is not a pause
+    assert comma.start_ms - (first.start_ms + first.duration_ms) <= 100  # caption hold, not sentence padding
 
 
 def test_learning_scene_starts_promptly_without_cutting_chunks_or_beats() -> None:
@@ -137,12 +154,12 @@ def test_learning_scene_starts_promptly_without_cutting_chunks_or_beats() -> Non
         assert all(a.start_ms + a.duration_ms <= b.start_ms for a, b in zip(chunks, chunks[1:]))
 
 
-def test_a_scene_that_teaches_a_part_is_labelled_with_its_name() -> None:
+def test_fallback_renderer_does_not_add_a_fixed_time_part_label() -> None:
     pipeline, _ = _pipeline()
 
     pipeline.run(_learning_source())
 
-    assert pipeline._assembler.job.part_labels == {2: "Mỏ"}
+    assert pipeline._assembler.job.part_labels == {}
 
 
 def test_an_ordinary_story_has_no_part_labels() -> None:

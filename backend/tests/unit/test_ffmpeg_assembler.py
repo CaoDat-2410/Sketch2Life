@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,14 +20,14 @@ from sketch2life.application.video_pipeline.story_timeline import parse_timeline
 from sketch2life.application.video_pipeline.timeline_planner import assign_timing
 from sketch2life.application.video_pipeline.video_plan import apply_stretches, build_video_plan
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
+from sketch2life.infrastructure.story_video.typography import story_font
 
 TEST_FONT = Path(__file__).resolve().parents[3] / ".claude/plugins/anthropic-skills/skills/canvas-design/canvas-fonts/BricolageGrotesque-Regular.ttf"
 
 
 @pytest.fixture(autouse=True)
 def subtitle_font(monkeypatch, tmp_path):
-    font = tmp_path / "subtitle.ttf"
-    font.write_bytes(b"font")
+    font = Path(story_font())
     original = FfmpegAssembler.__init__
 
     def init(self, **kwargs):
@@ -67,7 +68,7 @@ class _Runner:
 
 
 def _job(plan, chunks=None):
-    clips = [SceneClip(s.index, b"clip", s.model_frames) for s in plan.scenes]
+    clips = [SceneClip(s.index, b"clip", s.target_frames) for s in plan.scenes]
     chunks = chunks if chunks is not None else [PlacedChunk(500, b"RIFFwav", 40, 30, 2_000)]
     return AssembleJob(plan=plan, clips=clips, chunks=chunks, cues=[Cue(0, 1000, "Rùa con bò đi.", "narration")])
 
@@ -119,6 +120,18 @@ def test_the_narration_is_trimmed_placed_normalised_and_faststart() -> None:
     assert "loudnorm=I=-16" in graph and f"whole_dur={plan.total_frames / 24:.3f}" in graph
     assert mux[mux.index("-movflags") + 1] == "+faststart" and mux[mux.index("-t") + 1] == f"{plan.total_frames / 24:.3f}"
     assert "libx264" in mux and "aac" in mux and "[vout]" in mux
+
+
+def test_narration_trim_keeps_its_natural_duration() -> None:
+    runner = _Runner()
+    chunk = PlacedChunk(500, b"RIFFwav", 140, 210, 1_200)
+
+    FfmpegAssembler(runner=runner).assemble(_job(_plan(), chunks=[chunk]))
+
+    mux = runner.commands[-1]
+    graph = mux[mux.index("-filter_complex") + 1]
+    assert "atrim=start=0.140:duration=1.200,asetpts=PTS-STARTPTS,adelay=500" in graph
+    assert "atempo" not in graph
 
 
 def test_missing_clips_missing_narration_and_ffmpeg_failures_are_reported() -> None:
@@ -184,8 +197,8 @@ def test_subtitles_are_burned_at_cue_times_and_missing_input_fails(tmp_path):
     runner = _Runner()
     FfmpegAssembler(runner=runner).assemble(job)
     graph = runner.commands[-1][runner.commands[-1].index("-filter_complex") + 1]
-    assert "drawtext=" in graph and "gte(t,0.000)*lt(t,1.000)" in graph
-    assert "boxcolor=black@0.75" in graph and "y=h-text_h-48" in graph
+    assert "overlay=" in graph and "gte(t,0.000)*lt(t,1.000)" in graph
+    assert "x=(W-w)/2:y=H-h-18" in graph
     for assembler, bad, code in (
         (FfmpegAssembler(runner=_Runner(), subtitle_font=str(tmp_path / "missing.ttf")), job,
          "VIDEO_ASSEMBLE_SUBTITLE_FONT_MISSING"),
@@ -199,3 +212,21 @@ def test_subtitles_are_burned_at_cue_times_and_missing_input_fails(tmp_path):
         with pytest.raises(VideoPipelineError) as error:
             assembler.assemble(bad)
         assert error.value.code == code
+
+
+def test_subtitles_balance_lines_and_center_them(tmp_path):
+    from sketch2life.infrastructure.story_video.ffmpeg_assembler import _subtitle_lines
+    from PIL import Image
+    plan = _plan()
+    text = "Trên đường, chó Héo dừng lại khi mưa rơi."
+    job = replace(_job(plan), cues=[Cue(0, 1000, text, "narration")])
+    command = FfmpegAssembler()._mux_command(
+        tmp_path, tmp_path / "silent.mp4", tmp_path / "final.mp4", job, plan.total_frames
+    )
+    graph = command[command.index("-filter_complex") + 1]
+    lines = _subtitle_lines(text)
+    assert len(lines) == 2 and all(len(line.split()) >= 3 for line in lines)
+    assert abs(len(lines[0]) - len(lines[1])) <= 8
+    assert "x=(W-w)/2:y=H-h-18" in graph
+    with Image.open(tmp_path / "subtitle-0.png") as subtitle:
+        assert subtitle.mode == "RGBA" and subtitle.height < 110

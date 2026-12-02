@@ -7,8 +7,10 @@ from dataclasses import replace
 
 import pytest
 from PIL import Image, ImageChops, ImageDraw, ImageStat
+from sketch2life.domain.layer_beats import scene_beats
 from sketch2life.domain.layer_moves import HOME_X, move_at
-from sketch2life.domain.layer_stage import ACTIONS, THINGS, Stage
+from sketch2life.domain.layer_scene import Subject, plan_scene
+from sketch2life.domain.layer_stage import ACTIONS, THINGS, Proposal, SceneWords, Stage, plan_stages
 from sketch2life.infrastructure.story_video.layers.art import cut_subject, paper_mask
 from sketch2life.infrastructure.story_video.layers.painted import ScenePictures
 from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer
@@ -64,11 +66,18 @@ def widths(renderer: LayerRenderer) -> list[int]:
     return [right - left for left, _top, right, _bottom in renderer.report.subject_boxes]
 
 
-def test_a_nearer_view_shows_the_subject_larger() -> None:
-    sizes = [widths(made(Stage("garden", view=view))[0])[-1]
-             for view in ("wide", "medium", "close")]
+def test_subject_size_is_pinned_across_scenes_and_actions() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
+    sizes = set()
+    for index, (view, action) in enumerate(
+        (("wide", "enter"), ("medium", "cross"), ("close", "bob")), start=1
+    ):
+        setting = setting_for(Stage("garden", view=view, action=action), index, SIZE, key="drawing")
+        list(renderer.frames(_scene(duration=2_000, motion="float"), setting))
+        sizes.update(widths(renderer))
+        assert renderer.report.outside_frame == 0
 
-    assert sizes[0] < sizes[1] < sizes[2]
+    assert len(sizes) == 1
 
 
 @pytest.mark.parametrize("action", ACTIONS)
@@ -81,7 +90,7 @@ def test_no_staged_scene_lets_the_subject_leave_the_picture(action: str) -> None
         assert renderer.report.outside_frame == 0, view
 
 
-def test_going_home_the_subject_ends_small_beside_the_hive() -> None:
+def test_going_home_the_subject_stays_its_size_beside_the_hive() -> None:
     renderer, _frames = made(
         Stage("garden", view="wide", action="go_to", things=("hive",), goal="hive")
     )
@@ -90,8 +99,9 @@ def test_going_home_the_subject_ends_small_beside_the_hive() -> None:
         Stage("garden", things=("hive",), goal="hive"), 1, SIZE, key="drawing"
     ).goal
 
-    assert last[2] - last[0] < 0.55 * (first[2] - first[0])
-    assert abs((last[0] + last[2]) / 2 - hive[0] * 640) < 0.12 * 640
+    assert last[2] - last[0] == first[2] - first[0]
+    assert last[0] > first[0] + 40  # it went towards the hive
+    assert 0 < hive[0] * 640 - last[2] < 0.2 * 640  # and stands beside it, not over it
 
 
 def test_a_subject_looking_left_travels_to_the_left() -> None:
@@ -135,6 +145,55 @@ def test_numbers_stay_off_a_subject_shown_close() -> None:
     assert renderer.report.numbers_over_subject == 0
 
 
+def test_land_travel_and_leg_count_keep_the_soles_and_shadow_on_the_painted_ground() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=4)
+    flat = (150, 190, 125)
+    painted = ScenePictures(Image.new("RGB", SIZE, flat))
+    count = _event("count", label="chân", boxes=LEGS, count=4, end=2_000)
+    scene = _scene(count, duration=2_000, motion="travel")
+    start = None
+
+    for index, (place, action) in enumerate(
+        (("garden", "enter"), ("road", "stay"), ("forest", "cross"),
+         ("meadow", "stay"), ("farm", "wag")), 1
+    ):
+        setting = setting_for(Stage(place, action=action), index, SIZE, key="dog", painted=painted)
+        ground = round(setting.backdrop.ground_y * SIZE[1])
+        for frame in renderer.frames(scene, setting, start_at=start):
+            left, _top, right, bottom = renderer.report.subject_boxes[-1]
+            assert abs(bottom - ground) <= 1
+            assert frame.getpixel(((left + right) // 2, ground + 2)) != flat
+        start = renderer.end_position(scene, setting, start)
+
+
+@pytest.mark.parametrize("boxes", [(), LEGS], ids=["unlocated", "located"])
+def test_leg_counts_follow_the_legs_without_covering_captions(monkeypatch, boxes) -> None:
+    pills = []
+    draw_pill = ImageDraw.ImageDraw.rounded_rectangle
+
+    def record_pill(draw, xy, *args, **kwargs):
+        if kwargs.get("outline") == (255, 188, 0):
+            pills.append(xy)
+        return draw_pill(draw, xy, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rounded_rectangle", record_pill)
+    renderer = LayerRenderer(_art(), size=SIZE, fps=8)
+    setting = setting_for(Stage("road", action="cross"), 2, SIZE, key="dog")
+    count = _event("count", label="chân", boxes=boxes, count=4)
+
+    list(renderer.frames(_scene(count, motion="travel"), setting))
+
+    subjects = renderer.report.subject_boxes
+    assert subjects[0][0] != subjects[-1][0]
+    assert 0 < len(pills) < len(subjects)  # the small tag fades with the badges
+    for (_, top, _, bottom), (x0, y0, x1, y1) in zip(subjects, pills, strict=False):
+        assert 0 <= x0 < x1 <= SIZE[0] and 0 <= y0 < y1 <= SIZE[1] * 0.78
+        assert (y0 + y1) / 2 >= top + 0.65 * (bottom - top)
+    report = renderer.report
+    assert report.numbers_shown == [1, 2, 3, 4]
+    assert len(report.number_places) == 4
+
+
 @pytest.mark.parametrize("view", ["medium", "close"])
 @pytest.mark.parametrize("motion", ["float", "hop"])
 def test_numbers_of_low_pieces_stand_under_a_subject_that_bobs(view: str, motion: str) -> None:
@@ -155,7 +214,7 @@ def test_parts_are_taught_before_the_subject_sets_off(action: str) -> None:
     stage = Stage("garden", view="medium", action=action, things=things,
                   goal=things[0] if things else None)
     renderer = LayerRenderer(_art(), size=SIZE, fps=12)
-    scene = _scene(_event("count", label="chân", boxes=LEGS, count=4, end=8_000), duration=8_000)
+    scene = _scene(_event("count", label="chân", boxes=LEGS, count=4, end=4_000), duration=8_000)
     setting = setting_for(stage, 1, SIZE, key="drawing")
     labelled: list[int] = []
     for _frame in renderer.frames(scene, setting):
@@ -170,6 +229,74 @@ def test_parts_are_taught_before_the_subject_sets_off(action: str) -> None:
     assert max(box[0] for box in waiting) == min(box[0] for box in waiting)
     assert 0 < max(box[1] for box in waiting) - min(box[1] for box in waiting) <= 3
     assert boxes[-1] != boxes[0]
+
+
+def test_a_departing_subject_keeps_late_count_overlays_inside_speech() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
+    setting = setting_for(Stage("garden", action="leave"), 1, SIZE, key="drawing")
+    scene = _scene(
+        _event("count", start=4_500, end=6_000, label="chân", boxes=LEGS, count=4),
+        duration=8_000,
+    )
+
+    for ms, visible in [(4_499, False), (5_800, True), (6_000, False)]:
+        renderer.still(scene, ms, setting)
+        assert bool(renderer.report.labels) is visible
+        assert renderer.report.numbers_shown == ([1, 2, 3, 4] if visible else [])
+
+
+@pytest.mark.parametrize("leg_part", ["chân", "bốn chân đứng thẳng"])
+def test_visible_parts_keep_spoken_labels_and_the_full_count_without_masks(leg_part: str) -> None:
+    clauses = [("Chó có bốn chân đứng thẳng.", 200, 1_800), ("Chó có mũi đen.", 2_000, 3_000)]
+    facts = [
+        {"kind": "PART", "part": part, "text": clause[0], "key_terms": [part]}
+        for part, clause in zip((leg_part, "mũi"), clauses, strict=True)
+    ]
+    scene = plan_scene(
+        beats=scene_beats(clauses, facts, visible_parts=True), subject=Subject("chó"),
+        duration_ms=4_000, age_months=60, is_first=False, is_last=False,
+    )
+    renderer = LayerRenderer(_art(), size=SIZE, fps=24)
+    setting = setting_for(Stage("garden"), 1, SIZE, key="drawing")
+
+    renderer.still(scene, 1_750, setting)
+    assert renderer.report.texts == {"chân"}
+    assert renderer.report.numbers_shown == [1, 2, 3, 4]
+    assert len(renderer.report.number_points) == 4
+    renderer.still(scene, 2_950, setting)
+    assert renderer.report.texts == {"mũi"}
+    assert not renderer.report.numbers_shown
+    renderer.still(scene, 3_999, setting)
+    assert renderer.report.texts == {"mũi"}
+    renderer.still(scene, 4_000, setting)
+    assert not renderer.report.texts
+
+
+def test_short_count_reaches_four_before_its_spoken_window_closes() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=24)
+    setting = setting_for(Stage("garden"), 1, SIZE, key="drawing")
+    scene = _scene(
+        _event("count", start=901, end=1454, label="chân", boxes=LEGS, count=4),
+        duration=2_000,
+    )
+
+    renderer.still(scene, 925, setting)
+    assert renderer.report.numbers_shown == [1]
+    renderer.still(scene, 1420, setting)
+    assert renderer.report.numbers_shown == [1, 2, 3, 4]
+    renderer.still(scene, 1454, setting)
+    assert renderer.report.numbers_shown == []
+
+
+def test_a_late_part_label_leaves_time_for_departure() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
+    setting = setting_for(Stage("garden", action="leave"), 1, SIZE, key="drawing")
+    scene = _scene(_event("part", start=3_000, end=3_960, label="chân", boxes=LEGS), duration=4_000)
+
+    list(renderer.frames(scene, setting))
+    first = renderer.report.subject_boxes[0][0]
+    moving = [box for box in renderer.report.subject_boxes if abs(box[0] - first) > 2]
+    assert len(moving) >= 12
 
 
 def test_a_scene_with_nothing_to_point_at_sets_off_at_once() -> None:
@@ -190,18 +317,25 @@ def test_a_close_subject_on_its_way_still_moves_by_itself(action: str) -> None:
     assert renderer.report.motion_scale > 0 and renderer.report.outside_frame == 0
 
 
-def test_the_same_stage_gives_the_same_frames_and_a_scene_can_fade_in() -> None:
+def test_staged_bob_moves_the_whole_drawing_during_a_part_label() -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
+    setting = setting_for(Stage("garden", action="bob"), 1, SIZE, key="drawing")
+    count = _event("count", label="chân", boxes=LEGS, count=4, end=2_000)
+    scene = _scene(count, duration=2_000, motion="rest")
+
+    list(renderer.frames(scene, setting))
+
+    bottoms = [box[3] for box in renderer.report.subject_boxes]
+    assert bottoms[0] - min(bottoms) >= 12
+    assert renderer.report.numbers_shown == [1, 2, 3, 4]
+    assert renderer.report.outside_frame == 0
+
+
+def test_the_same_stage_gives_the_same_frames() -> None:
     stage = Stage("pond", action="cross")
     first = [frame.tobytes() for frame in made(stage)[1]]
     again = [frame.tobytes() for frame in made(stage)[1]]
-    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
-    before = Image.new("RGB", SIZE, (0, 0, 0))
-    faded = list(renderer.frames(
-        _scene(duration=1_000), setting_for(stage, 1, SIZE, key="drawing"), after=before
-    ))
-
     assert first == again
-    assert sum(ImageStat.Stat(faded[0]).mean) < sum(ImageStat.Stat(faded[-1]).mean) * 0.5
 
 
 def _on_painting(stage: Stage, effect: str = "none", events: tuple = (), motion: str = "float"):
@@ -277,7 +411,12 @@ def test_a_label_keeps_one_place_while_its_subject_moves(action: str, view: str)
     list(renderer.frames(scene, setting))
     spots = renderer.report.label_spots
 
-    assert len(spots) > 20 and len(set(spots)) == 1
+    assert len(spots) > 20
+    # The caption margin can force a side change as the subject crosses the frame.
+    allowed_changes = int(action == "cross")
+    changes = sum(a != b for a, b in zip(spots, spots[1:], strict=False))
+    assert changes <= allowed_changes
+    assert renderer.report.label_over_subject == 0
 
 
 @pytest.mark.parametrize("action", ACTIONS)
@@ -323,3 +462,94 @@ def test_a_label_stays_beside_a_subject_flying_high(action: str) -> None:
     near = {0, 1, 2, 3, 4, 5, 11}
 
     assert renderer.report.label_spots and set(renderer.report.label_spots) <= near
+
+
+def test_directed_fish_scenes_keep_the_medium_camera_even_when_a_fact_mentions_water():
+    fish = (
+        SceneWords(1, "Cá Mít xuất hiện bên rặng đá.", proposed=Proposal("water", view="medium"), directed=True),
+        SceneWords(2, "Cá Mít dừng lại. Cá sống dưới nước.", part="vây",
+                   proposed=Proposal("pond", view="medium"), directed=True),
+    )
+    stages = plan_stages(fish, base_place="water", family="swim", subject="cá")
+    assert [stage.view for stage in stages] == ["medium", "medium"]
+
+
+def test_fourth_number_is_visible_during_the_sentence_and_held_for_one_second() -> None:
+    text = "Chó có bốn chân đứng thẳng."
+    clauses = [(text, 602, 1747)]
+    facts = [{"kind": "PART", "part": "chân", "text": text, "key_terms": ["chân"]}]
+    scene = plan_scene(
+        beats=scene_beats(clauses, facts, visible_parts=True),
+        subject=Subject("chó", parts={"chân": LEGS}, countable=frozenset({"chân"})),
+        duration_ms=3500, age_months=60, is_first=False, is_last=False,
+    )
+    (event,) = scene.events
+    renderer = LayerRenderer(_art(), size=SIZE, fps=24)
+    tick = 1000 / renderer.fps
+    window = [index * tick for index in range(84) if event.start_ms <= index * tick < event.end_ms]
+    counts = [renderer._numbered(event, ms) for ms in window]
+
+    assert sorted(set(counts)) == [1, 2, 3, 4]
+    assert clauses[0][1] <= window[counts.index(4)] <= clauses[0][2] - 250
+    assert counts.count(4) >= renderer.fps
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_rain_subject_travels_and_idles_smoothly_on_the_ground(mirrored) -> None:
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12)
+    painted = ScenePictures(Image.new("RGB", SIZE, (150, 190, 125)))
+    start = None
+    for index, (place, action) in enumerate(
+        (("garden", "enter"), ("road", "stay"), ("forest", "cross"),
+         ("farm", "stay"), ("room", "stay")), 1,
+    ):
+        setting = setting_for(
+            Stage(place, action=action), index, SIZE, key="dog",
+            facing="left" if mirrored else "right", painted=painted,
+        )
+        scene = _scene(duration=3_000, motion="travel")
+        scene, ticks = renderer._ready(scene, setting, start_at=start)
+        poses = [renderer._pose(scene, tick * 1000 / renderer.fps, 1) for tick in range(ticks)]
+        soles = [layer.getbbox()[3] + y for layer, _x, y, _corner in poses]
+        assert set(soles) == {round(setting.backdrop.ground_y * SIZE[1])}
+        if action == "stay":
+            assert len({x for _layer, x, _y, _corner in poses}) == 1
+            masks = [layer.getchannel("A") for layer, _x, _y, _corner in poses]
+            motion = [ImageChops.difference(masks[0], mask).getbbox() for mask in masks]
+            assert sum(bounds is not None for bounds in motion) > ticks // 2, place
+            assert masks[0].tobytes() == masks[-1].tobytes()
+        else:
+            x_steps = [b[1] - a[1] for a, b in zip(poses, poses[1:], strict=False)]
+            assert (poses[-1][1] - poses[0][1]) * (-1 if mirrored else 1) > SIZE[0] * 0.15
+            assert max(map(abs, x_steps)) < SIZE[0] * 0.055
+        start = renderer.end_position(scene, setting, start)
+
+
+@pytest.mark.parametrize("painted", [False, True])
+@pytest.mark.parametrize(
+    ("view", "action"), [("wide", "stay"), ("medium", "stay"), ("medium", "cross")]
+)
+def test_visible_foreground_strip_matches_the_full_frame_resize(painted, view, action) -> None:
+    artwork = ScenePictures(Image.effect_noise(SIZE, 30).convert("RGB")) if painted else None
+    setting = setting_for(
+        Stage("farm", view=view, action=action), 1, SIZE, key="dog", painted=artwork,
+    )
+    assert setting.backdrop.front is not None
+    for progress in (0, 0.16, 0.31, 0.47, 0.65, 0.84, 1):
+        full = setting._viewed(setting.backdrop.front, progress)
+        before = Image.new("RGB", SIZE, "purple")
+        before.paste(full, (0, 0), full)
+        after = Image.new("RGB", SIZE, "purple")
+        strip, at = setting.front(progress)
+        assert strip.height < SIZE[1] // 8
+        after.paste(strip, at, strip)
+        assert ImageChops.difference(before, after).getbbox() is None
+
+
+def test_stay_with_hop_motion_keeps_feet_on_ground():
+    renderer = LayerRenderer(_art(), size=SIZE, fps=12, subject_scale=0.58)
+    setting = setting_for(Stage("road", action="stay"), 1, SIZE, key="dog")
+    scene, ticks = renderer._ready(_scene(duration=3000, motion="hop"), setting)
+    for tick in range(ticks):
+        layer, _x, y, _corner = renderer._pose(scene, tick * 1000 / renderer.fps, 1)
+        assert y + layer.getchannel("A").getbbox()[3] == round(renderer._feet_now)

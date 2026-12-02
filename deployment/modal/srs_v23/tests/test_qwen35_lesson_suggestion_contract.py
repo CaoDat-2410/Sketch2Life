@@ -1415,6 +1415,9 @@ def test_drawing_candidate_parser_rejects_extra_text_and_duplicate_keys() -> Non
             },
             "secondary_subjects": [],
             "confidence": 0.9,
+            "is_drawing": True,
+            "has_text": False,
+            "text": "",
         },
         ensure_ascii=False,
     )
@@ -1624,7 +1627,7 @@ def test_teacher_deck_prompt_uses_qualitative_guidance_instead_of_length_example
 
     assert "100 ký tự" not in prompt
     assert "80 ký tự" not in prompt
-    assert "ghi chú tự đánh giá" in prompt
+    assert "self-check notes" in prompt
 
 
 def test_sam2_uses_ordered_modal_gpu_fallbacks() -> None:
@@ -2008,8 +2011,8 @@ def test_lesson_prompt_forbids_inventing_details_about_a_named_subject() -> None
 
     prompt = worker._lesson_suggestion_prompt(request)
 
-    assert "Chỉ dùng điều giáo viên đã ghi" in prompt
-    assert "không thêm đặc điểm, màu sắc, thói quen, tuổi, câu chuyện hay tên gọi khác" in prompt
-    assert "không nói như sự thật về cá thể có tên đó" in prompt
-    assert "chép đúng từng chữ" in prompt
+    assert "Use only details the teacher supplied" in prompt
+    assert "never invent features, colors, habits, age, story or aliases" in prompt
+    assert "never to the named individual" in prompt
+    assert "Copy the teacher's words exactly if quoted" in prompt
     assert "Quan sát đc con chó tên Héo3D" in prompt  # the teacher's words reach the model unchanged

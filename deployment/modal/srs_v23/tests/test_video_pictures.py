@@ -7,6 +7,7 @@ import io
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -103,11 +104,13 @@ def test_another_model_paints_again(tmp_path) -> None:
 
 def test_pictures_are_removed_after_two_hours(tmp_path) -> None:
     run(tmp_path, asked(), Painter())
+    # Near the present: exFAT cannot store a date before 1980.
+    old = time.time() - 3 * 3600
     for path in tmp_path.rglob("*.png"):
-        os.utime(path, (1_000.0, 1_000.0))
+        os.utime(path, (old, old))
     again = Painter()
 
-    run(tmp_path, asked(), again, now=1_000.0 + video_pictures.TTL_SECONDS + 1)
+    run(tmp_path, asked(), again, now=time.time())
 
     assert again.batches
 
@@ -199,6 +202,16 @@ def cuts(tmp_path, items, pictures, sam):
         video_pictures.check_input({"pictures": items}), pictures, revision="sam-1",
         root=tmp_path, load=sam.load,
     )
+
+
+def test_underwater_background_asks_for_a_sandy_bottom_and_filtered_light():
+    prompt, *_ = video_pictures.job_of({
+        "kind": "background", "text": "Underwater with rounded rocks at one side.",
+        "light": "evening", "seed": 1,
+    })
+    assert "An open, flat sandy bottom fills the lower quarter." in prompt
+    assert "Soft golden light filters through the water." in prompt
+    assert "ground outdoors" not in prompt and "plain floor indoors" not in prompt
 
 
 def test_a_prop_comes_back_with_a_mask_and_a_background_without(tmp_path) -> None:

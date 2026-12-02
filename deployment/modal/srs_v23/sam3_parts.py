@@ -27,6 +27,7 @@ MAX_BOXES = 12
 # A subject has one head, one body and one tail; other parts come in several.
 MOST = {
     "head": 1, "body": 1, "tail": 1, "leg": 6, "wheel": 4, "wing": 4, "fin": 4, "antenna": 2,
+    "beak": 1, "arm": 2,
 }
 _ID = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 

@@ -1,8 +1,7 @@
 """Ports of the Parent video pipeline (FEAT-093). Infrastructure implements them; the orchestrator only calls them.
 
-Two GPU containers (owner decision D6): C1 renders scenes with LTX-2.5 and nothing else (``SceneRenderPort``); C2 runs
-everything else that needs a model (``ScenePreparationPort``, ``NarrationPort``, the timeline generator and the
-validator's vision checks). The assembler and caption work run on the CPU of the video worker process.
+Scene preparation and rendering are implemented by the composited layers engine; narration and
+timeline generation use their respective adapters.
 """
 
 from __future__ import annotations
@@ -113,7 +112,7 @@ class PlacedChunk:
     wav: bytes
     trim_head_ms: int
     trim_tail_ms: int
-    duration_ms: int  # speech duration after trimming
+    duration_ms: int  # playback duration after trimming and pacing
 
 
 @dataclass(frozen=True, slots=True)

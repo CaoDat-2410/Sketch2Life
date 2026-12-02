@@ -51,24 +51,33 @@ def estimate_line_ms(text: str, profile: AgeBandProfile) -> int:
     return max(MIN_LINE_MS, round(letters / rate * 1000))
 
 
-def scene_bounds(profile: AgeBandProfile) -> list[tuple[int, int]]:
-    """Frame-exact ``(start_ms, end_ms)`` of every scene."""
+def scene_bounds(profile: AgeBandProfile, seconds: Sequence[int] | None = None) -> list[tuple[int, int]]:
+    """Frame-exact ``(start_ms, end_ms)`` of every scene; ``seconds`` gives each scene its own length."""
 
-    frames_per_scene = ms_to_frames(profile.scene_seconds * 1000)
-    return [
-        (frames_to_ms(index * frames_per_scene), frames_to_ms((index + 1) * frames_per_scene))
-        for index in range(profile.scene_count)
-    ]
+    lengths = list(seconds) if seconds is not None else [profile.scene_seconds] * profile.scene_count
+    if len(lengths) != profile.scene_count:
+        raise TimelineError("TIMELINE_SCENE_COUNT")
+    bounds: list[tuple[int, int]] = []
+    start_frame = 0
+    for length in lengths:
+        end_frame = start_frame + ms_to_frames(length * 1000)
+        bounds.append((frames_to_ms(start_frame), frames_to_ms(end_frame)))
+        start_frame = end_frame
+    return bounds
 
 
-def assign_timing(profile: AgeBandProfile, draft: Mapping[str, Any]) -> dict[str, Any]:
-    """The timeline document for an untimed model draft (narration first, then the dialogue lines)."""
+def assign_timing(
+    profile: AgeBandProfile, draft: Mapping[str, Any], *, seconds: Sequence[int] | None = None
+) -> dict[str, Any]:
+    """The timeline document for an untimed model draft (narration first, then the dialogue lines).
+
+    ``seconds`` gives each scene its own length instead of the age band's."""
 
     scenes = draft.get("scenes")
     if not isinstance(scenes, list) or len(scenes) != profile.scene_count:
         raise TimelineError("TIMELINE_SCENE_COUNT")
     timed: list[dict[str, Any]] = []
-    for position, (scene, (start, end)) in enumerate(zip(scenes, scene_bounds(profile), strict=True), start=1):
+    for position, (scene, (start, end)) in enumerate(zip(scenes, scene_bounds(profile, seconds), strict=True), start=1):
         if not isinstance(scene, Mapping):
             raise TimelineError("SCENE_SHAPE_INVALID")
         narration_text = scene.get("narration")

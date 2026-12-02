@@ -127,7 +127,8 @@ def test_a_bee_flies_head_first() -> None:
     home = renderer.last_report.subject_boxes
 
     assert crossing[-1][0] < crossing[0][0] - 100
-    assert (home[-1][0] + home[-1][2]) / 2 < 1280 * 0.3  # the hive is on the left
+    assert home[-1][0] < home[0][0] - 100  # the hive is on the left
+    assert (home[-1][0] + home[-1][2]) / 2 < 1280 * 0.5  # and the bee stops beside it
 
 
 def test_a_subject_not_known_to_have_feelers_is_left_as_it_was_read() -> None:

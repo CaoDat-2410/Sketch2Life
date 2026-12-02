@@ -31,10 +31,16 @@ _PEOPLE = re.compile(
 )
 _BACKGROUND = (
     "Full-frame crayon illustration to every edge, waxy strokes, a calm picture for a young child. "
-    "Empty scenery with nothing alive: no people, no animals, no faces, no text, no letters. "
-    "{scene} {light} The middle of the picture is open and uncluttered. The lower quarter is open "
-    "and flat, the ground outdoors or a plain floor indoors, its far edge a straight quiet line."
+    "Empty scenery with no people, no animals, no faces, no text, no letters. "
+    "{scene} {light} The middle of the picture is open and uncluttered. {lower}"
 )
+_LOWER = "The lower quarter is open and flat, the ground outdoors or a plain floor indoors, its far edge a straight quiet line."
+_UNDERWATER = re.compile(r"\bunderwater\b", re.IGNORECASE)
+_WATER_LIGHT = {
+    "day": "Soft daylight filters through the water.",
+    "evening": "Soft golden light filters through the water.",
+    "night": "Faint blue light filters through the water.",
+}
 _LIGHT = {
     "day": "Bright daylight.",
     "evening": "Warm orange evening light.",
@@ -80,7 +86,10 @@ def job_of(item: dict[str, Any]) -> Job:
     if item["kind"] == "prop":
         prompt = _PROP.format(thing=text.rstrip("."))
     else:
-        prompt = _BACKGROUND.format(scene=f"{text.rstrip('.')}.", light=_LIGHT[item["light"]])
+        underwater = bool(_UNDERWATER.search(text))
+        light = (_WATER_LIGHT if underwater else _LIGHT)[item["light"]]
+        lower = "An open, flat sandy bottom fills the lower quarter." if underwater else _LOWER
+        prompt = _BACKGROUND.format(scene=f"{text.rstrip('.')}.", light=light, lower=lower)
     return (prompt, item["seed"], *SIZES[item["kind"]])
 
 

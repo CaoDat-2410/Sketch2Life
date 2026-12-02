@@ -22,7 +22,7 @@ _SPECK: Final = 12  # pieces of a mask smaller than this, or than this share of 
 _SPECK_SHARE: Final = 0.04
 # From the back to the front: where two masks claim a pixel, the one in front owns it.
 _DEPTH: Final = {
-    "body": 0, "head": 1, "tail": 2, "fin": 2, "wing": 3, "leg": 3, "antenna": 3, "wheel": 4,
+    "body": 0, "head": 1, "beak": 2, "tail": 2, "fin": 2, "wing": 3, "leg": 3, "arm": 3, "antenna": 3, "wheel": 4,
 }
 _AROUND: Final = (1.06, 1.35)  # where a line entering a wheel is looked for (shares of its radius)
 _THROUGH: Final = 0.85  # it passes this close to the middle
@@ -32,12 +32,19 @@ _THIN: Final = (14, 0.3)  # a line is at most this wide: pixels, or a share of t
 _RING: Final = 2  # pixels
 _RING_SHARE: Final = 0.55  # a ring this much covered by the wheel goes on under what hides it
 # One mask holding several of these is taken apart; strokes this close are still one piece.
-_SPLIT: Final = ("leg", "wheel", "wing", "antenna")
+_SPLIT: Final = ("leg", "wheel", "wing", "antenna", "arm")
 _SPLIT_SHARE: Final = 0.25
 _BRIDGE: Final = 4
 _SAME: Final = 0.5  # a piece this far inside the box of another belongs to it
 _INSIDE_TYRE: Final = 0.86
 _STEP_COLOUR: Final = 40  # a larger step between neighbours is a line, not a colouring
+# A joint gap: paper that the lines of two parts close in where they meet, left without colour.
+_GAP_AREA: Final = (0.003, 0.03)  # its share of the subject: larger is a face or a wall
+_GAP_LINED: Final = 0.6  # this much of its rim is dark line; a gap of the colouring has none
+_GAP_OPEN: Final = 0.1  # at most this much of its rim lies off the subject
+_GAP_POINTED: Final = 0.6  # it fills less of its box than this; an eye or a window fills more
+_GAP_COLOURED: Final = 0.35  # the subject is coloured at least this much, and so is what is around
+_LINE_DARK: Final = 110  # a line is darker than this in every channel
 
 Colour = tuple[int, int, int]
 Box = tuple[int, int, int, int]
@@ -68,8 +75,8 @@ def ink_of(picture: Image.Image, paper: Colour) -> Image.Image:
     return ink
 
 
-def _labelled(mask: Image.Image) -> list[list[tuple[int, int, int]]]:
-    """The runs ``(row, from, to)`` of every piece of a binary mask, corners joining."""
+def _labelled(mask: Image.Image, *, corners: bool = True) -> list[list[tuple[int, int, int]]]:
+    """The runs ``(row, from, to)`` of each connected part of a binary mask."""
 
     box = mask.getbbox()
     if box is None:
@@ -86,6 +93,7 @@ def _labelled(mask: Image.Image) -> list[list[tuple[int, int, int]]]:
             index = parent[index]
         return index
 
+    reach = int(corners)
     above: list[int] = []
     for row in range(height):
         here: list[int] = []
@@ -96,10 +104,11 @@ def _labelled(mask: Image.Image) -> list[list[tuple[int, int, int]]]:
             runs.append((row + box[1], start + box[0], end + box[0]))
             parent.append(index)
             here.append(index)
-            while first < len(above) and runs[above[first]][2] < start + box[0]:
+            while first < len(above) and runs[above[first]][2] + reach <= start + box[0]:
                 first += 1
-            for other in above[first:]:
-                if runs[other][1] > end + box[0]:
+            for previous in range(first, len(above)):
+                other = above[previous]
+                if runs[other][1] >= end + box[0] + reach:
                     break
                 parent[root(other)] = root(index)
         above = here
@@ -158,11 +167,15 @@ def _without_specks(mask: Image.Image) -> Image.Image:
 def filled_in(mask: Image.Image) -> Image.Image:
     """The mask with everything it encloses."""
 
-    framed = Image.new("L", (mask.width + 2, mask.height + 2), 0)
-    framed.paste(mask, (1, 1))
-    ImageDraw.floodfill(framed, (0, 0), 128)
-    filled = framed.crop((1, 1, mask.width + 1, mask.height + 1))
-    return filled.point(lambda value: 0 if value == 128 else 255)
+    # Outside air connects by edges. Only components that reach the image border can escape.
+    width, height = mask.size
+    empty = mask.point([255] + [0] * 255)
+    outside = mask.point([0] * 128 + [255] + [0] * 127)
+    for runs in _labelled(empty, corners=False):
+        if any(row in (0, height - 1) or start == 0 or end == width for row, start, end in runs):
+            for row, start, end in runs:
+                outside.paste(255, (start, row, end, row + 1))
+    return ImageChops.invert(outside)
 
 
 def _disc(size: tuple[int, int], centre: tuple[float, float], radius: float) -> Image.Image:
@@ -472,7 +485,134 @@ def fill_hidden(base: Image.Image, hole: Image.Image) -> Image.Image:
     return result
 
 
+def fill_with_torso_texture(
+    base: Image.Image, hole: Image.Image, torso: Image.Image,
+) -> Image.Image:
+    """Copy intact patches of drawn pigment, keeping the original stroke direction and scale."""
+    result = fill_hidden(base, hole)
+    bounds = hole.getbbox()
+    if bounds is None:
+        return result
+    # Leave a buffer around the silhouette and the wing cut, including stray outline pixels.
+    donors = ImageChops.subtract(binary(torso), hole.filter(ImageFilter.MaxFilter(7)))
+    red, green, blue = base.convert("RGB").split()
+    light = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(
+        [0] * 125 + [255] * 131
+    )
+    pigment = ImageChops.darker(donors, light)
+    preferred = max(8, min(24, round(base.width * .08)))
+    # A broad cut may leave only a narrow band of clean pigment at the edge of the body.
+    for source, step in ((pigment, preferred), (pigment, 8), (donors, 8)):
+        half = step // 2
+        centres = source.filter(ImageFilter.MinFilter(2 * (half + 1) + 1))
+        region = centres.getbbox()
+        if region is not None:
+            break
+    else:
+        return result
+    candidates = [
+        (x, y)
+        for y in range(region[1], region[3], 2)
+        for x in range(region[0], region[2], 2)
+        if centres.getpixel((x, y))
+    ]
+    if not candidates:
+        return result
+    left, top, right, bottom = bounds
+    for y in range(top, bottom, step):
+        for x in range(left, right, step):
+            cell = (x, y, min(x + step, right), min(y + step, bottom))
+            coverage = hole.crop(cell)
+            if coverage.getbbox() is None:
+                continue
+            cx, cy = min(
+                candidates, key=lambda p: (p[0] - x - half) ** 2 + (p[1] - y - half) ** 2,
+            )
+            sx, sy = cx - half, cy - half
+            patch = base.crop((sx, sy, sx + coverage.width, sy + coverage.height))
+            result.paste(patch, (x, y), coverage)
+    return result
+
+
+def joint_gaps(subject: Image.Image, paper: Colour) -> Image.Image:
+    """255 on the bare paper that the outlines of two parts close in where the parts meet: the
+    pointed piece between a head and a back, or under the root of a tail.
+
+    An eye, a window, a face left bare and the gaps between crayon strokes are none: they are
+    round or square, large, or lie in the colouring and not between lines. A drawing that is not
+    coloured has none either.
+    """
+
+    solid = binary(subject.getchannel("A"))
+    found = Image.new("L", subject.size, 0)
+    total = solid.histogram()[255]
+    if not total:
+        return found
+    ink = ImageChops.darker(ink_of(subject, paper), solid)
+    red, green, blue = subject.convert("RGB").split()
+    dark = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(
+        [255] * _LINE_DARK + [0] * (256 - _LINE_DARK)
+    )
+    crayon = ImageChops.subtract(ink, dark)
+    if crayon.histogram()[255] < _GAP_COLOURED * total:
+        return found
+    bare = ImageChops.subtract(solid, ink)
+    grain = max(3, round(max(subject.size) / 300) | 1)  # strokes thinner than this join nothing
+    opened = bare.filter(ImageFilter.MinFilter(grain)).filter(ImageFilter.MaxFilter(grain))
+    light = ImageChops.invert(dark)
+    for runs in _labelled(opened, corners=False):
+        part = _measured(runs)
+        left, top, right, bottom = part.box
+        if not _GAP_AREA[0] * total <= part.area <= _GAP_AREA[1] * total:
+            continue
+        if part.area >= _GAP_POINTED * (right - left) * (bottom - top):
+            continue
+        reach = 3 * grain
+        window = (max(0, left - reach), max(0, top - reach),
+                  min(subject.width, right + reach), min(subject.height, bottom + reach))
+        piece = _painted(subject.size, runs).crop(window)
+        near = piece.filter(ImageFilter.MaxFilter(3))
+        rim = ImageChops.subtract(piece.filter(ImageFilter.MaxFilter(2 * grain + 3)), near)
+        around = ImageChops.subtract(piece.filter(ImageFilter.MaxFilter(2 * reach + 1)), near)
+        size = rim.histogram()[255]
+        if ImageChops.darker(rim, dark.crop(window)).histogram()[255] < _GAP_LINED * size:
+            continue
+        if ImageChops.subtract(rim, solid.crop(window)).histogram()[255] > _GAP_OPEN * size:
+            continue
+        beside = ImageChops.subtract(
+            ImageChops.darker(around, solid.crop(window)), dark.crop(window)
+        )
+        coloured = ImageChops.darker(beside, crayon.crop(window)).histogram()[255]
+        if coloured < _GAP_COLOURED * max(1, beside.histogram()[255]):
+            continue
+        # out to the lines around it, also over the faint marks the opening left out
+        open_to = ImageChops.darker(light.crop(window), solid.crop(window))
+        for _ in range(grain + 2):
+            piece = ImageChops.darker(piece.filter(ImageFilter.MaxFilter(3)), open_to)
+        found.paste(255, window[:2], piece)
+    return found
+
+
+def fill_joint_gaps(subject: Image.Image, paper: Colour) -> Image.Image:
+    """The subject with its joint gaps coloured like the crayon beside them, so that no paper
+    shows between its parts. Only those pixels are not the child's.
+    """
+
+    gaps = joint_gaps(subject, paper)
+    if gaps.getbbox() is None:
+        return subject
+    solid = binary(subject.getchannel("A"))
+    filled = fill_with_torso_texture(subject, gaps, ImageChops.subtract(solid, gaps))
+    # a patch may bring bare paper along: such a pixel takes the colour spread from around instead
+    still = ImageChops.darker(gaps, ImageChops.invert(ink_of(filled, paper)))
+    if still.getbbox() is not None:
+        filled.paste(fill_hidden(subject, gaps), (0, 0), still)
+    filled.putalpha(subject.getchannel("A"))
+    return filled
+
+
 __all__ = [
     "INK_DISTANCE", "Component", "binary", "claim_strokes", "clean_masks", "components",
-    "crossing_lines", "fill_hidden", "filled_in", "ink_of", "pieces_of", "round_of",
+    "crossing_lines", "fill_hidden", "fill_joint_gaps", "fill_with_torso_texture", "filled_in",
+    "ink_of", "joint_gaps", "pieces_of", "round_of",
 ]

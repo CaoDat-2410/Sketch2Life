@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 import pytest
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from sketch2life.application.video_pipeline.ports import (
     PreparedScene,
@@ -21,14 +21,18 @@ from sketch2life.application.video_pipeline.ports import (
 from sketch2life.application.video_pipeline.video_plan import ScenePlan
 from sketch2life.benchmark.part_masks.scoring_set import draw_subject, load_recipe
 from sketch2life.domain.layer_scene import Beat
-from sketch2life.domain.layer_stage import SceneWords
+from sketch2life.domain.layer_stage import Proposal, SceneWords
+from sketch2life.infrastructure.story_video.layers.art import SubjectArt, photo_paper_bounds
 from sketch2life.infrastructure.story_video.layers.encoder import encode_mp4
 from sketch2life.infrastructure.story_video.layers.engine import (
     LayerAssets,
     LayersScenePreparation,
     LayersSceneRenderer,
+    _moving_cut,
+    setting_of,
 )
 from sketch2life.infrastructure.story_video.layers.parts import PartMask
+from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer, sized_subject
 from sketch2life.infrastructure.story_video.modal_part_reading import PartReading
 
 
@@ -46,7 +50,7 @@ PAPER_BOX = (0, 0, 20, 20)  # the whole drawing
 def scene(index: int = 1, frames: int = 48) -> ScenePlan:
     return ScenePlan(
         index=index, scene_id=f"scene-{index}", start_frame=(index - 1) * frames,
-        target_frames=frames, model_frames=frames + 1, hold_frames=0, seed=1, title="t",
+        target_frames=frames, hold_frames=0, seed=1, title="t",
         visual_prompt="a dog", background_prompt="a meadow", subjects=("e1",), interactions=(),
         ladders=(), lines=(),
     )
@@ -103,6 +107,62 @@ def test_preparation_finds_the_subject_its_parts_and_its_place() -> None:
     assert all(part.mask.size == assets.art.image.size for part in assets.masks)
     assert {"chân", "đầu", "thân", "đuôi"} <= set(assets.parts)
     assert len(assets.parts["chân"]) == 4
+
+
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+def test_photo_cut_excludes_bright_table_edges_and_detached_strokes(turn: int) -> None:
+    picture = Image.new("RGB", (360, 400), (154, 106, 70))
+    draw = ImageDraw.Draw(picture)
+    draw.rectangle((0, 70, 30, 85), fill=(198, 175, 153))  # a pale strip in the wood
+    draw.rectangle((28, 18, 343, 383), fill=(234, 231, 227))
+    draw.line((43, 38, 43, 345), fill=(80, 43, 19), width=6)
+    draw.line((156, 288, 300, 363), fill=(80, 43, 19), width=3)
+    draw.ellipse((100, 122, 260, 214), fill=(73, 46, 35))
+    for x in (125, 156, 196, 227):
+        draw.line((x, 196, x, 269), fill=(120, 30, 40), width=3)
+    draw.line((255, 163, 294, 119), fill=(34, 40, 75), width=3)
+    draw.line((131, 135, 108, 87), fill=(58, 40, 104), width=3)
+    picture = picture.rotate(turn, expand=True)
+
+    left, top, right, bottom = photo_paper_bounds(picture)
+    assert min(left, top, picture.width - right, picture.height - bottom) >= 12
+    prep = LayersScenePreparation(size=(320, 180))
+    assets, _ = prep.assets(png(picture), "a" * 64, {"e1": PAPER_BOX}, {"e1": "chó"}, "e1")
+    assert not assets.art.whole_card
+    colors = {p[:3] for p in assets.art.image.getdata() if p[3] == 255}
+    assert colors.isdisjoint({(154, 106, 70), (198, 175, 153), (80, 43, 19)})
+    assert {(120, 30, 40), (34, 40, 75), (58, 40, 104)} <= colors
+
+
+def test_directed_movement_uses_the_named_painted_destination() -> None:
+    from dataclasses import replace
+
+    from sketch2life.infrastructure.story_video.layers.painted import PaintedProp, ScenePictures
+
+    assets = prepared().layers
+    prop = Image.new("RGBA", (30, 30), "red")
+    painted = ScenePictures(
+        Image.new("RGB", (320, 180), "green"),
+        (PaintedProp("basket", "left", "small", prop), PaintedProp("red ball", "right", "small", prop)),
+    )
+    words = SceneWords(1, "Mây đi tới quả bóng đỏ.", proposed=Proposal(action="go_to"), directed=True)
+
+    setting = setting_of(replace(assets, pictured=painted), [words], 1, (320, 180))
+    assert setting.stage.action == "go_to" and setting.stage.goal == "red ball"
+    assert setting.goal is not None
+    assert setting.things[0].name == "red ball"
+    assert setting_of(assets, [words], 1, (320, 180)).stage.action == "cross"
+
+
+def test_directed_rain_is_visible_on_the_procedural_background() -> None:
+    assets = LayersScenePreparation(size=(320, 180)).prepare(job()).layers
+    proposal = Proposal(place="road", action="stay")
+    wet = SceneWords(2, "", "Rain over a quiet road.", proposed=proposal, directed=True)
+    dry = SceneWords(2, "", "A quiet road.", proposed=proposal, directed=True)
+    renderer = LayersSceneRenderer()
+    wet_frame = renderer.last_picture(render_job(assets, index=2, words=[wet]))
+    dry_frame = renderer.last_picture(render_job(assets, index=2, words=[dry]))
+    assert ImageChops.difference(wet_frame, dry_frame).getbbox()
 
 
 def test_the_drawing_is_read_and_cut_once_for_all_scenes() -> None:
@@ -229,21 +289,24 @@ def corner(frame: Image.Image) -> float:
     return sum(ImageStat.Stat(frame.crop((0, 0, 200, 120))).mean) / 3
 
 
-def test_each_scene_is_set_where_its_words_say_and_turns_from_the_one_before() -> None:
+def test_each_scene_cuts_to_its_own_setting_with_the_subject_already_in_the_picture() -> None:
     assets = prepared(Reader(), Cutter()).layers
     encoder = Encoder()
     renderer = LayersSceneRenderer(encode=encoder)
 
     renderer.render(render_job(assets, index=1, words=WORDS))
     garden = encoder.frames[-1]
+    left, _top, right, _bottom = renderer.last_report.subject_boxes[-1]
+    assert left > 0 and right < 1280
     renderer.render(render_job(assets, index=2, words=WORDS))
-    turning, evening = encoder.frames[0], encoder.frames[-1]
+    cut = encoder.frames[0]
+    left, _top, right, _bottom = renderer.last_report.subject_boxes[0]
+    assert left > 0 and right < 1280
+    assert renderer.last_report.outside_frame == 0
+    assert corner(cut) < corner(garden) - 15
 
-    assert turning.tobytes() == garden.tobytes()  # the fade starts at the picture before
-    assert corner(evening) < corner(garden) - 15
 
-
-def test_a_scene_rendered_on_its_own_starts_without_a_fade() -> None:
+def test_a_scene_rendered_on_its_own_uses_the_same_storyboard_boundary() -> None:
     assets = prepared(Reader(), Cutter()).layers
     alone, after = Encoder(), Encoder()
 
@@ -252,8 +315,7 @@ def test_a_scene_rendered_on_its_own_starts_without_a_fade() -> None:
     renderer.render(render_job(assets, index=1, words=WORDS))
     renderer.render(render_job(assets, index=2, words=WORDS))
 
-    assert alone.frames[0].tobytes() != after.frames[0].tobytes()
-    assert alone.frames[-1].tobytes() == after.frames[-1].tobytes()
+    assert [frame.tobytes() for frame in alone.frames] == [frame.tobytes() for frame in after.frames]
 
 
 def test_an_approved_painted_thing_reaches_the_video() -> None:
@@ -292,3 +354,64 @@ def test_the_real_encoder_gives_an_mp4() -> None:
     )
 
     assert clip.video[4:8] == b"ftyp" and clip.frames == 48
+
+
+@pytest.mark.parametrize("cut", ["missing", "short", "ambiguous"])
+def test_recovery_requires_four_separate_visible_legs(cut: str) -> None:
+    drawing = Image.new("RGBA", (260, 180))
+    draw = ImageDraw.Draw(drawing)
+    draw.ellipse((20, 20, 239, 122), fill=(120, 85, 65))
+    hints = []
+    for index, left in enumerate((60, 104, 140, 184)):
+        leg = (left, 103, left + 19, 179)
+        draw.rectangle(leg, fill=(120, 85, 65))
+        if index < 2 or cut == "short":
+            mask = Image.new("L", drawing.size)
+            bounds = (left, 125, left + 19, 140) if cut == "short" and index == 3 else leg
+            ImageDraw.Draw(mask).rectangle(bounds, fill=255)
+            hints.append(PartMask("leg", mask))
+    if cut == "ambiguous":
+        draw.rectangle((60, 136, 203, 155), fill=(120, 85, 65))
+    art = SubjectArt(drawing)
+    size = (640, 360)
+
+    if cut == "short":
+        before = LayerRenderer(art, family="legs", masks=hints, facing="left", size=size)
+        assert before.report.rig == "LEG_OFF_GROUND"
+    picked = _moving_cut(art, "legs", [hints], "left", sized_subject(art, size))
+    renderer = LayerRenderer(art, family="legs", masks=picked, facing="left", size=size)
+
+    if cut == "ambiguous":
+        assert picked == hints
+    else:
+        assert picked is not hints
+        assert len(picked) == 4 and renderer.report.rig == "ok"
+
+
+def test_dog_is_small_against_the_farm_and_room_and_keeps_leg_numbers_readable() -> None:
+    from dataclasses import replace
+
+    from sketch2life.infrastructure.story_video.layers.painted import ScenePictures
+
+    size = (640, 360)
+    assets = prepared(Reader(), Cutter(), size=size).layers
+    painted = ScenePictures(Image.new("RGB", size, "white"))
+    assets = replace(assets, pictured=painted)
+    words = [
+        SceneWords(index, "", proposed=Proposal(place=place, action="stay"), directed=True)
+        for index, place in enumerate(("garden", "farm", "room"), 1)
+    ]
+    beat = Beat("Chó có bốn chân.", 0, 1_900, "PART", "chân")
+    spans = []
+    for index in range(1, 4):
+        job = render_job(assets, index=index, beats=(beat,), words=words)
+        renderer, frames = LayersSceneRenderer().frames_of(job)
+        for _ in frames:
+            pass
+        left, top, right, bottom = renderer.report.subject_boxes[-1]
+        assert size[1] * 0.30 <= bottom - top <= size[1] * 0.42
+        assert right - left <= size[0] * 0.41
+        assert renderer.report.numbers_shown == [1, 2, 3, 4]
+        assert renderer.report.numbers_over_subject == 0
+        spans.append((right - left, bottom - top))
+    assert len(set(spans)) == 1

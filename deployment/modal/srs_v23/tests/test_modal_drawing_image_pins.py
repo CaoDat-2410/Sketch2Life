@@ -18,7 +18,7 @@ def test_drawing_qwen38_image_pins_torch_triton_and_flash_linear_attention() -> 
 
 
 def test_drawing_kernel_preload_applies_the_triton_shim_before_the_download() -> None:
-    preload = DRAWING[DRAWING.index("def _preload_qwen38_fp8_kernel(") :]
+    preload = DRAWING[DRAWING.index("def _preload_allowlisted_fp8_kernel(") :]
     assert preload.index("_ensure_fp8_triton_import_compatibility()") < preload.index("get_kernel(")
 
 

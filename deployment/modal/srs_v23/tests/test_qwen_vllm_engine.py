@@ -13,7 +13,7 @@ MODAL_DIR = Path(__file__).resolve().parents[1]
 if str(MODAL_DIR) not in sys.path:
     sys.path.insert(0, str(MODAL_DIR))
 
-import qwen_vllm  # noqa: E402
+import qwen_vllm
 
 SCHEMA = {"type": "object", "properties": {"value": {"type": "string"}}}
 
@@ -62,6 +62,15 @@ def test_a_greedy_handler_call_becomes_a_constrained_vllm_request() -> None:
     assert params == {"max_tokens": 64, "temperature": 0.0, "json_schema": SCHEMA}
     assert output == [[1, 2, 3, 8, 9]]
     assert progress == [output]  # the progress record learns the final token count
+
+
+def test_forced_safety_decoding_stays_greedy_in_a_creative_retry() -> None:
+    llm = _Llm()
+    model = _model(llm)
+    with qwen_vllm.generation_attempt(2, creative=True):
+        model.generate(input_ids=[[1]], do_sample=False, force_greedy=True, max_new_tokens=8)
+
+    assert llm.calls[0][1]["temperature"] == 0.0
 
 
 def test_keyword_arguments_win_over_the_model_defaults() -> None:

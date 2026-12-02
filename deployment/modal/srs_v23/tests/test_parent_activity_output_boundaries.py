@@ -117,12 +117,12 @@ def test_parent_activity_schema_asks_for_four_drafts_when_no_candidates() -> Non
 def test_parent_activity_prompt_requires_complete_preparation_sentence_endings() -> None:
     prompt = worker._parent_activity_suggestion_prompt({})
 
-    assert "Riêng preparation_text phải là một câu ngắn, trọn ý" in prompt
-    assert "không kết thúc bằng từ nối" in prompt
+    assert "preparation_text must be one short, complete sentence" in prompt
+    assert "must not end with a connective" in prompt
     assert "'để', 'với', 'của', 'trong'" in prompt
-    assert "Nêu rõ trẻ/bé/các em" in prompt
-    assert "nhìn kỹ, theo dõi, lắng nghe" in prompt
-    assert "đếm, ghi lại, mô tả điều vừa thấy hoặc đặt câu hỏi" in prompt
+    assert "Explicitly name the child as the actor" in prompt
+    assert "watching closely, tracking, listening" in prompt
+    assert "counting, recording, describing or asking a question" in prompt
 
 
 def test_parent_activity_parser_allows_repeated_internal_focus_labels() -> None:

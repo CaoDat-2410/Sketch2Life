@@ -6,6 +6,7 @@ so that a worker answer can never skip them. Pure code: no files, HTTP or model.
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -16,6 +17,14 @@ from sketch2life.domain.layer_stage import checked_proposal, proposal_record
 from sketch2life.domain.video_direction import checked_direction, checked_review
 
 SCENE_SECONDS: Final = 10
+# Scene length from the narration (owner decision 2026-12-02), for the five-scene video of seven
+# seconds a scene: each scene is as long as its voice needs, at least MIN_SCENE_SECONDS and at most
+# the band's seven, and the whole video stays inside the SRS window (30 s) and the band's 35 s.
+# The worker keeps the same function (``deployment/modal/srs_v23/learning_story.py``).
+SPEECH_LETTERS_PER_SECOND: Final = 15.74  # measured on the owner's render: 340 letters in 21.6 s
+VOICE_MARGIN_MS: Final = 700  # the lead-in (400 ms) and the tail (300 ms) of a scene
+MIN_SCENE_SECONDS: Final = 5
+MIN_VIDEO_SECONDS: Final = 30
 MIN_FACTS: Final = 3  # drafted facts may fall short of the band's number, never below this
 # FEAT-101: CHECKED was looked up and checked by two requests and code; OBSERVATION says what the
 # drawing shows. Neither was checked by a person.
@@ -53,10 +62,34 @@ class LearningBand:
 BANDS: Final = (
     # FEAT-098: about twice the words and more facts in the same scene length. The word caps keep
     # today's caption reading speed inside a 10 s scene.
-    LearningBand(36, 71, 5, SCENE_SECONDS, 25, 5),
+    LearningBand(36, 71, 5, 7, 23, 5),
     LearningBand(72, 107, 6, SCENE_SECONDS, 32, 6),
     LearningBand(108, 120, 7, SCENE_SECONDS, 32, 7),
 )
+
+
+def fits_voice(scene_count: int, scene_seconds: int) -> bool:
+    """Do the scenes of this request take their length from the narration?"""
+
+    return scene_count == 5 and scene_seconds == 7
+
+
+def scene_seconds_for(narrations: Sequence[str], nominal: int) -> list[int]:
+    """Whole seconds of every scene: the voice of its narration plus the margin, rounded up, between
+    MIN_SCENE_SECONDS and ``nominal``; short scenes are lengthened (longest voice first) until the
+    video reaches MIN_VIDEO_SECONDS. The sum never exceeds ``len(narrations) * nominal``."""
+
+    letters = [sum(ch.isalnum() for ch in " ".join(text.split())) for text in narrations]
+    seconds = [
+        min(nominal, max(MIN_SCENE_SECONDS, math.ceil((count / SPEECH_LETTERS_PER_SECOND * 1000 + VOICE_MARGIN_MS) / 1000)))
+        for count in letters
+    ]
+    order = sorted(range(len(seconds)), key=lambda index: (-letters[index], index))
+    while sum(seconds) < MIN_VIDEO_SECONDS and any(value < nominal for value in seconds):
+        for index in order:
+            if sum(seconds) < MIN_VIDEO_SECONDS and seconds[index] < nominal:
+                seconds[index] += 1
+    return seconds
 
 
 def band_for_age_months(age_months: int) -> LearningBand:
@@ -123,6 +156,20 @@ def _subject_core(subject: str) -> str:
     return " ".join(word for word in words if word not in _CLASSIFIERS) or " ".join(words)
 
 
+def _subject_names(subject: str) -> list[str]:
+    """The words that name the subject in a narration: its label, and the short word the approved templates
+    use for it ("bé" for a person, "xe" for a road vehicle, "hoa", "cây", "nhà")."""
+
+    words = set(_words(subject))
+    names = [_subject_core(subject)]
+    if _PERSON_WORDS & words:
+        names.append("bé")
+    if "xe" in words or {"ô", "tô"} <= words or {"car", "bus", "truck"} & words:
+        names.append("xe")
+    names.extend(word for word in ("hoa", "cây", "nhà") if word in words)
+    return names
+
+
 def _contains(text: str, phrase: str) -> bool:
     return f" {phrase} " in f" {' '.join(_words(text))} "
 
@@ -180,7 +227,14 @@ def check_learning_script(
 
     if not isinstance(learning, Mapping) or learning.get("fact_source") not in FACT_SOURCES:
         raise LearningScriptError("LEARNING_SHAPE_INVALID")
-    facts = _facts(learning.get("facts"))
+    plot = request.get("plot") is True
+    raw_facts = learning.get("facts")
+    facts = [] if plot and raw_facts == [] else _facts(raw_facts)
+    if plot and any(
+        (not fact["part"] if fact["kind"] == "PART" else learning["fact_source"] != "LESSON")
+        for fact in facts
+    ):
+        raise LearningScriptError("LEARNING_SHAPE_INVALID")
     given = request.get("facts") or []
     if given:
         wanted = {fact["id"]: (fact["text"], list(fact["key_terms"])) for fact in given}
@@ -191,8 +245,15 @@ def check_learning_script(
     count = request["scene_count"]
     if not isinstance(scenes, list) or not isinstance(plan, list) or len(scenes) != count or len(plan) != count:
         raise LearningScriptError("LEARNING_SCENE_COUNT")
+    if fits_voice(count, request["scene_seconds"]):
+        lengths = scene_seconds_for(
+            [scene.get("narration") if isinstance(scene.get("narration"), str) else "" for scene in scenes],
+            request["scene_seconds"],
+        )
+    else:
+        lengths = [request["scene_seconds"]] * count
     by_id = {fact["id"]: fact for fact in facts}
-    core = _subject_core(subject)
+    names = _subject_names(subject)
     subject_is_person = bool(_PERSON_WORDS & set(_words(subject)))
     told: list[str] = []
     named = 0
@@ -201,13 +262,13 @@ def check_learning_script(
         if not isinstance(entry, Mapping) or entry.get("scene_index") != index:
             raise LearningScriptError("LEARNING_SHAPE_INVALID")
         narration = _text(scene.get("narration"), limit=500)
-        if scene.get("duration_ms") != request["scene_seconds"] * 1000:
+        if scene.get("duration_ms") != lengths[index - 1] * 1000:
             raise LearningScriptError("LEARNING_SCENE_LENGTH")
         if len(narration.split()) > request["max_words"]:
             raise LearningScriptError("LEARNING_NARRATION_TOO_LONG")
         if not subject_is_person and _normal(narration).startswith(_CHILD_OPENINGS):
             raise LearningScriptError("LEARNING_CHILD_AS_PROTAGONIST")
-        named += _contains(narration, core)
+        named += any(_contains(narration, name) for name in names)
         fact_id, also = entry.get("fact_id"), entry.get("also_fact_id")
         if also is not None and fact_id is None:
             raise LearningScriptError("LEARNING_SHAPE_INVALID")  # a second fact needs a first one
@@ -237,8 +298,14 @@ def check_learning_script(
         )
     # Facts from a card or the lesson are all told; drafted facts may be fewer than asked, never
     # more.
-    fewest = len(given) if given else MIN_FACTS
-    if sorted(told) != sorted(by_id) or not fewest <= len(by_id) <= request["fact_count"]:
+    if plot:
+        fewest = 0  # A plot can still be told when there are fewer than two grounded parts.
+    elif not given and request.get("direction") and learning["fact_source"] == "LESSON":
+        fewest = 1  # Equivalent statements from lesson notes can collapse to one fact.
+    else:
+        fewest = len(given) if given else MIN_FACTS
+    most = min(3, request["fact_count"]) if plot else request["fact_count"]
+    if sorted(told) != sorted(by_id) or not fewest <= len(by_id) <= most:
         raise LearningScriptError("LEARNING_FACT_NOT_TOLD_ONCE")
     if named < 3:
         raise LearningScriptError("LEARNING_SUBJECT_NOT_REPEATED")
@@ -254,7 +321,7 @@ def check_learning_script(
 def learning_view(learning: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """What the adult sees beside the story: the learning points and whether a person had checked them."""
 
-    if not learning:
+    if not learning or not learning["facts"]:
         return None
     view = {
         "fact_source": learning["fact_source"],
@@ -285,5 +352,7 @@ __all__ = [
     "count_limit",
     "largest_count",
     "check_learning_script",
+    "fits_voice",
+    "scene_seconds_for",
     "learning_view",
 ]

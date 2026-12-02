@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from sketch2life.domain.layer_places import PLACES
 
@@ -55,34 +55,100 @@ class Backdrop:
 
 # ----------------------------------------------------------------- drawn places
 def _gradient(size: tuple[int, int], top: Colour, bottom: Colour) -> Image.Image:
-    fade = Image.linear_gradient("L").resize(size)
-    return Image.composite(
-        Image.new("RGB", size, bottom), Image.new("RGB", size, top), fade
-    ).convert("RGBA")
+    fade = Image.linear_gradient("L").resize((1, size[1]))
+    strip = ImageOps.colorize(fade, top, bottom).convert("RGBA")
+    return strip.resize(size, Image.Resampling.NEAREST)
+
+
+def _crayon_texture(size: tuple[int, int], seed: str, *, horizontal: bool) -> Image.Image:
+    """Sparse wax strokes over a mottled wash, finished with fine paper grain."""
+
+    width, height = size
+    jitter = random.Random(seed)
+    coarse = (max(2, width // 38), max(2, height // 25))
+    wash = Image.frombytes("L", coarse, jitter.randbytes(math.prod(coarse)))
+    wash = wash.point([119 + value // 14 for value in range(256)])
+    small = (max(1, width // 2), max(1, height // 2))
+    wash = wash.resize(small, Image.Resampling.BILINEAR)
+    strokes = ImageDraw.Draw(wash)
+    short = max(1, small[1] / 165)
+    for _ in range(850):
+        x = jitter.uniform(-0.06, 1.0) * small[0]
+        y = jitter.uniform(0, small[1])
+        reach = jitter.uniform(2.0, 8.5) * short
+        quiet = y >= small[1] * GROUND_LOWEST
+        tone = jitter.randint(120, 140) if quiet else jitter.randint(99, 161)
+        tilt = jitter.uniform(-0.16, 0.2) if quiet or horizontal else jitter.uniform(-0.9, -0.33)
+        if not (quiet or horizontal) and jitter.random() < 0.19:
+            tilt *= -0.55
+        for trail in range(jitter.randint(2, 4)):
+            start = x + jitter.uniform(-0.35, 0.35) * reach
+            line_y = y + trail * short
+            end = start + reach * jitter.uniform(0.45, 1.0)
+            strokes.line(
+                (start, line_y, end, line_y + (end - start) * tilt), fill=tone + 2 * trail,
+            )
+    wash = wash.resize(size, Image.Resampling.BICUBIC)
+    grain = Image.frombytes("L", size, jitter.randbytes(width * height))
+    grain = grain.point([119 + value // 14 for value in range(256)])
+    pigment = ImageChops.add(wash, grain, offset=-128)
+    return Image.merge("RGBA", (pigment, pigment, pigment, Image.new("L", size, 128)))
+
+
+def _textured(image: Image.Image, texture: Image.Image) -> Image.Image:
+    # Add signed pigment variation without changing coverage or the moving layer's silhouette.
+    bounds = image.getbbox()
+    if bounds is None:
+        return image
+    if bounds == (0, 0, *image.size):
+        return ImageChops.add(image, texture, offset=-128)
+    image.paste(ImageChops.add(image.crop(bounds), texture.crop(bounds), offset=-128), bounds)
+    return image
 
 
 class _Painter:
     """Crayon-like shapes on one transparent layer."""
 
-    def __init__(self, size: tuple[int, int], seed: str) -> None:
+    def __init__(self, size: tuple[int, int], seed: str, *, stroke_alpha: int = 255) -> None:
         self.width, self.height = size
         self.image = Image.new("RGBA", size, (0, 0, 0, 0))
         self.draw = ImageDraw.Draw(self.image)
         self.jitter = random.Random(seed)
         self.line = max(2, size[1] // 180)
+        self.stroke_alpha = stroke_alpha
 
     def shape(self, points: Sequence[tuple[float, float]], fill: Colour) -> None:
         """A filled outline in shares of the frame, waxy at its edge."""
 
-        placed = [(x * self.width, y * self.height) for x, y in points]
+        placed = self._path([*points, points[0]])
         self.draw.polygon(placed, fill=(*fill, 255))
-        edge = tuple(max(0, channel - 34) for channel in fill)
-        for _pass in range(2):
-            shaken = [
-                (x + self.jitter.uniform(-1.5, 1.5), y + self.jitter.uniform(-1.5, 1.5))
-                for x, y in [*placed, placed[0]]
-            ]
-            self.draw.line(shaken, fill=(*edge, 200), width=self.line, joint="curve")
+        edge = tuple(round(channel * 0.87 + 10) for channel in fill)
+        self.draw.line(placed, fill=(*edge, 255), width=self.line, joint="curve")
+
+    def _path(self, points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+        placed = [(x * self.width, y * self.height) for x, y in points]
+        wavering = []
+        for (x, y), (end_x, end_y) in zip(placed, placed[1:], strict=False):
+            span = math.hypot(end_x - x, end_y - y)
+            steps = max(1, round(span / max(8, 0.04 * self.height)))
+            for step in range(steps):
+                offset = min(span * 0.1, self.height * 0.0026)
+                fraction = step / steps
+                wavering.append((
+                    x + (end_x - x) * fraction + self.jitter.uniform(-offset, offset),
+                    y + (end_y - y) * fraction + self.jitter.uniform(-offset, offset),
+                ))
+        wavering.append(wavering[0] if points[0] == points[-1] else placed[-1])
+        return wavering
+
+    def mark(
+        self, points: Sequence[tuple[float, float]], colour: Colour, *, weight: float = 1.0,
+    ) -> None:
+        width = max(1, round(self.line * weight))
+        self.draw.line(self._path(points), fill=(*colour, 255), width=width)
+
+    def box(self, left: float, top: float, right: float, bottom: float, fill: Colour) -> None:
+        self.shape([(left, top), (right, top), (right, bottom), (left, bottom)], fill)
 
     def blob(self, x: float, y: float, across: float, down: float, fill: Colour) -> None:
         around = [
@@ -101,12 +167,23 @@ class _Painter:
             length = self.jitter.uniform(0.4, 1.0) * reach * self.height
             self.draw.line(
                 (x, y, x + self.jitter.uniform(-0.4, 0.4) * length, y - length),
-                fill=(*colour, 220),
-                width=self.line,
+                fill=(*colour, self.stroke_alpha),
+                width=self.jitter.randint(1, self.line),
             )
 
+    def cloud(self, x: float, y: float, across: float, down: float, colour: Colour) -> None:
+        outline = (
+            (-1.0, 0.37), (-0.94, -0.10), (-0.76, -0.36), (-0.52, -0.32),
+            (-0.38, -0.88), (-0.11, -1.0), (0.16, -0.77), (0.29, -0.24),
+            (0.47, -0.41), (0.72, -0.22), (0.79, 0.10), (0.97, 0.20),
+            (1.0, 0.54), (0.74, 0.78), (0.26, 0.88), (-0.24, 0.95), (-0.79, 0.83),
+        )
+        self.shape([(x + dx * across, y + dy * down) for dx, dy in outline], colour)
 
-def _band(top: float, bottom: float, wave: float, jitter: random.Random) -> list[tuple]:
+
+def _band(
+    top: float, bottom: float, wave: float, jitter: random.Random,
+) -> list[tuple[float, float]]:
     """A strip across the whole layer with an uneven upper edge."""
 
     upper = [(step / 12 * 1.08 - 0.04, top + jitter.uniform(-wave, wave)) for step in range(13)]
@@ -123,97 +200,147 @@ def drawn_backdrop(place: str, size: tuple[int, int], seed: int = 7) -> Backdrop
     key = f"{place}/{seed}"
     jitter = random.Random(key)
     sky = {
-        "water": ((92, 176, 222), (38, 108, 170)),
-        "night": ((24, 32, 78), (66, 76, 130)),
-        "room": ((250, 226, 192), (246, 214, 178)),
-        "sky": ((130, 192, 242), (226, 244, 255)),
-    }.get(place, ((176, 216, 246), (250, 247, 232)))
-    layers = [Layer(_gradient(wide, *sky))]
+        "water": ((125, 195, 207), (66, 129, 169)),
+        "night": ((43, 52, 96), (91, 99, 140)),
+        "room": ((249, 227, 196), (234, 197, 160)),
+        "sky": ((146, 198, 231), (238, 242, 231)),
+        "forest": ((175, 198, 175), (244, 232, 188)),
+        "garden": ((181, 216, 225), (245, 237, 204)),
+        "road": ((166, 198, 216), (235, 231, 211)),
+    }.get(place, ((184, 217, 234), (248, 241, 211)))
+    texture = _crayon_texture(wide, key + "/paper", horizontal=place in ("water", "pond", "room"))
+    layers = [Layer(_textured(_gradient(wide, *sky), texture))]
     far, ground = _Painter(wide, key + "/far"), _Painter(wide, key + "/ground")
-    front = _Painter(size, key + "/front")
+    front = _Painter(size, key + "/front", stroke_alpha=165)
     drift, period = spare * 0.35, 29.0
     horizon = _GROUND - 0.07
     if place in ("meadow", "garden", "road", "sky", "farm", "pond"):
         clouds = _Painter(wide, key + "/clouds")
         for x, y in ((0.12, 0.12), (0.52, 0.2), (0.86, 0.09)):
-            for dx, dy, reach in ((-0.035, 0.012, 0.04), (0.0, -0.012, 0.055), (0.04, 0.01, 0.042)):
-                clouds.blob(x + dx, y + dy, reach, reach * 1.1, (255, 255, 255))
-        layers.append(Layer(clouds.image, spare * (0.9 if place == "sky" else 0.6), 23.0))
+            clouds.cloud(x, y + 0.01, 0.091, 0.062, (225, 232, 222))
+            clouds.cloud(x - 0.008, y - 0.005, 0.077, 0.054, (247, 245, 229))
+        cloud_drift = spare * (0.9 if place == "sky" else 0.6)
+        layers.append(Layer(_textured(clouds.image, texture), cloud_drift, 23.0))
     if place == "meadow":
-        far.shape(_band(horizon - 0.1, 1.02, 0.045, jitter), (160, 205, 150))
-        ground.shape(_band(horizon, 1.02, 0.008, jitter), (150, 196, 96))
-        ground.strokes(horizon + 0.04, 1.0, (112, 160, 72), 140, 0.025)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (104, 152, 64), 70, 0.024)
+        far.shape(_band(horizon - 0.19, 1.02, 0.045, jitter), (176, 199, 162))
+        far.shape(_band(horizon - 0.1, 1.02, 0.035, jitter), (166, 195, 133))
+        ground.shape(_band(horizon, 1.02, 0.008, jitter), (186, 205, 130))
+        ground.strokes(horizon + 0.035, 0.88, (146, 171, 100), 160, 0.024)
+        for x, y in ((0.08, 0.75), (0.15, 0.78), (0.20, 0.74), (0.82, 0.77), (0.9, 0.74)):
+            ground.mark([(x, y), (x - 0.005, y - 0.032)], (135, 157, 90))
+            ground.blob(x - 0.005, y - 0.033, 0.005, 0.007, (231, 216, 142))
+        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (139, 163, 95), 48, 0.024)
     elif place == "garden":
+        far.shape(_band(horizon - 0.17, 1.02, 0.026, jitter), (183, 202, 152))
         for index in range(9):
-            far.blob(index / 8, horizon, 0.075, 0.09, (118, 178, 108))
-        for _ in range(40):
-            far.blob(jitter.random(), horizon + jitter.uniform(-0.05, 0.02), 0.008, 0.012,
-                     jitter.choice([(240, 120, 150), (250, 200, 70), (170, 130, 220)]))
-        ground.shape(_band(horizon + 0.03, 1.02, 0.006, jitter), (156, 200, 108))
-        ground.strokes(horizon + 0.06, 1.0, (110, 160, 74), 110, 0.025)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (104, 152, 64), 60, 0.022)
+            x = index / 8
+            far.blob(x, horizon, 0.081, 0.09, (136, 175, 105))
+            far.blob(x - 0.026, horizon - 0.029, 0.042, 0.049, (153, 184, 110))
+        for _ in range(42):
+            x, y = jitter.random(), horizon + jitter.uniform(-0.069, 0.018)
+            colour = jitter.choice([(217, 137, 159), (239, 199, 109), (174, 149, 204)])
+            far.mark([(x, horizon + 0.034), (x - 0.006, y + 0.018), (x, y)], (102, 141, 81))
+            far.blob(x - 0.009, y + 0.022, 0.008, 0.004, (170, 192, 116))
+            far.blob(x, y, 0.009, 0.013, colour)
+            far.blob(x + 0.001, y + 0.001, 0.003, 0.005, (245, 220, 152))
+        ground.shape(_band(horizon + 0.03, 1.02, 0.006, jitter), (168, 196, 121))
+        ground.strokes(horizon + 0.05, 0.88, (124, 158, 88), 130, 0.025)
+        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (123, 153, 88), 48, 0.022)
     elif place == "road":
+        far.shape(_band(horizon - 0.065, 1.02, 0.027, jitter), (180, 191, 150))
         for index in range(7):
             left, tall = index / 7 + 0.02, jitter.uniform(0.1, 0.22)
-            colour = jitter.choice([(238, 190, 150), (196, 208, 236), (232, 216, 150)])
-            far.shape([(left, horizon), (left, horizon - tall), (left + 0.09, horizon - tall),
-                       (left + 0.09, horizon)], colour)
-        ground.shape(_band(horizon - 0.01, 1.02, 0.003, jitter), (168, 196, 120))
-        ground.shape(_band(_GROUND - 0.035, _GROUND + 0.075, 0.003, jitter), (150, 150, 158))
+            colour = jitter.choice([(218, 180, 149), (188, 200, 214), (220, 204, 153)])
+            roof = horizon - tall
+            far.box(left, roof, left + 0.09, horizon, colour)
+            far.shape([(left - 0.008, roof + 0.006), (left + 0.041, roof - 0.055),
+                       (left + 0.096, roof + 0.006)], (177, 151, 143))
+            for window in (left + 0.014, left + 0.059):
+                far.box(window, roof + 0.03, window + 0.018, roof + 0.065, (165, 173, 169))
+            far.box(left + 0.038, horizon - 0.053, left + 0.053, horizon, (172, 158, 144))
+        ground.shape(_band(horizon - 0.01, 1.02, 0.003, jitter), (179, 194, 132))
+        ground.strokes(horizon + 0.029, horizon + 0.036, (148, 169, 109), 90, 0.016)
+        ground.shape(_band(_GROUND - 0.035, _GROUND + 0.075, 0.003, jitter), (159, 155, 157))
+        ground.mark([(-0.02, 0.767), (0.44, 0.767), (1.02, 0.767)], (191, 183, 171))
         for index in range(10):
             left = index / 10
-            ground.shape([(left, _GROUND + 0.032), (left + 0.045, _GROUND + 0.032),
-                          (left + 0.045, _GROUND + 0.042), (left, _GROUND + 0.042)],
-                         (250, 244, 210))
-        front.strokes(_GROUND + 0.002, _GROUND + 0.01, (112, 112, 122), 40, 0.008)
+            ground.box(left, _GROUND + 0.032, left + 0.045, _GROUND + 0.042, (220, 211, 180))
+        front.strokes(_GROUND + 0.002, _GROUND + 0.01, (132, 128, 134), 24, 0.008)
     elif place == "water":
         for index in range(6):
             left = index / 6 + jitter.uniform(0.0, 0.08)
             far.draw.polygon(
                 [(left * wide[0], 0), ((left + 0.04) * wide[0], 0),
                  ((left - 0.05) * wide[0], height), ((left - 0.12) * wide[0], height)],
-                fill=(255, 255, 255, 26),
+                fill=(238, 247, 218, 27),
             )
-        ground.shape(_band(0.9, 1.02, 0.014, jitter), (222, 200, 140))
-        for index in range(14):
-            ground.strokes(0.92, 0.93, (56, 130, 90), 2, 0.09 + 0.05 * (index % 3))
+        ground.shape(_band(0.9, 1.02, 0.014, jitter), (208, 191, 142))
+        for side in (0.08, 0.18, 0.81, 0.92):
+            for _ in range(5):
+                x, y = side + jitter.uniform(-0.04, 0.04), jitter.uniform(0.885, 0.928)
+                tip = x + jitter.uniform(-0.03, 0.03)
+                ground.mark([(x, y), ((tip + x) / 2, y - 0.07), (tip, y - 0.13)],
+                            jitter.choice([(96, 151, 117), (131, 174, 127)]), weight=1.6)
+            ground.blob(side, 0.924, 0.034, 0.016, (181, 174, 145))
+        for x, y, radius in ((0.14, 0.62, 0.012), (0.17, 0.55, 0.006), (0.88, 0.3, 0.009)):
+            far.blob(x, y, radius, radius * 1.6, (162, 208, 211))
         drift, period = spare * 0.8, 11.0
     elif place == "sky":
+        far.blob(0.83, 0.26, 0.042, 0.072, (246, 222, 151))
         for x, y in ((0.3, 0.72), (0.74, 0.62)):
-            for dx, reach in ((-0.05, 0.05), (0.0, 0.07), (0.055, 0.05)):
-                far.blob(x + dx, y, reach, reach * 0.8, (246, 250, 255))
+            far.cloud(x, y + 0.012, 0.123, 0.095, (213, 227, 226))
+            far.cloud(x - 0.012, y - 0.01, 0.112, 0.083, (249, 245, 230))
         drift, period = spare * 0.9, 19.0
     elif place == "night":
-        for _ in range(60):
+        for _ in range(47):
             x, y = jitter.random(), jitter.uniform(0.03, horizon - 0.08)
-            far.blob(x, y, 0.0028, 0.005, (255, 240, 170))
-        far.blob(0.84, 0.16, 0.05, 0.085, (250, 244, 200))
-        ground.shape(_band(horizon, 1.02, 0.01, jitter), (62, 104, 90))
-        ground.strokes(horizon + 0.04, 1.0, (46, 80, 72), 90, 0.022)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.016, (44, 78, 70), 50, 0.02)
+            far.blob(x, y, 0.0024, 0.004, (215, 208, 158))
+        far.blob(0.84, 0.16, 0.061, 0.103, (122, 127, 153))
+        far.blob(0.84, 0.16, 0.05, 0.085, (235, 223, 168))
+        far.blob(0.821, 0.183, 0.012, 0.013, (221, 208, 157))
+        far.shape(_band(horizon - 0.073, 1.02, 0.033, jitter), (92, 118, 122))
+        ground.shape(_band(horizon, 1.02, 0.01, jitter), (86, 120, 102))
+        ground.strokes(horizon + 0.04, 0.89, (65, 96, 82), 90, 0.022)
+        front.strokes(_GROUND + 0.004, _GROUND + 0.016, (67, 96, 79), 40, 0.02)
         drift = spare * 0.15
     elif place == "forest":
-        far.shape(_band(horizon - 0.24, 1.02, 0.07, jitter), (92, 140, 96))
+        far.shape(_band(horizon - 0.24, 1.02, 0.07, jitter), (156, 181, 125))
+        for index in range(14):
+            x = index / 13 + 0.028
+            far.mark([(x, 0.12), (x + 0.007, 0.37), (x + 0.005, horizon - 0.04)],
+                     (145, 156, 117), weight=2.5)
+        far.shape(_band(horizon - 0.057, 1.02, 0.018, jitter), (180, 193, 127))
         for index in range(11):
             x = index / 10 + jitter.uniform(-0.025, 0.025)
             thick = jitter.uniform(0.014, 0.024)
+            bark = (149, 133, 103) if 3 <= index <= 7 else (132, 109, 88)
             far.shape([(x, horizon + 0.04), (x + 0.004, 0.0), (x + thick, 0.0),
-                       (x + thick + 0.006, horizon + 0.04)], (126, 96, 70))
+                       (x + thick + 0.006, horizon + 0.04)], bark)
+            far.mark([(x + 0.013, horizon), (x + 0.012, 0.38), (x + 0.014, 0.04)],
+                     (169, 148, 112))
+            if index in (1, 2, 8, 9):
+                far.mark([(x + 0.013, 0.39), (x - 0.002, 0.28), (x - 0.027, 0.22)],
+                         bark, weight=2.6)
         for index in range(12):
             far.blob(index / 11, jitter.uniform(0.0, 0.14), 0.08, 0.13,
-                     jitter.choice([(66, 124, 72), (84, 146, 80), (58, 108, 70)]))
-        ground.shape(_band(horizon + 0.02, 1.02, 0.01, jitter), (132, 150, 84))
-        ground.strokes(horizon + 0.05, 1.0, (92, 112, 58), 110, 0.028)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.02, (86, 106, 52), 70, 0.026)
+                     jitter.choice([(105, 148, 87), (129, 163, 99), (110, 144, 99)]))
+        for x in (0.06, 0.14, 0.22, 0.82, 0.9, 0.97):
+            far.blob(x, horizon + 0.015, 0.05, jitter.uniform(0.028, 0.07), (133, 164, 104))
+        ground.shape(_band(horizon + 0.02, 1.02, 0.01, jitter), (163, 172, 108))
+        ground.strokes(horizon + 0.05, 0.88, (121, 140, 86), 115, 0.028)
+        front.strokes(_GROUND + 0.004, _GROUND + 0.02, (120, 135, 84), 52, 0.026)
         drift = spare * 0.2
     elif place == "farm":
-        far.shape(_band(horizon - 0.07, 1.02, 0.03, jitter), (190, 210, 128))
-        far.shape([(0.62, horizon), (0.62, horizon - 0.2), (0.71, horizon - 0.31),
-                   (0.8, horizon - 0.2), (0.8, horizon)], (202, 78, 66))
-        far.shape([(0.68, horizon), (0.68, horizon - 0.11), (0.74, horizon - 0.11),
-                   (0.74, horizon)], (246, 232, 210))
-        ground.shape(_band(horizon, 1.02, 0.004, jitter), (212, 180, 110))
+        far.shape(_band(horizon - 0.16, 1.02, 0.03, jitter), (183, 197, 147))
+        far.shape(_band(horizon - 0.07, 1.02, 0.03, jitter), (174, 190, 124))
+        far.box(0.62, horizon - 0.2, 0.80, horizon, (206, 152, 119))
+        far.shape([(0.605, horizon - 0.191), (0.711, horizon - 0.31),
+                   (0.816, horizon - 0.191)], (158, 111, 98))
+        far.box(0.68, horizon - 0.11, 0.74, horizon, (148, 110, 91))
+        far.box(0.694, horizon - 0.181, 0.727, horizon - 0.137, (245, 216, 165))
+        far.mark([(0.68, horizon - 0.11), (0.74, horizon)], (207, 164, 130))
+        far.mark([(0.74, horizon - 0.11), (0.68, horizon)], (207, 164, 130))
+        ground.shape(_band(horizon, 1.02, 0.004, jitter), (221, 191, 134))
         for index in range(11):
             x = index / 10
             ground.shape([(x, horizon + 0.02), (x, horizon - 0.07), (x + 0.012, horizon - 0.07),
@@ -222,37 +349,54 @@ def drawn_backdrop(place: str, size: tuple[int, int], seed: int = 7) -> Backdrop
             ground.shape([(-0.02, horizon - rail), (1.02, horizon - rail),
                           (1.02, horizon - rail + 0.012), (-0.02, horizon - rail + 0.012)],
                          (180, 138, 96))
-        ground.strokes(horizon + 0.05, 1.0, (170, 138, 76), 120, 0.022)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.016, (164, 132, 70), 55, 0.02)
+        ground.strokes(horizon + 0.05, 0.88, (181, 153, 95), 105, 0.022)
+        front.strokes(_GROUND + 0.004, _GROUND + 0.016, (176, 148, 96), 40, 0.02)
     elif place == "pond":
-        far.shape(_band(0.47, 1.02, 0.02, jitter), (142, 190, 122))
-        for _ in range(60):
+        far.shape(_band(0.39, 1.02, 0.023, jitter), (184, 203, 155))
+        far.shape(_band(0.47, 1.02, 0.02, jitter), (147, 181, 121))
+        for _ in range(65):
             x = jitter.random()
-            far.draw.line((x * wide[0], 0.53 * height, x * wide[0] + jitter.uniform(-5, 5),
-                           jitter.uniform(0.4, 0.5) * height), fill=(100, 142, 76, 255),
-                          width=far.line)
-        ground.shape(_band(0.52, 1.02, 0.004, jitter), (108, 176, 214))
-        for _ in range(26):
-            x, y = jitter.random(), jitter.uniform(0.56, 0.73)
-            ground.draw.line((x * wide[0], y * height, (x + 0.06) * wide[0], y * height),
-                             fill=(196, 230, 244, 255), width=ground.line)
+            top = jitter.uniform(0.415, 0.5)
+            tip = x + jitter.uniform(-0.013, 0.013)
+            far.mark([(x, 0.53), (x, 0.49), (tip, top)], (117, 154, 92), weight=0.75)
+            if top < 0.44 and (x < 0.28 or x > 0.72):
+                far.blob(tip, top, 0.0029, 0.012, (162, 124, 91))
+        ground.shape(_band(0.52, 1.02, 0.004, jitter), (117, 174, 201))
+        for _ in range(35):
+            x, y = jitter.random(), jitter.uniform(0.538, 0.741)
+            span = jitter.uniform(0.02, 0.065)
+            ground.mark([(x, y), (x + span / 2, y - 0.003), (x + span, y)],
+                        jitter.choice([(148, 194, 208), (177, 208, 212)]), weight=0.7)
         for x, y in ((0.1, 0.62), (0.2, 0.7), (0.84, 0.66), (0.93, 0.58)):
-            ground.blob(x, y, 0.045, 0.018, (96, 164, 92))
-        ground.shape(_band(horizon + 0.04, 1.02, 0.008, jitter), (148, 188, 94))
-        ground.strokes(horizon + 0.08, 1.0, (108, 150, 68), 70, 0.025)
-        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (104, 148, 64), 60, 0.022)
+            ground.blob(x, y, 0.045, 0.018, (114, 161, 99))
+            ground.mark([(x, y), (x + 0.035, y - 0.003)], (152, 180, 111))
+        ground.shape(_band(horizon + 0.04, 1.02, 0.008, jitter), (162, 187, 115))
+        ground.strokes(horizon + 0.08, 0.88, (128, 157, 89), 70, 0.025)
+        front.strokes(_GROUND + 0.004, _GROUND + 0.018, (126, 154, 88), 45, 0.022)
     else:  # room
-        far.shape([(0.1, 0.16), (0.34, 0.16), (0.34, 0.46), (0.1, 0.46)], (176, 218, 246))
-        far.shape([(0.215, 0.16), (0.225, 0.16), (0.225, 0.46), (0.215, 0.46)], (180, 130, 90))
-        ground.shape(_band(horizon, 1.02, 0.001, jitter), (206, 160, 112))
-        for index in range(1, 6):
-            y = horizon + index * 0.048
-            ground.draw.line((0, y * height, wide[0], y * height), fill=(176, 130, 88, 255),
-                             width=ground.line)
-        front.strokes(_GROUND + 0.002, _GROUND + 0.006, (176, 130, 88), 24, 0.006)
+        far.box(0.094, 0.148, 0.346, 0.47, (179, 143, 114))
+        far.box(0.1, 0.16, 0.34, 0.46, (174, 204, 212))
+        far.cloud(0.151, 0.245, 0.036, 0.023, (218, 223, 204))
+        far.shape([(0.1, 0.40), (0.146, 0.376), (0.19, 0.408), (0.25, 0.391),
+                   (0.30, 0.365), (0.34, 0.405), (0.34, 0.46), (0.1, 0.46)],
+                  (155, 183, 144))
+        far.box(0.215, 0.16, 0.225, 0.46, (181, 149, 113))
+        far.box(0.10, 0.303, 0.34, 0.314, (181, 149, 113))
+        far.box(0.085, 0.46, 0.357, 0.478, (192, 155, 115))
+        far.box(0.77, 0.28, 0.873, 0.445, (188, 145, 110))
+        far.box(0.778, 0.292, 0.865, 0.432, (232, 218, 178))
+        far.blob(0.828, 0.339, 0.014, 0.024, (223, 175, 118))
+        far.shape([(0.778, 0.414), (0.816, 0.367), (0.852, 0.40), (0.865, 0.392),
+                   (0.865, 0.432), (0.778, 0.432)], (163, 179, 130))
+        ground.box(-0.02, horizon - 0.019, 1.02, horizon + 0.004, (191, 149, 111))
+        ground.shape(_band(horizon, 1.02, 0.001, jitter), (215, 175, 128))
+        for offset in (0.034, 0.075, 0.131, 0.202, 0.288):
+            y = horizon + offset
+            ground.mark([(-0.02, y), (0.44, y), (1.02, y)], (195, 155, 115), weight=0.8)
+        front.strokes(_GROUND + 0.002, _GROUND + 0.006, (181, 145, 107), 24, 0.006)
         drift = 0.0
-    layers.append(Layer(far.image, drift, period))
-    layers.append(Layer(ground.image))
+    layers.append(Layer(_textured(far.image, texture), drift, period))
+    layers.append(Layer(_textured(ground.image, texture)))
     shown = front.image if front.image.getchannel("A").getbbox() else None
     return Backdrop(place, _GROUND, size, tuple(layers), shown)
 
@@ -265,7 +409,8 @@ def painted_backdrop(
 
     whole = ImageOps.fit(plate.convert("RGB"), size, Image.Resampling.LANCZOS).convert("RGBA")
     level = round(ground_y * size[1])
-    top, bottom = max(0, level - 2), min(size[1], level + max(4, size[1] // 60))
+    # Soften the contact at the soles without painting over the shadow below it.
+    top, bottom = max(0, level - 2), min(size[1], level + 1)
     cover = Image.new("L", size, 0)
     for row in range(top, bottom):
         cover.paste(round(255 * min(1.0, (row - top + 1) / 4)), (0, row, size[0], row + 1))

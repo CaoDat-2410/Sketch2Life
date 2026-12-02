@@ -71,7 +71,7 @@ def test_checkpoint_directories_include_the_pinned_revision() -> None:
 
 def test_both_workers_have_no_unpinned_kernel_loader_switch() -> None:
     for worker in (language_worker, drawing_worker):
-        parameters = set(inspect.signature(worker._preload_qwen38_fp8_kernel).parameters)
+        parameters = set(inspect.signature(worker._preload_allowlisted_fp8_kernel).parameters)
         assert "allow_unpinned_dev" not in parameters
         assert not hasattr(worker, "_log_qwen38_unpinned_dev")
 

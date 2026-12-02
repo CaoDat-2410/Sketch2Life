@@ -13,7 +13,7 @@ MODAL_DIR = Path(__file__).resolve().parents[1]
 if str(MODAL_DIR) not in sys.path:
     sys.path.insert(0, str(MODAL_DIR))
 
-import learning_story as learning  # noqa: E402
+import learning_story as learning
 
 FACTS = [
     {"id": "what", "kind": "WHAT_IT_IS", "part": None, "text": "Gà là một loài chim.", "key_terms": ["loài chim"]},
@@ -192,7 +192,7 @@ def test_lines_well_under_the_word_cap_are_asked_for_again() -> None:
     story, _block_out = learning.generate_learning_story(_data(), model)
 
     assert story["scenes"][2]["narration"] == NARRATIONS[2]
-    assert "LEARNING_NARRATION_TOO_THIN" in model.prompts[1] and "13 đến 16 từ" in model.prompts[0]
+    assert "LEARNING_NARRATION_TOO_THIN" in model.prompts[1] and "13 to 16 syllables per scene" in model.prompts[0]
 
 
 @pytest.mark.parametrize("action", ["The chick flaps its wings.", "The chick jumps up high.", "The chick spins around."])
@@ -306,7 +306,7 @@ def test_the_length_is_asked_for_sentence_by_sentence() -> None:
     learning.generate_learning_story(_data(), model)
 
     # The writer ignored a total word range in the live run; counts per sentence are easier to follow.
-    assert "mỗi câu từ 4 đến 5 từ" in model.prompts[0]
+    assert "4 to 5 syllables per sentence" in model.prompts[0]
 
 
 @pytest.mark.parametrize("setting", ["Close-up of the chicken near grains.", "A yard with two dogs and grass."])
@@ -364,7 +364,7 @@ def test_the_writer_is_asked_for_three_sentence_fields_with_a_minimum_length() -
     scene = model.schemas[0]["properties"]["scenes"]["items"]["properties"]
     assert "narration" not in scene
     assert all(scene[f"sentence_{number}"]["minLength"] >= 20 for number in (1, 2, 3))
-    assert "22 đến 25 từ" in model.prompts[0] and "mỗi câu từ 7 đến 8 từ" in model.prompts[0]
+    assert "22 to 25 syllables per scene" in model.prompts[0] and "7 to 8 syllables per sentence" in model.prompts[0]
 
 
 def test_a_second_fact_of_a_scene_must_be_told_too() -> None:
@@ -403,7 +403,7 @@ def test_fewer_drafted_facts_are_accepted_on_the_last_draft() -> None:
 
 
 # ------------------------------------------------------------------ FEAT-099 S3: writing rules per age
-AGE_MARKS = {"36-71": "[tuổi 3-5]", "72-107": "[tuổi 6-8]", "108-120": "[tuổi 9-10]"}
+AGE_MARKS = {"36-71": "[Ages 3–5]", "72-107": "[Ages 6–8]", "108-120": "[Ages 9–10]"}
 
 
 @pytest.mark.parametrize(
@@ -429,7 +429,7 @@ def test_both_writing_prompts_carry_the_rules_of_the_age_band_only(months: int, 
 def test_a_young_child_is_given_the_counting_limit_in_the_prompt() -> None:
     data = _data(child_age_months=48)
 
-    assert "không nói số lớn hơn 5" in learning._script_prompt(data, data["learning"], [[]] * 5, None)
+    assert "When counting, do not exceed 5" in learning._script_prompt(data, data["learning"], [[]] * 5, None)
 
 
 @pytest.mark.parametrize(
@@ -520,7 +520,7 @@ def test_the_writer_is_asked_for_each_scenes_stage_from_closed_lists() -> None:
     assert stage["additionalProperties"] is False and set(stage["required"]) == set(STAGE)
     assert stage["properties"]["place"]["enum"] == list(learning.STAGE_LISTS["place"])
     assert stage["properties"]["things"]["maxItems"] == 2
-    assert "stage:" in model.prompts[0] and "go_to" in model.prompts[0]
+    assert "Choose stage values that match the narration" in model.prompts[0] and "go_to" in model.prompts[0]
     assert all(entry["stage"] == STAGE for entry in block["scenes"])
 
 
@@ -550,3 +550,63 @@ def test_narration_in_other_letters_is_a_broken_rule(narration: str) -> None:
     )
 
     assert found == "LEARNING_TEXT_NOT_VIETNAMESE"
+
+
+def test_learning_script_prompt_receives_separate_rewrite_hint():
+    data = _data()
+    data.update(adult_rewrite_hint="gentle hint", rewrite_instruction="server instruction")
+    prompt = learning._script_prompt(data, data["learning"], [[]] * 5, None)
+    assert '"adult_rewrite_hint":"gentle hint"' in prompt
+
+
+def test_young_band_request_and_video_gate_fit_seven_seconds():
+    from dataclasses import replace
+
+    from sketch2life.application.video_pipeline.age_profile import worst_case_voice_ms
+    from sketch2life.application.video_pipeline.learning_timeline import (
+        learning_profile,
+    )
+    from sketch2life.domain.learning_script import band_for_age_months
+
+    assert learning.request_valid(_block(scene_seconds=7))
+    assert not learning.request_valid(_block(scene_seconds=7, max_words=24))
+    assert band_for_age_months(48).scene_seconds == 7
+    assert band_for_age_months(48).max_words == 23
+    assert learning_profile(48).scene_seconds == 7
+    assert worst_case_voice_ms(learning_profile(48)) == 6300
+    assert worst_case_voice_ms(replace(learning_profile(48), narration_max_words=24)) == 6600
+    assert learning_profile(90).scene_seconds == 10
+
+
+def test_worker_and_backend_derive_the_same_scene_lengths():
+    from sketch2life.domain.learning_script import scene_seconds_for as backend_seconds
+
+    cases = [
+        ["x"] * 5,
+        ["Chó Mít đi vào vườn.", "Chó Mít đi qua khu vườn nhỏ và ngắm những bông hoa vàng rực rỡ."] * 2 + ["Mít về."],
+        ["Chó Mít đi qua khu vườn nhỏ và ngắm những bông hoa vàng rực rỡ. " * 3] * 5,
+    ]
+    for narrations in cases:
+        worker = learning.scene_seconds_for(narrations, 7, fit_voice=True)
+        assert worker == backend_seconds(narrations, 7)
+        assert 30 <= sum(worker) <= 35
+    assert learning.scene_seconds_for(["x"] * 6, 10, fit_voice=False) == [10] * 6
+
+
+def test_assemble_gives_each_scene_the_length_of_its_narration():
+    script = {
+        "title": "Chuyến đi",
+        "scenes": [
+            {"title": f"Cảnh {n}", "narration": text, "action_en": "A dog walks.", "setting_en": "A garden.",
+             "key_term": "chó", "fact_ids": []}
+            for n, text in enumerate(
+                ["Chó đi vào vườn."] * 2 + ["Đến con đường nhỏ, chó Mít dừng lại bên hàng rào. Chó có bốn chân thật khỏe. Mít bỗng quên mất lối về quen thuộc."] * 3, 1
+            )
+        ],
+    }
+    assigned = [[] for _ in script["scenes"]]
+    story, _block = learning.assemble(script, assigned, [], source="OBSERVATION", seconds=7, features=["tai"])
+    lengths = [scene["duration_ms"] for scene in story["scenes"]]
+    assert story["duration_ms"] == sum(lengths) and 30_000 <= sum(lengths) <= 35_000
+    assert [scene["start_ms"] for scene in story["scenes"]] == [sum(lengths[:i]) for i in range(5)]
+    assert lengths[0] < lengths[-1]

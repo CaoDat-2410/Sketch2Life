@@ -8,10 +8,12 @@ import json
 import os
 import re
 import sys
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 import modal
+from modal.exception import InputCancellation
 
 _MODULE_DIR = Path(__file__).resolve().parent
 if str(_MODULE_DIR) not in sys.path:
@@ -154,6 +156,36 @@ _video_picture_image = (  # FEAT-101: painting, and SAM 3 for the painted props
     .add_local_file(str(_MODULE_DIR / "sam3_parts.py"), "/root/sam3_parts.py")
     .add_local_file(str(_MODULE_DIR / "part_request.py"), "/root/part_request.py")
 )
+# Imported during container startup, before a cancellable input is accepted.
+with _video_picture_image.imports():
+    import torch
+    import video_pictures
+    from diffusers import ModularPipeline
+    from sam3_parts import Sam3Concepts
+    from transformers import Sam3Model, Sam3Processor
+
+
+def _stop_painter() -> None:
+    try:
+        import modal.experimental
+
+        modal.experimental.stop_fetching_inputs()
+    except Exception:  # Preserve the original failure or cutter fallback.
+        print(json.dumps({"event": "painter_retirement_failed"}), flush=True)
+
+
+def _retire_painter_on_failure(function: Any) -> Any:
+    @wraps(function)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return function(*args, **kwargs)
+        except (InputCancellation, RuntimeError):
+            _stop_painter()
+            raise
+
+    return wrapped
+
+
 _video_pipeline: Any = None  # the image model, loaded once per painting container
 _video_cutter: Any = None  # SAM 3 beside it
 _video_cutter_failed = False  # not tried again in this container
@@ -562,6 +594,7 @@ def paint_library_additions() -> dict[str, Any]:
     model_revision=MODEL_REVISION,
     gpu_class="L40S",
 )
+@_retire_painter_on_failure
 def paint_video_pictures(payload: dict[str, Any]) -> dict[str, Any]:
     """FEAT-101: the backgrounds and props of a video's scenes, from checked words only.
 
@@ -663,6 +696,8 @@ def _loaded_cutter() -> Any:
                 torch.inference_mode,
             )
     except Exception as failed:  # noqa: BLE001 - only the kind of error is printed
+        if isinstance(failed, RuntimeError):
+            _stop_painter()
         _video_cutter_failed = True
         print(
             json.dumps({"event": "picture_cutter_unavailable", "type": type(failed).__name__}),

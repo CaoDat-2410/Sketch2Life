@@ -1,6 +1,6 @@
 """VideoPlan: what the renderer needs, derived only from the validated timeline and the confirmed roles.
 
-Pure code. The plan holds per-scene frame counts (target and model), seeds, prompts, subjects, interaction state
+Pure code. The plan holds per-scene frame counts, seeds, prompts, subjects, interaction state
 ladders and the voiced lines placed on the master clock. Rendering, narration and assembly read it; none of them
 decides timing on its own (FEAT-093 plan Rev 2, sections 4 and 15.2).
 """
@@ -19,17 +19,7 @@ from sketch2life.application.video_pipeline.story_timeline import (
     TimelineLine,
 )
 
-MODEL_FRAME_QUANTUM: Final = 8
-MIN_MODEL_FRAMES: Final = 9
 PLAN_SCHEMA: Final = "sketch2life.video-plan.v1"
-
-
-def nearest_model_frames(target_frames: int) -> int:
-    """The closest ``1 + 8k`` frame count the LTX model renders (ties go to the shorter clip)."""
-
-    lower = max(MIN_MODEL_FRAMES, ((max(MIN_MODEL_FRAMES, target_frames) - 1) // MODEL_FRAME_QUANTUM) * MODEL_FRAME_QUANTUM + 1)
-    upper = lower + MODEL_FRAME_QUANTUM
-    return min((lower, upper), key=lambda frames: (abs(frames - target_frames), frames))
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +38,6 @@ class ScenePlan:
     scene_id: str
     start_frame: int
     target_frames: int
-    model_frames: int
     hold_frames: int  # last-frame hold added by the assembler when the narration is longer than the clip
     seed: int
     title: str
@@ -144,7 +133,6 @@ def apply_extensions(plan: VideoPlan, extra_frames: dict[int, int]) -> VideoPlan
                 scene,
                 start_frame=scene.start_frame + shift_frames,
                 target_frames=target,
-                model_frames=min(nearest_model_frames(target), MAX_SCENE_FRAMES),
                 lines=lines,
             )
         )
@@ -179,7 +167,6 @@ def apply_durations(plan: VideoPlan, frames: dict[int, int]) -> VideoPlan:
                 scene,
                 start_frame=start,
                 target_frames=target,
-                model_frames=min(nearest_model_frames(target), MAX_SCENE_FRAMES),
                 lines=lines,
             )
         )
@@ -201,7 +188,6 @@ def build_video_plan(timeline: StoryTimeline, *, story_sha256: str, main_entity_
     for scene in timeline.scenes:
         start_frame = ms_to_frames(scene.start_ms)
         target_frames = ms_to_frames(scene.end_ms) - start_frame
-        model_frames = min(nearest_model_frames(target_frames), MAX_SCENE_FRAMES)
         ladders = tuple(
             StateLadder(item.target, item.from_state, item.to_state, item.verb)
             for item in scene.interactions
@@ -213,7 +199,6 @@ def build_video_plan(timeline: StoryTimeline, *, story_sha256: str, main_entity_
                 scene_id=f"scene-{scene.index}",
                 start_frame=start_frame,
                 target_frames=target_frames,
-                model_frames=model_frames,
                 hold_frames=0,
                 seed=_seed(story_sha256, scene.index),
                 title=scene.title,
@@ -244,5 +229,4 @@ __all__ = [
     "apply_durations",
     "apply_stretches",
     "build_video_plan",
-    "nearest_model_frames",
 ]

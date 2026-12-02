@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import ast
+import hashlib
 import importlib.util
 import inspect
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -70,6 +74,17 @@ def _parent_input(**changes: object) -> dict[str, object]:
     }
 
 
+
+def _source_of(name: str) -> str:
+    """A handler's source from the file: Modal replaces the function with its own object."""
+
+    text = (MODAL_DIR / "language_audio_app.py").read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return ast.get_source_segment(text, node) or ""
+    raise AssertionError(f"no function {name}")
+
+
 def test_story_workload_is_disabled_and_admitted_in_l4() -> None:
     entry = _entry("story.generate")
     assert entry["execution_group"] == "l4"
@@ -113,14 +128,14 @@ def test_shared_worker_router_omits_retired_dispatches() -> None:
 
 
 def test_dev_story_handler_validates_v3_parent_schema() -> None:
-    source = inspect.getsource(worker.generate_story_and_storyboard)
+    source = _source_of("generate_story_and_storyboard")
     assert '"sketch2life.story-generation-input.v3"' in source
-    assert 'data.get("role") != "PARENT"' in source
+    assert 'data.get("role") not in ("PARENT", "TEACHER")' in source
     assert '"primary_activity_sha256"' in source
 
 
 def test_story_handler_requires_bounded_activity_text_and_hash() -> None:
-    source = inspect.getsource(worker.generate_story_and_storyboard)
+    source = _source_of("generate_story_and_storyboard")
     assert '"primary_activity"' in source
     assert '"instructions_text"' in source
     assert "primary_activity_sha256" in source
@@ -146,12 +161,10 @@ def test_story_prompt_omits_selection_ids_and_unapproved_context() -> None:
     data = _parent_input(
         context_entries=[{"kind": "INTEREST", "text": "private-context-sentinel"}],
         activity_selection_sha256="selection-hash-sentinel",
-        adult_rewrite_hint="rewrite-hint-sentinel",
     )
     prompt = worker._parent_story_prompt(data)
     assert "private-context-sentinel" not in prompt
     assert "selection-hash-sentinel" not in prompt
-    assert "rewrite-hint-sentinel" not in prompt
 
 
 def test_story_prompt_includes_only_the_adult_reviewed_rewrite_instruction() -> None:
@@ -198,3 +211,56 @@ def test_story_model_revision_is_not_selected_from_settings() -> None:
     )
     assert "story_generation_profile" not in settings_source
     assert "modal_qwen_profile" not in settings_source
+
+
+def test_story_prompt_includes_the_hint_as_a_separate_field() -> None:
+    prompt = worker._parent_story_prompt(_parent_input(adult_rewrite_hint="gentle hint"))
+    assert '"adult_rewrite_hint":"gentle hint"' in prompt
+
+
+@pytest.mark.parametrize("role", ["PARENT", "TEACHER"])
+@pytest.mark.parametrize("hint", [None, "gentle hint", "x" * 400])
+def test_story_handler_accepts_optional_bounded_rewrite_hint(role, hint, capsys):
+    _run_story_contract(role, hint)
+    assert "gentle hint" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("hint", ["", "x" * 401, 42])
+def test_story_handler_rejects_invalid_rewrite_hint(hint):
+    with pytest.raises(worker.WorkerContractError, match="MODAL_INPUT_NOT_ALLOWED"):
+        _run_story_contract("PARENT", hint)
+
+
+def test_story_handler_accepts_legacy_manifest_without_hint():
+    _run_story_contract("PARENT", None, omit_hint=True)
+
+
+def _run_story_contract(role, hint, omit_hint=False):
+    data = _parent_input(role=role, adult_rewrite_hint=hint)
+    if omit_hint:
+        del data["adult_rewrite_hint"]
+    activity = json.dumps(data["primary_activity"], ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8")
+    data["primary_activity_sha256"] = hashlib.sha256(activity).hexdigest()
+    tree = ast.parse((MODAL_DIR / "language_audio_app.py").read_text(encoding="utf-8"))
+    function = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "generate_story_and_storyboard")
+    function.decorator_list = []
+    class ContractAccepted(Exception):
+        pass
+    def stage(name):
+        if name == "runtime_preparation":
+            raise ContractAccepted
+    namespace = dict(vars(worker))
+    namespace.update(
+        worker_phase=lambda _name: nullcontext(), worker_stage=stage,
+        parse_worker_input=lambda *_args, **_kwargs: SimpleNamespace(workload="story.generate"),
+        refresh_worker_volume=lambda _volume: None,
+        _read_json_asset=lambda *_args, **_kwargs: data,
+    )
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "<story-handler>", "exec"), namespace)  # noqa: S102
+    try:
+        namespace["generate_story_and_storyboard"]({})
+    except ContractAccepted:
+        return
+    raise AssertionError("story handler did not reach runtime preparation")

@@ -106,9 +106,12 @@ class _Render:
     def __init__(self):
         self.calls = []
 
+    def check_safety_assets(self, jobs):
+        pass
+
     def render(self, job):
         self.calls.append((job.scene.index, threading.current_thread().name))
-        return SceneClip(job.scene.index, b"clip", job.scene.model_frames)
+        return SceneClip(job.scene.index, b"clip", job.scene.target_frames)
 
 
 class _Narration:
@@ -160,6 +163,23 @@ def _pipeline(draft=None, *, prep=None, render=None, narration=None, assembler=N
         validator=validator or _Validator(),
     )
     return pipeline, prep
+
+
+def test_assets_are_checked_together_before_rendering_or_assembly() -> None:
+    class BlockedRenderer(_Render):
+        def check_safety_assets(self, jobs):
+            assert [job.scene.index for job in jobs] == [1, 2, 3, 4, 5]
+            raise VideoPipelineError("G3_UNSAFE")
+
+        def render(self, job):
+            pytest.fail("unsafe assets must block rendering")
+
+    assembler = _Assembler()
+    pipeline, _prep = _pipeline(render=BlockedRenderer(), assembler=assembler)
+    with pytest.raises(VideoPipelineError, match="G3_UNSAFE"):
+        pipeline.run(_source())
+
+    assert assembler.job is None
 
 
 def test_the_happy_path_returns_video_cues_and_a_frame_exact_plan() -> None:
@@ -643,11 +663,11 @@ def _run_learning(seconds_per_letter: float):
     return pipeline.run(_learning_source()), jobs, order
 
 
-def test_a_short_voice_leaves_every_scene_at_ten_seconds() -> None:
+def test_a_short_voice_leaves_every_scene_at_its_narration_length() -> None:
     result, jobs, _order = _run_learning(0.02)
 
-    assert [job.scene.target_frames for job in jobs] == [240] * 5
-    assert result.plan.total_frames == 1200
+    assert [job.scene.target_frames for job in jobs] == [144] * 5
+    assert result.plan.total_frames == 720
     assert all(scene.hold_frames == 0 for scene in result.plan.scenes)
 
 
@@ -656,9 +676,7 @@ def test_a_longer_voice_is_rendered_as_longer_motion_not_a_frozen_frame() -> Non
 
     lengths = [job.scene.target_frames for job in jobs]
     assert any(length > 240 for length in lengths)
-    assert all(240 <= length <= 288 for length in lengths)
-    assert all(job.scene.model_frames % 8 == 1 for job in jobs)
-    assert all(abs(job.scene.model_frames - job.scene.target_frames) <= 4 for job in jobs)
+    assert all(144 <= length <= 288 for length in lengths)
     assert lengths == [scene.target_frames for scene in result.plan.scenes]
     assert all(scene.hold_frames == 0 for scene in result.plan.scenes if scene.target_frames < 288)
     clock = [scene.target_frames + scene.hold_frames for scene in result.plan.scenes]
@@ -674,3 +692,15 @@ def test_only_the_voice_beyond_twelve_seconds_holds_the_last_frame() -> None:
     assert max(job.scene.target_frames for job in jobs) == 288
     held = [scene for scene in result.plan.scenes if scene.hold_frames]
     assert held and all(scene.target_frames == 288 for scene in held)
+
+
+def test_missing_asset_checker_blocks_before_render_or_assembly() -> None:
+    class UncheckedRenderer:
+        def render(self, job):
+            pytest.fail("unchecked assets must block rendering")
+
+    assembler = _Assembler()
+    pipeline, _ = _pipeline(render=UncheckedRenderer(), assembler=assembler)
+    with pytest.raises(VideoPipelineError, match="^G3_UNKNOWN$"):
+        pipeline.run(_source())
+    assert assembler.job is None

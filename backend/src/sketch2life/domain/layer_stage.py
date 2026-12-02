@@ -20,7 +20,7 @@ from sketch2life.domain.layer_places import PLACES
 LIGHTS: Final = ("day", "evening", "night")
 VIEWS: Final = ("wide", "medium", "close")
 THINGS: Final = ("flower", "hive", "branch", "tree", "nest", "house", "rock", "bush")
-ACTIONS: Final = ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend", "bob", "wag")
+ACTIONS: Final = ("stay", "enter", "leave", "go_to", "land_on", "cross", "rise", "descend", "bob", "wag", "wave")
 _MOST_THINGS: Final = 2
 _WATERS: Final = ("water", "pond")
 _HIVE_DWELLERS: Final = ("ong",)
@@ -98,6 +98,7 @@ class SceneWords:
     action: str = ""  # and about the movement
     part: str | None = None  # the part this scene teaches
     proposed: Proposal | None = None
+    directed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +153,7 @@ def scene_words(learning: Mapping[str, Any]) -> tuple[SceneWords, ...]:
             str(scene.get("action_en") or ""),
             str(scene.get("part") or "").strip() or None,
             checked_proposal(scene.get("stage")),
+            bool(scene.get("direction")),
         )
         for place, scene in enumerate(learning.get("scenes", ()), start=1)
     )
@@ -179,6 +181,14 @@ def _found(text: str, words: dict[str, str]) -> list[str]:
 def _said(text: str, phrases: Sequence[str]) -> bool:
     spoken = _normal(text)
     return any(f" {phrase} " in spoken for phrase in phrases)
+
+
+def things_named(text: str) -> tuple[str, ...]:
+    """The things of the closed list that ``text`` names, in the order they are said ("home" for
+    the subject's own nest or hive).
+    """
+
+    return tuple(dict.fromkeys(_found(text, _THING_WORDS)))
 
 
 def _home_of(subject: str) -> str:
@@ -245,6 +255,11 @@ def _heard_movement(
 
     spoken = words.narration
     flies = family == "wings"
+    if family == "person":
+        if _said(spoken, ("vẫy tay", "giơ tay chào", "waves", "waves hello")):
+            return "wave", None, things
+        if _said(spoken, ("bước đi", "đi bộ", "walks", "steps")):
+            return "cross", None, things
     if _said(_TOWARD.sub(" ", _normal(spoken)), _GOING_HOME):
         home = next((item for item in things if item in _HOMES), None)
         if home is None and _said(spoken, ("về tổ",)):
@@ -270,12 +285,19 @@ def _movement(
 ) -> tuple[str, str | None, tuple[str, ...]]:
     """What the narration tells, else what the writer proposes if it can be shown, else a start."""
 
-    if words.proposed and words.proposed.action in ("bob", "wag"):
-        return words.proposed.action, None, things
+    proposed = words.proposed.action if words.proposed else None
+    if proposed == "wave" and family == "person":
+        return "wave", None, things
+    if words.directed and proposed in ("rise", "descend") and family in ("wings", "swim"):
+        return proposed, None, things
+    if words.directed and proposed in ("enter", "cross", "stay", "go_to", "bob", "wag"):
+        return proposed, None, things
+    if proposed in ("bob", "wag"):
+        return proposed, None, things
     heard = _heard_movement(words, things, family, subject)
     if heard is not None:
         return heard
-    action = words.proposed.action if words.proposed else None
+    action = proposed
     if action in ("go_to", "land_on") and things:
         goal = next((item for item in things if item in _HOMES), things[0])
         return action, goal, (goal, *(item for item in things if item != goal))
@@ -327,7 +349,8 @@ def plan_stages(
             goal=goal if goal in things else None,
             wanted=tuple(dict.fromkeys(wanted)),
         )
-        if stages:
+        directed_view = scene.directed and scene.proposed and scene.proposed.view
+        if stages and not directed_view:
             stage = _unlike(stage, stages[-1], scene.part is not None)
         stages.append(stage)
     return tuple(stages)
@@ -335,5 +358,5 @@ def plan_stages(
 
 __all__ = [
     "ACTIONS", "LIGHTS", "THINGS", "VIEWS", "Proposal", "SceneWords", "Stage", "checked_proposal",
-    "light_of", "plan_stages", "proposal_record", "scene_words",
+    "light_of", "plan_stages", "proposal_record", "scene_words", "things_named",
 ]

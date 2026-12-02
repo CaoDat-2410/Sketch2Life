@@ -24,7 +24,8 @@ assert MODULE_SPEC is not None and MODULE_SPEC.loader is not None
 story_worker = importlib.util.module_from_spec(MODULE_SPEC)
 MODULE_SPEC.loader.exec_module(story_worker)
 
-from sketch2life.contracts.schemas.ai_story import StoryRevisionDraftV1  # noqa: E402
+from sketch2life.contracts.schemas import ai_story
+from sketch2life.contracts.schemas.ai_story import StoryRevisionDraftV1
 
 
 def _valid_story() -> dict[str, Any]:
@@ -349,9 +350,9 @@ def test_parent_story_prompt_marks_length_targets_as_internal_metadata() -> None
         }
     )
 
-    assert "Đây là giới hạn kỹ thuật, không ghi số ký tự" in prompt
-    assert "Mỗi action nêu một hành động chính có đối tượng/hướng/kết quả rõ khi phù hợp" in prompt
-    assert "Không lặp cùng hành động ở hai cảnh" in prompt
+    assert "These are technical limits; do not include character counts, word counts or length labels" in prompt
+    assert "Give the action an object, direction or result where applicable" in prompt
+    assert "Do not repeat the same action across scenes" in prompt
     assert '"topic":"Động vật"' in prompt
     assert '"lesson_subject_learning_notes":"Bướm phát triển' in prompt
 
@@ -382,15 +383,17 @@ def test_story_q38_versioned_validator_matches_sentence_fixtures() -> None:
 
     for case in sentence_cases:
         if case["field"].endswith(".action") and case["valid"]:
-            content = _valid_content()
+            content = _parse_content(_valid_content())
             _apply_sentence_fixture(content, case)
             assert story_worker._story_sentence_completeness_issue_v1(content) is None
             continue
-        actual = story_worker._story_sentence_completeness_reason_v1(
+        text = (
             case.get("text")
             or case.get("repeat_char", "") * case.get("repeat_count", 0)
             + case.get("suffix", "")
         )
+        actual = story_worker._story_sentence_completeness_reason_v1(text)
+        assert actual == ai_story._story_sentence_completeness_reason_v1(text), case["name"]
         if case["valid"]:
             false_positives += actual is not None
             assert actual is None, case["name"]
@@ -410,19 +413,19 @@ def test_story_q38_sentence_validator_rejects_incomplete_fixture_fields_only() -
     for case in fixtures["cases"]:
         if case["valid"] or case["validation"] != "sentence":
             continue
-        content = _valid_content()
+        content = _parse_content(_valid_content())
         _apply_sentence_fixture(content, case)
         issue = story_worker._story_sentence_completeness_issue_v1(content)
         assert issue == (case["field"], case["reason"]), case["name"]
 
-    excluded = _valid_content()
+    excluded = _parse_content(_valid_content())
     excluded["title"] = "A title without punctuation"
     excluded["scenes"][0]["visual_prompt"] = "a visual phrase without punctuation"
     assert story_worker._story_sentence_completeness_issue_v1(excluded) is None
 
 
 def test_story_q38_sentence_validator_ignores_bare_action_stage_directions() -> None:
-    content = _valid_content()
+    content = _parse_content(_valid_content())
     content["scenes"][0]["action"] = "Bạn nhỏ bước tới cánh cửa"
 
     assert story_worker._story_sentence_completeness_issue_v1(content) is None
@@ -455,11 +458,11 @@ def test_parent_story_generation_schema_uses_compact_fields_with_srs_scene_count
             "rewrite_instruction": None,
         }
     )
-    assert "Mỗi action nêu một hành động chính có đối tượng/hướng/kết quả rõ khi phù hợp" in prompt
-    assert "Mỗi narration bổ sung một chi tiết hữu ích, không chép lại action" in prompt
-    assert "Không lặp cùng hành động ở hai cảnh" in prompt
-    assert "1–2 câu ngắn" in prompt
-    assert "tối đa 320 ký tự" in prompt
+    assert "Give the action an object, direction or result where applicable" in prompt
+    assert "Each narration adds a useful detail and must not copy the action" in prompt
+    assert "Do not repeat the same action across scenes" in prompt
+    assert "one or two short complete sentences" in prompt
+    assert "up to 320 characters" in prompt
     assert "900" not in prompt
     assert "pattern" not in scene_fields["narration"]
     assert scene_fields["character_anchors"]["maxItems"] == 3
@@ -919,18 +922,18 @@ def test_parent_story_prompt_spells_out_timeline_without_subject_specific_rules(
             "primary_activity": activity,
         }
     )
-    assert "đúng 5 cảnh" in prompt
-    assert "Mỗi action chỉ kể một hành động chính" in prompt
-    assert "Mỗi action chỉ kể một hành động chính" in prompt
-    assert "Không cắt câu để đạt giới hạn" in prompt
-    assert "thời gian, số thứ tự hay key khác; hệ thống sẽ bổ sung" in prompt
+    assert "exactly five connected scenes" in prompt
+    assert "Give each action field one main action" in prompt
+    assert "Give each action field one main action" in prompt
+    assert "Do not truncate sentences to meet limits" in prompt
+    assert "Do not add schema version, duration, timings, sequence numbers or other keys; the system fills these in" in prompt
     assert "start_ms lần lượt" not in prompt
     assert "Kiến thức đã xác minh" not in prompt
     assert "nhộng" not in prompt
-    assert "không bịa sự thật khoa học" in prompt
-    assert "không được kể như thể trẻ đã làm xong" in prompt
-    assert "Nhân vật trung tâm phải là đúng chủ thể người lớn đã xác nhận trong tranh" in prompt
-    assert "không dùng chữ Hán, Nhật, Hàn" in prompt
+    assert "Use only supplied facts" in prompt
+    assert "Do not say the child has already done it" in prompt
+    assert "The main character is the adult-confirmed subject in the drawing" in prompt
+    assert "avoid Chinese, Japanese or Korean script" in prompt
     assert '"title":"Quan sát lá"' in prompt
 
     generic_prompt = story_worker._parent_story_prompt(
@@ -968,7 +971,7 @@ def _prompt_request(**extra: Any) -> dict[str, Any]:
 def test_story_prompt_names_approved_secondary_objects_and_forbids_others() -> None:
     prompt = story_worker._parent_story_prompt(_prompt_request(secondary_subjects=_SECONDARY))
     assert '"secondary_subjects":[{"entity_id":"sec-1","label":"chiếc lá"' in prompt
-    assert "chỉ được nhắc tới những vật trong secondary_subjects" in prompt
+    assert "only mention adult-approved secondary_subjects alongside the main character" in prompt
 
 
 def test_story_prompt_without_secondary_objects_is_unchanged() -> None:
@@ -1089,7 +1092,7 @@ def test_story_parser_still_rejects_bare_dangling_endings(body: str) -> None:
 def test_story_prompt_lists_words_a_sentence_must_not_end_with() -> None:
     prompt = story_worker._parent_story_prompt(_prompt_request())
 
-    assert "body không được kết thúc bằng các từ:" in prompt
+    assert "A body must not end with these words:" in prompt
     assert all(word in prompt for word in story_worker._STORY_DANGLING_VI_ENDINGS)
 
 
@@ -1113,14 +1116,14 @@ def test_story_diagnostics_name_the_dangling_word_without_the_sentence() -> None
 def test_story_prompt_asks_for_a_character_driven_story_not_a_picture_description() -> None:
     prompt = story_worker._parent_story_prompt(_prompt_request())
 
-    assert "một cách gọi nhất quán" in prompt
-    assert "không tả lại bức tranh" in prompt
-    assert "Mỗi đặc điểm nhìn thấy chỉ nhắc một lần" in prompt
-    assert "không giải thích công dụng của bộ phận cơ thể" in prompt
+    assert "a consistent name matching its kind" in prompt
+    assert "tell a story rather than describing the drawing" in prompt
+    assert "Work each visible feature into the action only once" in prompt
+    assert "explaining what a body part does" in prompt
 
 
 def test_story_prompt_keeps_the_drawn_thing_as_the_protagonist() -> None:
     prompt = story_worker._parent_story_prompt(_prompt_request())
 
-    assert "kể cả khi đó là đồ vật hay xe cộ" in prompt
-    assert "trẻ và người lớn không phải nhân vật chính" in prompt
+    assert "Even a vehicle or object is the main character" in prompt
+    assert "The child and adult are never the main character" in prompt

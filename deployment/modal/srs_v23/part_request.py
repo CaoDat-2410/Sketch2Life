@@ -17,7 +17,7 @@ MAX_DRAWING_BYTES = 8 * 1024 * 1024
 SCALE = 1000
 MAX_PARTS = 12
 # The concepts of ``layer_rig.PART_CONCEPTS`` in the backend, in the same order.
-CONCEPTS = ("leg", "wheel", "wing", "tail", "fin", "antenna", "head", "body")
+CONCEPTS = ("leg", "wheel", "wing", "tail", "fin", "antenna", "head", "body", "beak", "arm")
 FAMILIES = ("legs", "wheels", "swim", "wings", "none")
 FACINGS = ("left", "right", "front")
 SCHEMA: dict[str, Any] = {
@@ -53,8 +53,8 @@ PROMPT = (
     "family: legs (it walks), wheels (it rolls), swim (it swims), wings (it flies with wings), or none. "
     "facing: left or right as its head or front points in the picture; front only when it looks at "
     "us and both sides look alike. "
-    "parts: one entry for every drawn part, each leg, wheel, wing, tail, fin and antenna on its own, "
-    "and the one head and the one body. An antenna is a feeler on the head, never a leg. "
+    "parts: one entry for every drawn part, each leg, arm, wheel, wing, tail, fin and antenna on its own, "
+    "and the head, body and beak if present. An antenna is a feeler on the head, never a leg. "
     f"Use only these names: {', '.join(CONCEPTS)}. "
     "bbox_2d: the smallest box around that part as [x1, y1, x2, y2], whole numbers from "
     f"0 to {SCALE} across the whole picture: x1, y1 its top-left corner, x2, y2 its bottom-right. "

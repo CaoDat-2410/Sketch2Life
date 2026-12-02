@@ -120,7 +120,7 @@ def test_a_box_without_area_is_dropped_and_the_rest_kept() -> None:
         answer(family="arms"),
         answer(facing="up"),
         answer(parts="legs"),
-        answer(parts=[{"part": "arm", "bbox_2d": [1, 1, 2, 2]}]),
+        answer(parts=[{"part": "horn", "bbox_2d": [1, 1, 2, 2]}]),
         answer(parts=[{"part": "leg", "bbox_2d": [1, 1, 2]}]),
         answer(parts=[{"part": "leg", "bbox_2d": [1, 1, 1001, 2]}]),
         answer(parts=[{"part": "leg", "bbox_2d": [1.5, 1, 20, 2]}]),
