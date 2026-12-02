@@ -12,6 +12,17 @@ docker compose -p sketch2life -f compose.yaml -f compose.demo.yaml --profile fir
 
 The seed service migrates all heads and seeds once. It refreshes fixed emulator accounts on subsequent starts, including after emulator data is lost. All demo users share the chosen password; the teacher is `lan.le@sketch2life.edu.test` (Lê Ngọc Lan). Other synthetic emails are in `backend/tools/seed/data.py`. If startup fails, inspect `docker compose -p sketch2life -f compose.yaml -f compose.demo.yaml --profile firebase-emulator logs seed`. A partial seed requires a reset; stages commit separately. An installation created with the former `seed-` identifiers also requires a reset before using these identifiers.
 
+## After a Docker restart
+
+The Auth emulator holds accounts in memory only, so they disappear when Docker or the emulator container restarts. The database keeps its data. Two services started by the command above handle this and the other restart problem:
+
+- `demo-logins` puts the seeded accounts back, with the same identifiers and the chosen password, within about 15 seconds. It keeps the password given when the stack was created. Accounts you created yourself are not restored.
+- `story-sweeper` releases story runs whose background task was lost, for example when the `api` container restarted during an analysis. It runs every 5 minutes and only releases a task after 6 hours without progress; set `SKETCH2LIFE_STORY_SWEEP_TASK_LEASE_SECONDS` to a shorter time (at least 60) for a demo.
+
+Do not rebuild or restart `api` while an analysis or a story is running. If sign-in still fails, run the start command again; check `docker compose -p sketch2life -f compose.yaml -f compose.demo.yaml --profile firebase-emulator logs demo-logins`. If the `seed` service stops with `CommandError`, the image is probably older than the database: start with `--build`.
+
+## Mail and web
+
 The mail worker starts with the stack and only retries until SMTP is set. To send account mail through your own SMTP account, keep the `SKETCH2LIFE_SMTP_*` settings (host, port, STARTTLS, from, username, password) in a file outside Git and start the API and the mail worker with it:
 
 ```powershell

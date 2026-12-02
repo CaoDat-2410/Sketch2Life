@@ -53,6 +53,40 @@ services:
       firebase-auth:
         condition: service_healthy
     restart: "no"
+  # The Auth emulator keeps accounts in memory and a Docker restart does not run the seed again,
+  # so this puts the seeded demo logins back whenever one of them is missing.
+  demo-logins:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command:
+      - python
+      - -c
+      - |
+        import os, time
+        from tools.seed import data
+        from tools.seed.run_all import PROJECT, emulator_call, ensure_logins
+        lookup = f"projects/{PROJECT}/accounts:lookup"
+        while True:
+            try:
+                if any(not emulator_call(lookup, {"localId": [uid]}).get("users")
+                       for uid in data.DEMO_ACCOUNT_PROFILES):
+                    ensure_logins(os.environ["S2L_DEMO_PASSWORD"])
+                    print("demo logins restored", flush=True)
+            except Exception as exc:
+                print("demo logins not ready:", type(exc).__name__, flush=True)
+            time.sleep(15)
+    environment:
+      S2L_LOCAL_DEMO: "1"
+      S2L_DEMO_PASSWORD: ${S2L_DEMO_PASSWORD:?Set S2L_DEMO_PASSWORD to a local demo password of at least six characters}
+      SKETCH2LIFE_ENV: local
+      PYTHONPATH: /app/backend/src:/app/backend
+    volumes:
+      - ./backend/tools/seed:/app/backend/tools/seed:ro
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    restart: unless-stopped
   api:
     env_file: !reset []
     environment:
@@ -106,5 +140,13 @@ services:
       SKETCH2LIFE_SCANNER_ADAPTER: clamav
       SKETCH2LIFE_CLAMAV_HOST: clamav
       SKETCH2LIFE_CLAMAV_PORT: "3310"
+  # Drawing and story tasks run inside the API process; the sweep releases runs whose task was lost.
+  story-sweeper:
+    profiles: !reset []
+    environment:
+      SKETCH2LIFE_DATABASE_URL: postgresql+psycopg://sketch2life:local-demo-postgres@postgres:5432/sketch2life
+    depends_on:
+      seed:
+        condition: service_completed_successfully
 volumes:
   demo-seed-state:
