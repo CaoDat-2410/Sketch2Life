@@ -130,6 +130,8 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
+    email_provider: Literal["smtp", "resend"] = "smtp"
+    resend_api_key: SecretStr | None = None
     billing_sandbox_enabled: bool = False
     billing_real_payments_enabled: bool = False
     vnpay_tmn_code: str = ""

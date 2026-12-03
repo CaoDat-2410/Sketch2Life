@@ -600,6 +600,11 @@ def runtime_settings(svc=Depends(service)):
             "billing_sandbox_enabled": settings.env in {"local", "test"}
             and settings.billing_sandbox_enabled,
             "smtp_configured": bool(settings.smtp_host),
+            "email_configured": (
+                bool(settings.resend_api_key)
+                if settings.email_provider == "resend"
+                else bool(settings.smtp_host)
+            ),
             "preferences": svc.preferences(),
         }
 

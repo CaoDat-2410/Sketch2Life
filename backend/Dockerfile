@@ -9,7 +9,8 @@ COPY backend/pyproject.toml backend/README.md ./backend/
 COPY backend/alembic.ini ./backend/alembic.ini
 COPY backend/alembic ./backend/alembic
 COPY backend/src ./backend/src
-COPY backend/render-start.sh ./backend/render-start.sh
+COPY backend/service-start.sh ./backend/service-start.sh
+COPY backend/service_processes.py ./backend/service_processes.py
 COPY data/activity-catalog ./data/activity-catalog
 COPY features/FEAT-028-pixi-topic-asset-library/assets/generated ./features/FEAT-028-pixi-topic-asset-library/assets/generated
 # package.json is always present, so the COPY works on a fresh clone; dist-demo (a git-ignored build
@@ -17,9 +18,9 @@ COPY features/FEAT-028-pixi-topic-asset-library/assets/generated ./features/FEAT
 COPY packages/art-renderer ./packages/art-renderer
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir '/app/backend[image-admission,modal]'
-RUN chmod +x /app/backend/render-start.sh
+RUN chmod +x /app/backend/service-start.sh
 
 WORKDIR /app/backend
 
 EXPOSE 8000
-CMD ["/app/backend/render-start.sh"]
+CMD ["/app/backend/service-start.sh"]
