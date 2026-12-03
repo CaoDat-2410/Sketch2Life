@@ -199,7 +199,7 @@ services:
       # FEAT-098: prepare the scene pictures and load the renderer while the adult reads the script.
       SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD: ${SKETCH2LIFE_STORY_VIDEO_PREPARE_AHEAD:-true}
       # FEAT-099: with ``layers`` the API draws a picture of each scene while the adult reads.
-      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-layers}
       # FEAT-094 phase 4: the Parent story is a learning script that the video speaks as written.
       SKETCH2LIFE_STORY_LEARNING: ${SKETCH2LIFE_STORY_LEARNING:-true}
       # FEAT-101: facts, director, AI review and painted pictures; off until the workers are deployed.
@@ -284,7 +284,9 @@ services:
       SKETCH2LIFE_STORY_VIDEO_RENDERER: ${SKETCH2LIFE_STORY_VIDEO_RENDERER:-modal_dev}
       SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK: ${SKETCH2LIFE_STORY_VIDEO_SCENE_CHECK:-report}
       # FEAT-099: the video engine and, for ``layers``, how moving parts are cut.
-      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-ltx}
+      SKETCH2LIFE_STORY_VIDEO_ENGINE: ${SKETCH2LIFE_STORY_VIDEO_ENGINE:-layers}
+      # Safety filter: checker versions whose safety receipts block publication.
+      SKETCH2LIFE_STORY_VIDEO_REVOKED_CHECKERS: ${SKETCH2LIFE_STORY_VIDEO_REVOKED_CHECKERS:-}
       SKETCH2LIFE_STORY_VIDEO_PART_ROUTE: ${SKETCH2LIFE_STORY_VIDEO_PART_ROUTE:-off}
       SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD: ${SKETCH2LIFE_STORY_VIDEO_PART_THRESHOLD:-0.3}
       # FEAT-101: scenes drawn at the same time (0: from the processors).
