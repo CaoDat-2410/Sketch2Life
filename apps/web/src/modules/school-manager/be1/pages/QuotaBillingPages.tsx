@@ -147,7 +147,13 @@ function errorText(cause: unknown) {
     if (cause.code === "QUOTA_ALLOCATION_IN_USE") return "Không thể thu hồi số lượt đã được dùng.";
     if (cause.status === 403) return "Tài khoản không có quyền thao tác trong trường này.";
   }
-  return cause instanceof Error ? cause.message : "Không thể hoàn tất thao tác.";
+  if (cause instanceof AdminBe1Error) {
+    if (cause.status === 401) return "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.";
+    if (cause.status === 429) return "Bạn thao tác quá nhanh. Hãy chờ rồi thử lại.";
+    if (cause.status === 400 || cause.status === 422) return "Thông tin chưa hợp lệ. Hãy kiểm tra gói và số lượt đã nhập.";
+    if (cause.status === 409) return "Trạng thái hạn mức hoặc hóa đơn đã thay đổi. Hãy tải lại trước khi xác nhận lại.";
+  }
+  return "Chưa thể xác nhận kết quả. Hãy tải lại trạng thái hóa đơn và hạn mức trước khi thử lại.";
 }
 
 export function SchoolQuotaPage() { return <SchoolQuotaBillingPage focus="quota" />; }

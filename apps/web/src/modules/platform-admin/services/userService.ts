@@ -10,6 +10,7 @@ export interface ManagedAccount {
   role: AccountRole | null
   state: AccountState
   revision: number
+  organization_ids?: string[]
 }
 
 export const userService = {

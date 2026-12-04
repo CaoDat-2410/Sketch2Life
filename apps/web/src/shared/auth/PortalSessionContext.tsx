@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { backendApi, BackendApiError } from "../api/backendApi";
+import { backendApi, BackendApiError, clearSelectedOrganizationId } from "../api/backendApi";
 import { clearSessionScopedDrafts } from "../hooks/useSessionScopedDraft";
 
 export type WebPortalRole = "TEACHER" | "MANAGER" | "ADMIN";
@@ -75,6 +75,7 @@ export function PortalSessionProvider({ children }: { children: React.ReactNode 
 
   const logout = useCallback(() => {
     clearSessionScopedDrafts();
+    clearSelectedOrganizationId();
     setIsAuthenticated(false);
     window.sessionStorage.removeItem(ROLE_STORAGE_KEY);
     window.sessionStorage.removeItem(AUTH_STORAGE_KEY);

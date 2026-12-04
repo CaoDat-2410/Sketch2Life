@@ -1,5 +1,6 @@
 import { authService } from './authService'
 import { parseApiError } from '../../../../shared/api/errorEnvelope'
+import { configuredOrganizationId } from '../../../../shared/api/backendApi'
 
 export class AdminBe1Error extends Error {
   readonly status: number
@@ -18,7 +19,7 @@ export class AdminBe1Error extends Error {
 }
 
 export function adminOrganizationId() {
-  const value = import.meta.env.VITE_BE1_ORGANIZATION_ID?.trim()
+  const value = configuredOrganizationId()
   if (!value) throw new Error('Set VITE_BE1_ORGANIZATION_ID for the assigned school.')
   return value
 }

@@ -294,8 +294,8 @@ describe("Teacher reassignment and offboarding", () => {
 
   it.each([
     ["RESOURCE_CONFLICT", "Lớp đã thay đổi hoặc đã có Giáo viên; đã tải lại."],
-    ["INVALID_STATE_TRANSITION", "Lớp đã thay đổi hoặc đã có Giáo viên; đã tải lại."],
-    ["STALE_REVISION", "Lớp đã thay đổi hoặc đã có Giáo viên; đã tải lại."],
+    ["INVALID_STATE_TRANSITION", "Trạng thái hiện tại của lớp không cho phép phân công. Hãy kiểm tra lại lớp."],
+    ["STALE_REVISION", "Phân công đã thay đổi. Hãy kiểm tra danh sách mới trước khi xác nhận lại."],
     ["TEACHER_ASSIGNMENT_REQUIRED", "Lớp hiện không có Giáo viên phụ trách. Danh sách lớp đã được tải lại."],
   ])("reloads after %s", async (code, message) => {
     const list = vi.spyOn(classService, "listTeacherCandidates").mockResolvedValue(candidatesPage);

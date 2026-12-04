@@ -107,6 +107,7 @@ class AccountResponse(BaseModel):
     role: AccountRole | None
     state: AccountState
     revision: int = Field(ge=1)
+    organization_ids: list[str] = Field(default_factory=list)
 
 
 class AccountPageResponse(BaseModel):
@@ -278,6 +279,25 @@ def _get_organization(db: Session, organization_id: str) -> OrganizationModel:
             detail={"code": "ORGANIZATION_UNAVAILABLE", "message": "Organization is unavailable"},
         )
     return organization
+
+
+def _require_available_manager_slot(db: Session, organization_id: str, subject: str | None = None) -> None:
+    # Serialize allocation of this school's manager slot across concurrent requests.
+    db.scalar(select(OrganizationModel).where(
+        OrganizationModel.organization_id == organization_id,
+    ).with_for_update())
+    occupied = db.scalar(select(OrganizationAssignmentModel).where(
+        OrganizationAssignmentModel.organization_id == organization_id,
+        OrganizationAssignmentModel.role == "school_admin",
+        OrganizationAssignmentModel.class_id.is_(None),
+        or_(OrganizationAssignmentModel.active.is_(True), OrganizationAssignmentModel.pending_activation.is_(True)),
+        OrganizationAssignmentModel.subject != subject if subject is not None else True,
+    ))
+    if occupied is not None:
+        raise HTTPException(status_code=409, detail={
+            "code": "SCHOOL_MANAGER_ALREADY_ASSIGNED",
+            "message": "Trường này đã có quản lý được phân công. Hãy gỡ phân công hiện tại trước khi gán người mới.",
+        })
 
 
 def _ensure_school_manager_assignment(
@@ -486,8 +506,17 @@ def list_accounts(
     next_cursor = (
         _encode_cursor(rows[-1].created_at, rows[-1].account_id) if has_more and rows else None
     )
+    assignments = list(db.scalars(select(OrganizationAssignmentModel).where(
+        OrganizationAssignmentModel.subject.in_([row.subject for row in rows]),
+        OrganizationAssignmentModel.role == "school_admin",
+        OrganizationAssignmentModel.class_id.is_(None),
+        OrganizationAssignmentModel.active.is_(True),
+    ))) if rows else []
     return AccountPageResponse(
-        items=[_response(row, profiles.get(row.subject)) for row in rows],
+        items=[_response(row, profiles.get(row.subject)).model_copy(update={
+            "organization_ids": sorted({assignment.organization_id for assignment in assignments
+                                        if assignment.subject == row.subject and row.account_role == "school_manager"}),
+        }) for row in rows],
         total=total,
         limit=limit,
         offset=0 if position is not None else offset,
@@ -526,6 +555,7 @@ def create_account(
         return _replayed_response(stored, email=payload.email, display_name=payload.display_name)
     if payload.organization_id is not None:
         _get_organization(db, payload.organization_id)
+        _require_available_manager_slot(db, payload.organization_id)
     provisioner: IdentityAccountProvisioner = request.app.state.identity_account_provisioner
     try:
         provisioned = provisioner.create_account(
@@ -707,6 +737,7 @@ def update_account(
         )
     if org_id is not None:
         _get_organization(db, org_id)
+        _require_available_manager_slot(db, org_id, identity.subject)
     if identity.subject == principal.subject and next_role != "platform_admin":
         raise HTTPException(
             status_code=409,

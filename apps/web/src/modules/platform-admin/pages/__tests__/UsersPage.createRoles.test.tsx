@@ -23,6 +23,25 @@ afterEach(() => {
 });
 
 describe("Platform Admin account creation roles (SRS UC-13)", () => {
+  it("saves the selected school with the manager role even when the inline role editor changed", async () => {
+    vi.spyOn(backendApi, 'listPlatformAccounts').mockResolvedValue({ items: [{ account_id: 'manager', email: 'manager@example.test', display_name: 'Manager', role: 'school_manager', state: 'active', revision: 3 }], total: 1, limit: 25, next_cursor: null });
+    vi.spyOn(adminService, 'readAllPages').mockResolvedValue({ items: [{ organization_id: 'school-new', display_name: 'Trường mới', state: 'active', revision: 1 }], total: 1 });
+    const update = vi.spyOn(backendApi, 'updatePlatformAccount').mockResolvedValue({ account_id: 'manager', email: 'manager@example.test', display_name: 'Manager', role: 'school_manager', state: 'active', revision: 4 });
+    render(<MemoryRouter><PortalSessionProvider><UsersPage /></PortalSessionProvider></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Chỉnh trường' });
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh vai trò của manager@example.test' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Vai trò mới' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Phụ huynh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh trường' }));
+    const choice = screen.getByRole('combobox', { name: 'Trường học mới' });
+    await waitFor(() => expect(choice.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(choice);
+    fireEvent.click(screen.getByRole('option', { name: 'Trường mới' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu trường' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('manager', { role: 'school_manager', organization_id: 'school-new' }, expect.any(String), 3));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
   it("does not offer Teacher when creating an account, but keeps it in the role filter", async () => {
     vi.spyOn(backendApi, "listPlatformAccounts").mockResolvedValue({
       items: [], total: 0, limit: 25, next_cursor: null,
@@ -71,6 +90,29 @@ describe("Platform Admin account creation roles (SRS UC-13)", () => {
       { email: "manager@example.test", display_name: "Quản lý thử nghiệm", role: "school_manager", organization_id: "active-school" },
       expect.any(String),
     );
+  });
+
+  it("disables schools that already have a manager when creating one", async () => {
+    vi.spyOn(backendApi, "listPlatformAccounts").mockResolvedValue({
+      items: [], total: 0, limit: 25, next_cursor: null,
+    });
+    vi.spyOn(adminService, "readAllPages")
+      .mockResolvedValueOnce({ items: [
+        { organization_id: "assigned-school", display_name: "Trường đã có quản lý", state: "active", revision: 1 },
+        { organization_id: "free-school", display_name: "Trường còn trống", state: "active", revision: 1 },
+      ], total: 2 })
+      .mockResolvedValueOnce({ items: [
+        { account_id: "manager-1", email: "manager@example.test", display_name: "Cô Mai", role: "school_manager", state: "active", revision: 1, organization_ids: ["assigned-school"] },
+      ], total: 1 });
+    render(<MemoryRouter><PortalSessionProvider><UsersPage /></PortalSessionProvider></MemoryRouter>);
+    await screen.findByText("Chưa có tài khoản");
+    fireEvent.click(screen.getByRole("button", { name: "Tạo tài khoản" }));
+
+    const schoolChoice = screen.getByRole("combobox", { name: "Trường học cho tài khoản mới" });
+    await waitFor(() => expect((schoolChoice as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(schoolChoice);
+    expect(screen.getByRole("option", { name: /Trường đã có quản lý/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("option", { name: "Trường còn trống" }).getAttribute("aria-disabled")).toBeNull();
   });
 
   it("explains when the organization list has no active school", async () => {

@@ -190,7 +190,7 @@ export function Select({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabel ? undefined : triggerId}
           className="s2l-select-menu z-[1100] overflow-auto rounded-xl border border-rule bg-paper p-1.5 font-ui text-sm text-ink shadow-cozy-hover"
-          style={position}
+          style={{ ...position, pointerEvents: "auto" }}
         >
           {options.map((option, index) => (
             <div

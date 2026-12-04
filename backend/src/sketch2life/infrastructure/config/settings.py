@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     log_level: str = "INFO"
+    # Comma-separated browser origins allowed to call the API directly. Empty keeps CORS off.
+    # Wildcards are refused because the web clients use bearer-authenticated, user-scoped APIs.
+    cors_allowed_origins: str = ""
     database_url: SecretStr | None = None
     redis_url: SecretStr | None = None
     room_code_hmac_key: SecretStr | None = None
@@ -130,6 +133,8 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
+    email_provider: Literal["smtp", "resend"] = "smtp"
+    resend_api_key: SecretStr | None = None
     billing_sandbox_enabled: bool = False
     billing_real_payments_enabled: bool = False
     vnpay_tmn_code: str = ""
@@ -221,6 +226,31 @@ class Settings(BaseSettings):
     def pixi_sprite_cycle_dev_preview_allowed(self) -> bool:
         """Keep the owner-authorized preview unavailable outside local/test deployments."""
         return self.pixi_sprite_cycle_dev_preview_enabled and self.env in {"local", "test"}
+
+    @property
+    def parsed_cors_allowed_origins(self) -> tuple[str, ...]:
+        origins: list[str] = []
+        for raw in self.cors_allowed_origins.split(","):
+            origin = raw.strip().rstrip("/")
+            if not origin:
+                continue
+            if origin == "*":
+                raise ValueError("CORS wildcard origin is not allowed")
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("CORS origins must be absolute HTTP(S) origins without paths")
+            normalized = f"{parsed.scheme}://{parsed.netloc}"
+            if normalized not in origins:
+                origins.append(normalized)
+        return tuple(origins)
 
     @field_validator("ops_probe_token", mode="before")
     @classmethod

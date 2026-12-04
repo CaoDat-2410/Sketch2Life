@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as backendApi from "../../../../shared/api/backendApi";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { authService } from "../services/authService";
 import { AdminBe1Error } from "../services/be1Client";
@@ -52,6 +53,7 @@ async function confirmPanel() {
 beforeEach(() => {
   vi.stubEnv("VITE_BE1_BASE_URL", "https://be1.example.test/");
   vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-qa");
+  vi.spyOn(backendApi, "configuredOrganizationId").mockReturnValue("org-qa");
   vi.spyOn(authService, "getIdToken").mockResolvedValue("test-token");
   vi.spyOn(classService, "listTeacherCandidates").mockResolvedValue({
     contract: "Be1TeacherCandidatePageV1",

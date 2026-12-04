@@ -29,6 +29,21 @@ export interface RuntimeConfig {
   organizationId?: string;
 }
 
+/** Organization scope returned by /api/auth/v1/me for the signed-in adult. */
+export interface PortalOrganization {
+  organization_id: string;
+  display_name: string;
+  roles: string[];
+}
+
+export interface PortalAccountContext {
+  role: PortalRole;
+  state?: PlatformAccountState | "active";
+  scope?: {
+    organizations?: PortalOrganization[];
+  };
+}
+
 export interface FirebaseAuthBridge {
   getIdToken: () => Promise<string | null>;
   signIn?: (email: string, password: string) => Promise<void>;
@@ -310,8 +325,29 @@ export function apiBaseUrl(): string {
   return (runtimeConfig().apiBaseUrl || "http://localhost:8000").replace(/\/+$/, "");
 }
 
+const SELECTED_ORGANIZATION_STORAGE_KEY = "s2l-selected-organization-id";
+
+export function selectedOrganizationId(): string {
+  if (typeof window === "undefined") return "";
+  return window.sessionStorage.getItem(SELECTED_ORGANIZATION_STORAGE_KEY)?.trim() ?? "";
+}
+
+export function setSelectedOrganizationId(organizationId: string | null): void {
+  if (typeof window === "undefined") return;
+  const normalized = organizationId?.trim() ?? "";
+  if (normalized) window.sessionStorage.setItem(SELECTED_ORGANIZATION_STORAGE_KEY, normalized);
+  else window.sessionStorage.removeItem(SELECTED_ORGANIZATION_STORAGE_KEY);
+}
+
+export function clearSelectedOrganizationId(): void {
+  setSelectedOrganizationId(null);
+}
+
 export function configuredOrganizationId(): string {
-  return runtimeConfig().organizationId?.trim() ?? "";
+  // A verified organization assignment wins over the single-school env fallback. This lets
+  // each manager enter the school assigned by Platform Admin without adding one env variable
+  // per school.
+  return selectedOrganizationId() || runtimeConfig().organizationId?.trim() || "";
 }
 
 export function hasFirebaseAuthBridge(): boolean {
@@ -391,7 +427,7 @@ const lessonPath = (organizationId: string) => `/api/lesson-library/v1/organizat
 
 export const backendApi = {
   health: () => backendRequest<{ status: "ok"; service: string }>("/health", {}, { auth: false }),
-  accountRole: () => backendRequest<{ role: PortalRole }>("/api/auth/v1/me"),
+  accountRole: () => backendRequest<PortalAccountContext>("/api/auth/v1/me"),
   assignments: (organizationId: string) => backendRequest<Be1Assignments>(`${orgPath(organizationId)}/me`),
   // T-7a/T-7b (SRS l.1640): A07 is cursor paged (default 25) and filtered by class state; read every page.
   classes: async (organizationId: string, state: Be1ClassListFilter = "active") => {
@@ -574,12 +610,13 @@ export async function signInAndResolveRole(
   expectedRole: PortalRole,
   email: string,
   password: string,
-): Promise<void> {
+): Promise<{ organizationId?: string; organizations: PortalOrganization[] }> {
   const auth = typeof window === "undefined" ? undefined : window.sketch2lifeAuth;
   if (!auth?.signIn || !auth.getIdToken) {
     throw new BackendApiError("Ứng dụng chưa được nối Firebase Authentication. Không thể đăng nhập bằng tài khoản giả lập.", "AUTH_PROVIDER_NOT_CONFIGURED", 503);
   }
 
+  clearSelectedOrganizationId();
   await auth.signIn(email, password);
   try {
     const token = await auth.getIdToken();
@@ -590,12 +627,25 @@ export async function signInAndResolveRole(
     }
     if (expectedRole === "parent") {
       await backendApi.parentLessons();
-      return;
+      return { organizations: [] };
     }
     if (expectedRole === "platform_admin") {
-      return;
+      return { organizations: [] };
     }
-    const organizationId = configuredOrganizationId();
+    const expectedAssignment = expectedRole === "school_manager" ? "school_admin" : "teacher";
+    const scopedOrganizations = account.scope?.organizations;
+    const eligibleOrganizations = Array.isArray(scopedOrganizations)
+      ? scopedOrganizations.filter((organization) => organization.roles.includes(expectedAssignment))
+      : [];
+    // Current staging/production backends return the account scope. Keep the configured ID as
+    // a compatibility fallback for older local/test backends that only return { role }.
+    const organizationId = scopedOrganizations
+      ? eligibleOrganizations.find((organization) => organization.organization_id === runtimeConfig().organizationId)?.organization_id
+        ?? eligibleOrganizations[0]?.organization_id
+      : configuredOrganizationId();
+    if (scopedOrganizations && eligibleOrganizations.length === 0) {
+      throw new BackendApiError("Tài khoản này chưa được phân công cho trường nào.", "ORGANIZATION_ASSIGNMENT_NOT_FOUND", 404);
+    }
     if (!organizationId) {
       throw new BackendApiError("Chưa cấu hình organization_id để kiểm tra role qua /organizations/{id}/me.", "ORGANIZATION_NOT_CONFIGURED", 503);
     }
@@ -608,11 +658,13 @@ export async function signInAndResolveRole(
       }
       throw error;
     }
-    const expectedAssignment = expectedRole === "school_manager" ? "school_admin" : "teacher";
     if (!result.assignments.some((assignment) => assignment.role === expectedAssignment)) {
       throw new BackendApiError("Tài khoản đã đăng nhập nhưng role không khớp với cổng này.", "ROLE_MISMATCH", 403);
     }
+    setSelectedOrganizationId(organizationId);
+    return { organizationId, organizations: eligibleOrganizations };
   } catch (error) {
+    clearSelectedOrganizationId();
     await auth.signOut?.().catch(() => undefined);
     throw error;
   }

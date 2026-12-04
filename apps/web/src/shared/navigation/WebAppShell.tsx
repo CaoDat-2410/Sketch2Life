@@ -408,11 +408,11 @@ export function WebAppShell({
             </section>
           );})}
         </nav>
-        <div className="s2l-sidebar-bottom">
+        {!isPlatformAdmin && <div className="s2l-sidebar-bottom">
           {modeLabel && <div className="s2l-session-status"><span aria-hidden="true" /><div><strong>{modeLabel}</strong></div></div>}
           <button className="s2l-password-button" type="button" onClick={() => { setPasswordMessage(""); setPasswordDialogOpen(true); }}><KeyRound size={17} aria-hidden="true" />Đổi mật khẩu</button>
           <button className="s2l-logout-button" type="button" onClick={logout}><LogOut size={17} aria-hidden="true" />Đăng xuất</button>
-        </div>
+        </div>}
       </aside>
       <button className="s2l-nav-scrim" type="button" aria-label="Đóng điều hướng" tabIndex={menuOpen ? 0 : -1} onClick={closeMenu} />
       <div className="s2l-workspace">
@@ -440,6 +440,9 @@ export function WebAppShell({
                   <span>{account.email || "Tài khoản của tôi"}</span>
                   {accountDisplayName !== "Quản trị viên" && <span>Quản trị viên</span>}
                 </div>
+                {modeLabel && <div className="s2l-account-session"><span aria-hidden="true" />{modeLabel}</div>}
+                <button type="button" className="s2l-account-menu-action" onClick={() => { if (topAccountDetails.current) topAccountDetails.current.open = false; setPasswordMessage(""); setPasswordDialogOpen(true); }}><KeyRound size={17} aria-hidden="true" />Đổi mật khẩu</button>
+                <button type="button" className="s2l-account-menu-action s2l-account-logout" onClick={() => { if (topAccountDetails.current) topAccountDetails.current.open = false; logout(); }}><LogOut size={17} aria-hidden="true" />Đăng xuất</button>
               </div>
             </details> : isSchoolManager ? (
               <span className="s2l-account-indicator" role="group" aria-label="Vai trò hiện tại: Quản lý trường">

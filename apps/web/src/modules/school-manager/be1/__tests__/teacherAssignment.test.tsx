@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as backendApi from "../../../../shared/api/backendApi";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AdminBe1Error } from "../services/be1Client";
 import { classService, type Be1Class } from "../services/classService";
@@ -15,6 +16,7 @@ const openClass: Be1Class = {
 beforeEach(() => {
   vi.stubEnv("VITE_BE1_BASE_URL", "https://api.example.test");
   vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-test");
+  vi.spyOn(backendApi, "configuredOrganizationId").mockReturnValue("org-test");
 });
 
 afterEach(() => {
@@ -99,9 +101,9 @@ describe("Teacher assignment card (FEAT-066 M9-B)", () => {
     const button = screen.getByRole("button", { name: "Phân công" });
 
     fireEvent.click(button);
-    expect(await screen.findByText("Mất kết nối")).toBeTruthy();
+    expect(await screen.findByText("Chưa thể xác nhận kết quả phân công. Hãy tải lại danh sách trước khi thử lại.")).toBeTruthy();
     fireEvent.click(button);
-    expect(await screen.findByText("Lớp đã thay đổi hoặc đã có Giáo viên; đã tải lại.")).toBeTruthy();
+    expect(await screen.findByText("Phân công đã thay đổi. Hãy kiểm tra danh sách mới trước khi xác nhận lại.")).toBeTruthy();
     await waitFor(() => expect((screen.getByRole("button", { name: "Phân công" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Phân công" }));
     expect(await screen.findByText("Không thể hoàn tất phân công; danh sách đã được tải lại.")).toBeTruthy();

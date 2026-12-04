@@ -37,7 +37,7 @@ const CODE_MESSAGES: Record<string, string> = {
   LAST_PLATFORM_ADMIN: "Hệ thống cần ít nhất một Quản trị nền tảng đang hoạt động.",
   ORGANIZATION_UNAVAILABLE: "Trường không tồn tại hoặc đã ngừng hoạt động.",
   ORGANIZATION_REQUIRED: "Vui lòng chọn trường cho tài khoản Quản lý trường.",
-  ACCOUNT_SETUP_UNAVAILABLE: "Không thể tạo tài khoản với thông tin này. Kiểm tra email rồi thử lại.",
+  ACCOUNT_SETUP_UNAVAILABLE: "Không thể thiết lập tài khoản với email này. Nhờ quản trị viên kiểm tra tài khoản và phân công hiện tại trước khi thử lại.",
   ACCOUNT_NOT_FOUND: "Tài khoản không còn tồn tại. Vui lòng tải lại danh sách.",
   INVALID_CURSOR: "Trang dữ liệu không hợp lệ. Vui lòng tìm kiếm lại.",
   AUTH_REQUIRED: "Vui lòng đăng nhập để tiếp tục.",

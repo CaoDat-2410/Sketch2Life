@@ -52,6 +52,12 @@ html[data-portal="platform"] .platform-accounts .accounts-status.is-active { bac
 html[data-portal="platform"] .platform-accounts .accounts-status.is-pending { background: var(--pa-warning-soft); color: var(--pa-warning); }
 html[data-portal="platform"] .platform-accounts .accounts-status.is-disabled { background: var(--pa-danger-soft); color: var(--pa-danger); }
 html[data-portal="platform"] .platform-accounts .accounts-row-actions { gap: 8px; }
+html[data-portal="platform"] .platform-accounts .accounts-table .accounts-row-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; }
+html[data-portal="platform"] .platform-accounts .accounts-table .accounts-row-actions .accounts-button { width: 100%; min-width: 0; justify-content: center; white-space: nowrap; }
+html[data-portal="platform"] .platform-accounts .accounts-table .accounts-row-actions .accounts-school-action { margin-left: 0; }
+@media (max-width: 1500px) {
+  html[data-portal="platform"] .platform-accounts .accounts-table .accounts-row-actions { grid-template-columns: minmax(0, 1fr); }
+}
 html[data-portal="platform"] .platform-accounts .accounts-row-actions .accounts-button { min-height: 42px; font-size: 13px; font-weight: 650; border-radius: 8px; }
 html[data-portal="platform"] .platform-accounts .accounts-row-actions .accounts-button-primary {
   background: var(--pa-primary); border-color: var(--pa-primary); color: var(--s2l-ui-on-primary);

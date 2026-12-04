@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from html import escape
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -190,6 +191,24 @@ def deliver_pending(db: Session, settings, identity_provider, send, limit: int =
     return {"sent": sent, "failed": failed}
 
 
+def send_via_resend(message: EmailMessage, api_key: str) -> None:
+    """Send an action email over HTTPS; provider response bodies may contain private data."""
+    response = httpx.post(
+        "https://api.resend.com/emails",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "from": str(message["From"]),
+            "to": [str(message["To"])],
+            "subject": str(message["Subject"]),
+            "text": message.get_body(preferencelist=("plain",)).get_content(),
+            "html": message.get_body(preferencelist=("html",)).get_content(),
+        },
+        timeout=15,
+    )
+    if not 200 <= response.status_code < 300:
+        raise RuntimeError("Email delivery provider rejected the request")
+
+
 class FirebaseActionLinks:
     def __init__(self, settings):
         self.app = get_firebase_admin_app(settings)
@@ -212,12 +231,21 @@ class FirebaseActionLinks:
 
 def main():
     settings = get_settings()
-    if not settings.smtp_host:
+    if settings.email_provider == "smtp" and not settings.smtp_host:
         raise RuntimeError("SMTP is not configured")
-    if settings.env == "production" and not settings.smtp_starttls:
+    if settings.email_provider == "resend" and not settings.resend_api_key:
+        raise RuntimeError("Resend is not configured")
+    if (
+        settings.email_provider == "smtp"
+        and settings.env == "production"
+        and not settings.smtp_starttls
+    ):
         raise RuntimeError("Production email requires encrypted SMTP")
 
     def send(message):
+        if settings.email_provider == "resend":
+            send_via_resend(message, settings.resend_api_key.get_secret_value())
+            return
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
             if settings.smtp_starttls:
                 smtp.starttls(context=ssl.create_default_context())

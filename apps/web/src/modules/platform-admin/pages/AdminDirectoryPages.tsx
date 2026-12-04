@@ -1,5 +1,6 @@
 import { AdminSelect } from '../components/AdminSelect'
-import { useState } from "react";
+import type { ManagedAccount } from '../services/userService'
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -23,6 +24,9 @@ import {
   Trash2,
   TriangleAlert,
   ListFilter,
+  Sparkles,
+  ListTodo,
+  Mail,
 } from "lucide-react";
 import { backendApi, createIdempotencyKey } from "../../../shared/api/backendApi";
 import { useSessionScopedDraft, type SessionDraftAuth } from "../../../shared/hooks/useSessionScopedDraft";
@@ -76,7 +80,6 @@ import {
 import {
   Button as CozyButton,
   DataTable,
-  EmptyState,
   Section,
   StatCard,
   StatusBadge,
@@ -87,9 +90,7 @@ import {
 type ApiHealth = { status: "ok"; service: string };
 async function readApiHealth(): Promise<ApiHealth> {
   try {
-    const response = await fetch("/health", { cache: "no-store" });
-    if (!response.ok) throw new Error("Health probe failed");
-    const health = (await response.json()) as ApiHealth;
+    const health = await backendApi.health();
     if (health.status !== "ok") throw new Error("Health probe failed");
     return health;
   } catch {
@@ -136,6 +137,10 @@ export function OrganizationsPage() {
   const [editing, setEditing] = useState<Organization | null>(null);
   const [editName, setEditName] = useState("");
   const [editState, setEditState] = useState("");
+  const managers = useAdminQuery(
+    () => editing ? readAllPages<ManagedAccount>("/accounts") : Promise.resolve({ items: [] as ManagedAccount[] }),
+    editing?.organization_id ?? "",
+  );
   const q = useAdminQuery(
     () => read<Page<Organization>>("/organizations" + query({ search, state, cursor: pagination.cursor, limit: 25 })),
     JSON.stringify([search, state, pagination.cursor]),
@@ -196,6 +201,14 @@ export function OrganizationsPage() {
             <div><h2 id="pa-org-edit-title">Chỉnh sửa trường học</h2><p>{editing.display_name}</p></div>
           </div>
           <Feedback {...editCmd} />
+          <section className="pa-org-managers" aria-label="Quản lý trường được phân công">
+            <div className="pa-org-managers-heading"><h3>Quản lý trường</h3><Link to="/platform/accounts">Quản lý phân công <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
+            {managers.loading ? <p>Đang tải quản lý trường…</p> : managers.error ? <p role="alert">{managers.error} <button type="button" onClick={managers.reload}>Thử lại</button></p> : (() => {
+              const assigned = (managers.data?.items ?? []).filter((account) => account.organization_ids?.includes(editing.organization_id));
+              const unavailable = (managers.data?.items ?? []).some((account) => account.role === 'school_manager' && !Array.isArray(account.organization_ids));
+              return assigned.length ? <ul>{assigned.map((account) => <li key={account.account_id}><span className="pa-avatar" aria-hidden="true"><Users size={18} /></span><div><strong>{account.display_name || 'Quản lý trường'}</strong><span>{account.email || 'Chưa có email'}</span></div><Status value={account.state} /></li>)}</ul> : <p>{unavailable ? 'Chưa tải được thông tin phân công từ máy chủ.' : 'Chưa có quản lý được phân công cho trường này.'}</p>;
+            })()}
+          </section>
           <Form onSubmit={() => {
             if (editCmd.busy || !editName.trim()) return;
             const payload = { display_name: editName.trim(), ...(editState ? { state: editState } : {}) };
@@ -286,7 +299,7 @@ export function OrganizationsPage() {
             columns={[
               { title: "Trường học", render: (row) => <div className="pa-person">
                 <span className="pa-avatar" aria-hidden="true">{row.display_name.replace(/^\[TEST\]\s*/, "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}</span>
-                <strong>{row.display_name}</strong>
+                <button type="button" className="pa-org-name-button" onClick={() => { setEditing(row); setEditName(row.display_name); setEditState(""); editCmd.clear(); }}>{row.display_name}</button>
               </div> },
               { title: "Mã trường", render: (row) => <code className="pa-org-code" title={row.organization_id}
                 tabIndex={0} aria-label={"Mã trường: " + row.organization_id}>{short(row.organization_id)}</code> },
@@ -425,11 +438,11 @@ export function OperationsPage() {
     idle: "Chưa có tiến trình xử lý",
   })[value as "healthy" | "loading" | "error" | "unavailable" | "not_configured" | "idle"] ?? "Chưa rõ trạng thái";
   // typeLabel is shown in the "Loại" column when a row carries no job type of its own.
-  const tables: Array<{ title: string; typeLabel: string; rows: Operation[] }> = q.data ? [
-    { title: "Công việc AI", typeLabel: "Công việc AI", rows: q.data.jobs },
-    { title: "Sự kiện chờ xử lý", typeLabel: "Hàng đợi sự kiện", rows: q.data.core_outbox },
-    { title: "Gửi email", typeLabel: "Email hệ thống", rows: q.data.email },
-    { title: "Vòng đời dữ liệu", typeLabel: "Vòng đời dữ liệu", rows: q.data.lifecycle },
+  const tables: Array<{ title: string; typeLabel: string; rows: Operation[]; icon: ReactNode }> = q.data ? [
+    { title: "Công việc AI", typeLabel: "Công việc AI", rows: q.data.jobs, icon: <Sparkles size={22} strokeWidth={1.8} /> },
+    { title: "Sự kiện chờ xử lý", typeLabel: "Hàng đợi sự kiện", rows: q.data.core_outbox, icon: <ListTodo size={22} strokeWidth={1.8} /> },
+    { title: "Gửi email", typeLabel: "Email hệ thống", rows: q.data.email, icon: <Mail size={22} strokeWidth={1.8} /> },
+    { title: "Vòng đời dữ liệu", typeLabel: "Vòng đời dữ liệu", rows: q.data.lifecycle, icon: <Database size={22} strokeWidth={1.8} /> },
   ] : [];
 
   return (
@@ -483,7 +496,7 @@ export function OperationsPage() {
           />
         </div>}
         {q.data && <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-2">
-          {tables.map(({ title, typeLabel, rows }) => (
+          {tables.map(({ title, typeLabel, rows, icon }) => (
             <Section title={title} key={title}>
               <DataTable
                 caption={title}
@@ -499,7 +512,7 @@ export function OperationsPage() {
                   { key: "type", header: "Loại", render: (row) => row.job_type ?? typeLabel },
                   { key: "count", header: "Số lượng", numeric: true, render: (row) => row.count },
                 ]}
-                emptyState={<EmptyState title={`Chưa có bản ghi ${lowercaseTitleKeepingAcronyms(title)}`} />}
+                emptyState={<Empty text={`Chưa có bản ghi ${lowercaseTitleKeepingAcronyms(title)}`} icon={icon} />}
               />
             </Section>
           ))}
@@ -990,6 +1003,7 @@ export function SettingsPage() {
         ),
       JSON.stringify([deliveryState, pagination.cursor]),
     );
+  const emailConfigured = q.data?.email_configured ?? q.data?.smtp_configured ?? false;
   return (
     <div className="pa-page">
       <Heading
@@ -1004,21 +1018,28 @@ export function SettingsPage() {
       </Heading>
       <LoadBoundary {...q}>
         {q.data && (
-          <section className="pa-panel pa-padded">
-            <h2>Môi trường hiện tại</h2>
-            <dl className="pa-facts">
-              <dt>Môi trường</dt>
-              <dd>{q.data.environment === "local" ? "nội bộ" : q.data.environment}</dd>
-              <dt>Thanh toán thật</dt>
-              <dd>{q.data.real_payments_enabled ? "Đang bật" : "Đã tắt"}</dd>
-              <dt>Thanh toán thử nghiệm</dt>
-              <dd>
-                {q.data.billing_sandbox_enabled ? "Đang bật" : "Đã tắt"}
-              </dd>
-              <dt>Dịch vụ email</dt>
-              <dd>
-                {q.data.smtp_configured ? "Đã cấu hình" : "Chưa cấu hình"}
-              </dd>
+          <section className="pa-panel pa-email-environment" aria-labelledby="pa-email-environment-title">
+            <div className="pa-email-environment-heading">
+              <h2 id="pa-email-environment-title">Môi trường hiện tại</h2>
+              <p>Cấu hình đang áp dụng cho dịch vụ email và thanh toán.</p>
+            </div>
+            <dl className="pa-email-environment-grid">
+              <div className="pa-email-environment-item">
+                <dt>Môi trường</dt>
+                <dd className="is-neutral">{q.data.environment === "local" ? "Nội bộ" : q.data.environment}</dd>
+              </div>
+              <div className="pa-email-environment-item">
+                <dt>Thanh toán thật</dt>
+                <dd className={q.data.real_payments_enabled ? "is-success" : "is-muted"}>{q.data.real_payments_enabled ? "Đang bật" : "Đã tắt"}</dd>
+              </div>
+              <div className="pa-email-environment-item">
+                <dt>Thanh toán thử nghiệm</dt>
+                <dd className={q.data.billing_sandbox_enabled ? "is-success" : "is-muted"}>{q.data.billing_sandbox_enabled ? "Đang bật" : "Đã tắt"}</dd>
+              </div>
+              <div className="pa-email-environment-item">
+                <dt>Dịch vụ email</dt>
+                <dd className={emailConfigured ? "is-success" : "is-warning"}>{emailConfigured ? "Đã cấu hình" : "Chưa cấu hình"}</dd>
+              </div>
             </dl>
           </section>
         )}

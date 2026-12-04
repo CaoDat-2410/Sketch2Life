@@ -65,6 +65,9 @@ html[data-portal='platform'][data-theme='dark'] .platform-accounts {
 .accounts-person-copy { display: grid; min-width: 0; gap: 2px; } .accounts-person-copy strong { color: var(--account-ink); font-size: 14px; font-weight: 650; overflow-wrap: anywhere; } .accounts-person-copy > span { color: var(--account-muted); font-size: 13px; overflow-wrap: anywhere; }
 .accounts-role-editor { display: grid; min-width: 150px; gap: 8px; } .accounts-role-editor select { min-height: 40px; padding: 7px 30px 7px 10px; font-size: 13px; }
 .accounts-inline-organization { display: grid; gap: 4px; color: var(--account-muted); font-size: 12px; font-weight: 600; } .accounts-inline-organization input { min-height: 38px; padding: 6px 9px; font-size: 13px; }
+.accounts-row-actions .accounts-school-action { margin-left: auto; border: 1px solid var(--account-line-strong); background: var(--account-primary-soft); color: var(--account-primary-deep); white-space: nowrap; }
+.accounts-row-actions .accounts-school-action:hover:not(:disabled) { border-color: var(--account-primary); background: var(--account-raised); }
+@media (max-width: 900px) { .accounts-row-actions .accounts-school-action { grid-column: 1 / -1; margin-left: 0; } }
 .accounts-status { display: inline-flex; min-height: 30px; align-items: center; gap: 7px; padding: 5px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; } .accounts-status > span { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: currentColor; }
 .accounts-status.is-active { border-color: var(--s2l-ui-mint-300); background: var(--account-mint-soft); color: var(--account-mint); } .accounts-status.is-disabled { border-color: var(--s2l-ui-coral-300); background: var(--account-red-soft); color: var(--account-red); } .accounts-revision { color: var(--account-muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; font-variant-numeric: tabular-nums; }
 .accounts-row-actions { display: flex; flex-wrap: wrap; gap: 7px; } .accounts-pagination { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 22px; border-top: 1px solid var(--account-line); background: var(--account-sheet); }
@@ -100,3 +103,12 @@ html[data-portal='platform'][data-theme='dark'] .platform-accounts {
 .platform-accounts .accounts-button-primary { color: var(--s2l-ui-on-primary); }
 .platform-accounts .accounts-button-outline { color: var(--account-primary-deep); }
 .platform-accounts .accounts-button-danger { color: var(--account-red); }
+.accounts-table .accounts-role-dialog-trigger {
+  display: flex; box-sizing: border-box; width: 100%; min-width: 0;
+  align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 44px; padding: 10px 14px; border: 1px solid var(--account-line-strong);
+  border-radius: 16px; background: var(--account-raised); color: var(--account-ink);
+  font: inherit; font-weight: 500; text-align: left; cursor: pointer;
+}
+.accounts-table .accounts-role-dialog-trigger:focus-visible { outline: 2px solid #7435d5; outline-offset: 3px; }
+.accounts-table .accounts-role-dialog-trigger:disabled { opacity: .65; cursor: not-allowed; }

@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type FormEvent,
 } from "react";
-import { ArrowLeft, ArrowRight, CircleAlert, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Building2, CircleAlert, CreditCard, Database, Gauge, Inbox, LayoutGrid, ListTodo, Mail, MessageSquare, RefreshCw, Search, Users } from "lucide-react";
 import {
   Button as CozyButton,
   DataTable,
@@ -16,7 +16,6 @@ import {
   StatusBadge,
   type StatusTone,
 } from "../../../shared/ui";
-import { CrayonStub } from "../../../shared/ui/illustrations";
 import { AdminSearchInput } from "./AdminSearchInput";
 import { label } from "./adminHooks";
 
@@ -214,12 +213,27 @@ export function Empty({
   text = "Chưa có dữ liệu",
   detail = "",
   action,
+  icon,
 }: {
   text?: string;
   detail?: string;
   action?: ReactNode;
+  icon?: ReactNode;
 }) {
-  return <EmptyState title={text} description={detail || undefined} action={action} illustration={<CrayonStub />} />;
+  const subject = text.toLocaleLowerCase("vi");
+  const Icon = /tìm thấy/.test(subject) ? Search
+    : /email|thư điện tử|thông báo/.test(subject) ? Mail
+    : /trường học|chọn trường/.test(subject) ? Building2
+    : /tài khoản|quản trị viên/.test(subject) ? Users
+    : /học liệu|hoạt động/.test(subject) ? BookOpen
+    : /phản hồi|trao đổi/.test(subject) ? MessageSquare
+    : /thanh toán|hóa đơn|giao dịch|khoản thu/.test(subject) ? CreditCard
+    : /sức chứa|hạn mức|lượt/.test(subject) ? Gauge
+    : /dữ liệu|bản ghi/.test(subject) ? Database
+    : /xử lý|tác vụ|sự kiện/.test(subject) ? ListTodo
+    : /màn hình/.test(subject) ? LayoutGrid
+    : Inbox;
+  return <EmptyState title={text} description={detail || undefined} action={action} illustration={icon ?? <Icon size={22} strokeWidth={1.8} />} />;
 }
 export function Table<T>({
   items,

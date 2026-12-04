@@ -83,7 +83,7 @@ describe("WebPortalLoginPage", () => {
 
     expect((await screen.findByRole("status")).textContent).toContain("Nếu email đã được đăng ký, bạn sẽ nhận được liên kết đặt lại mật khẩu.");
     expect(onResetPassword).toHaveBeenCalledWith("preview@example.invalid");
-    expect((screen.getByRole("button", { name: "Gửi liên kết đặt lại" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Gửi lại sau \d+s/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("validates an empty sign-in without calling authentication", () => {

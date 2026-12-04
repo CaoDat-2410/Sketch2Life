@@ -40,6 +40,7 @@ export type Settings = {
   monthly_auto_renew_enabled?: boolean;
   billing_sandbox_enabled: boolean;
   smtp_configured: boolean;
+  email_configured?: boolean;
 };
 export type Operation = { state: string; count: number; job_type?: string };
 export type DependencyHealth = { status: "healthy" | "unavailable" | "not_configured"; response_ms: number | null };

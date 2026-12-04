@@ -113,6 +113,12 @@ export function WebPortalLoginPage({
     errorFields: {},
   });
   const [pending, setPending] = useState(false);
+  const [recoveryWait, setRecoveryWait] = useState(0);
+  useEffect(() => {
+    if (!recoveryWait) return;
+    const timer = window.setTimeout(() => setRecoveryWait((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [recoveryWait]);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     const receiveNotice = () => { const reason = takeExpiryNotice(); if (reason) setNotice(reason); };
@@ -168,7 +174,7 @@ export function WebPortalLoginPage({
   };
 
   const resetPassword = async () => {
-    if (pending) return;
+    if (pending || recoveryWait) return;
     updateFields({ error: null, errorFields: {} });
     setNotice("");
     if (!email.trim()) {
@@ -179,8 +185,10 @@ export function WebPortalLoginPage({
     setPending(true);
     try {
       await onResetPassword(email.trim());
+      setRecoveryWait(60);
     } catch (cause) {
       const code = (cause as { code?: string }).code;
+      if (code === "RATE_LIMITED") setRecoveryWait(60);
       if (code !== "auth/user-not-found") {
         updateFields({
           error: code === "auth/too-many-requests" || code === "RATE_LIMITED"
@@ -198,7 +206,7 @@ export function WebPortalLoginPage({
   return (
     <main className="s2l-login-shell s2l-login-v9">
       <div className="s2l-login-card">
-        <section className="s2l-login-intro">
+        <section className="s2l-login-intro" data-portal-role={portalRole}>
           <div className="s2l-login-message">
             <p className="s2l-login-eyebrow">{portal.code}</p>
             <h1>{portal.heading}</h1>
@@ -275,8 +283,8 @@ export function WebPortalLoginPage({
             )}
             {fields.error && <div id="s2l-login-error" className="s2l-alert" role="alert">{fields.error}</div>}
             {notice && <Alert tone="success" role="status" className="s2l-reset-notice">{notice}</Alert>}
-            <button className="s2l-login-submit" type="submit" disabled={pending || (recovering && Boolean(notice))}>
-              <span>{pending ? "Đang xử lý…" : recovering ? "Gửi liên kết đặt lại" : "Đăng nhập"}</span>
+            <button className="s2l-login-submit" type="submit" disabled={pending || (recovering && recoveryWait > 0)}>
+              <span>{pending ? "Đang xử lý…" : recovering && recoveryWait ? `Gửi lại sau ${recoveryWait}s` : recovering ? "Gửi liên kết đặt lại" : "Đăng nhập"}</span>
               <span className="s2l-login-submit-icon">{pending ? <LoaderCircle size={17} aria-hidden="true" /> : <ArrowRight size={16} aria-hidden="true" />}</span>
             </button>
           </form>

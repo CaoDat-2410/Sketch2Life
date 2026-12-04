@@ -182,3 +182,20 @@ html[data-portal="platform"] .pa-organizations .pa-organization-edit .pa-notice 
   html[data-portal="platform"] .pa-organizations .pa-search-form .pa-button { transition: none; }
   html[data-portal="platform"] .pa-organizations .pa-org-stat:hover { transform: none; }
 }
+/* Compact school identity and assignment summary. */
+html[data-portal="platform"] .pa-organizations .pa-org-name-button {
+  appearance: none; border: 0; padding: 4px 0; background: transparent;
+  color: var(--pa-ink, #281451); font: inherit; font-weight: 700;
+  text-align: left; cursor: pointer; text-underline-offset: 4px;
+}
+html[data-portal="platform"] .pa-organizations .pa-org-name-button:hover { color: var(--s2l-ui-primary-700); text-decoration: underline; }
+html[data-portal="platform"] .pa-organizations .pa-org-name-button:focus-visible { outline: 2px solid var(--s2l-ui-primary-700); outline-offset: 4px; border-radius: 4px; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers { margin: 16px 0; padding: 16px 18px; border-radius: 16px; background: #faf7ff; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers h3 { margin: 0; font-size: 15px; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers-heading a { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers p { margin: 8px 0 0; font-size: 14px; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers ul { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers li { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers li > div { display: grid; flex: 1; gap: 3px; min-width: 140px; overflow-wrap: anywhere; }
+html[data-portal="platform"] .pa-organizations .pa-org-managers li > div > span { font-size: 13px; color: #675c75; }

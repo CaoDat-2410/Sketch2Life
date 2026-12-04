@@ -1,5 +1,5 @@
 import { AdminSelect } from '../components/AdminSelect'
-import { Mail } from 'lucide-react'
+import { Building2, Mail } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { BackendApiError, hasFirebaseAuthBridge } from '../../../shared/api/backendApi'
@@ -37,6 +37,12 @@ function toLoadFailure(cause: unknown): LoadFailure {
 const messageFrom = (cause: unknown, fallback: string) => cause instanceof Error ? cause.message : fallback
 
 function accountMutationErrorMessage(cause: unknown, fallback: string) {
+  if (cause instanceof BackendApiError && cause.code === 'ACCOUNT_SETUP_UNAVAILABLE') {
+    return 'Email này đã có tài khoản. Hãy tìm tài khoản trong danh sách để chỉnh vai trò hoặc phân công trường.'
+  }
+  if (cause instanceof BackendApiError && cause.code === 'SCHOOL_MANAGER_ALREADY_ASSIGNED') {
+    return 'Trường này đã có quản lý được phân công. Hãy gỡ phân công hiện tại trước khi gán người mới.'
+  }
   if (cause instanceof BackendApiError && cause.code === 'ORGANIZATION_UNAVAILABLE') {
     return 'Trường được chọn không tồn tại hoặc không còn hoạt động. Hãy tải lại danh sách và chọn một trường đang hoạt động.'
   }
@@ -79,11 +85,23 @@ export function UsersPage() {
   const [notice, setNotice] = useState('')
   const [stateTarget, setStateTarget] = useState<ManagedAccount | null>(null)
   const [emailTarget, setEmailTarget] = useState<ManagedAccount | null>(null)
+  const [emailCooldowns, setEmailCooldowns] = useState<Record<string, number>>({})
+  const [emailClock, setEmailClock] = useState(Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setEmailClock(Date.now()), 1000); return () => window.clearInterval(timer) }, [])
+  const emailWait = emailTarget ? Math.max(0, Math.ceil(((emailCooldowns[emailTarget.account_id] ?? 0) - emailClock) / 1000)) : 0
+  const [roleTarget, setRoleTarget] = useState<ManagedAccount | null>(null)
+  const [schoolTarget, setSchoolTarget] = useState<ManagedAccount | null>(null)
   const [sendCommand] = useState(commandClient)
   const emailSending = useRef(false)
-  const needsSchools = (creating && newRole === 'school_manager') || accounts.some(a => roleEdits[a.account_id] === 'school_manager' && a.role !== 'school_manager')
+  const needsSchools = (creating && newRole === 'school_manager') || Boolean(schoolTarget) || accounts.some(a => roleEdits[a.account_id] === 'school_manager' && a.role !== 'school_manager')
   const schools = useAdminQuery(() => needsSchools ? readAllPages<Organization>('/organizations') : Promise.resolve({items: [] as Organization[], total: 0}), String(needsSchools))
   const activeSchools = (schools.data?.items ?? []).filter((school) => school.state?.trim().toLowerCase() === 'active')
+  const managerAssignments = useAdminQuery(() => needsSchools ? readAllPages<ManagedAccount>('/accounts') : Promise.resolve({ items: [] as ManagedAccount[] }), String(needsSchools))
+  const assignedManager = (schoolId: string) => (managerAssignments.data?.items ?? []).find((account) => account.role === 'school_manager' && account.account_id !== schoolTarget?.account_id && account.organization_ids?.includes(schoolId))
+  const assignedManagerLabel = (schoolId: string) => {
+    const manager = assignedManager(schoolId)
+    return manager ? manager.display_name?.trim() || manager.email || 'Quản lý trường' : ''
+  }
   const noActiveSchools = needsSchools && !schools.loading && !schools.error && Boolean(schools.data) && activeSchools.length === 0
 
 
@@ -147,6 +165,11 @@ export function UsersPage() {
       return
     }
     const submittedEmail = email.trim()
+    if (newRole === 'school_manager' && assignedManager(organizationId)) {
+      const manager = assignedManager(organizationId)!
+      setActionError(`Trường này đã có quản lý: ${manager.display_name || manager.email || 'Quản lý trường'}. Hãy chọn trường chưa có quản lý hoặc tạo trường mới trước khi tiếp tục.`)
+      return
+    }
     setMutating(true); setActionError(''); setNotice('')
     const payload = { email: submittedEmail, display_name: displayName.trim(), role: newRole, ...(newRole === 'school_manager' ? { organization_id: organizationId.trim() } : {}) }
     const signature = JSON.stringify(['create-account', payload])
@@ -162,8 +185,10 @@ export function UsersPage() {
   }
 
   const saveRole = async (account: ManagedAccount) => {
-    const role = roleEdits[account.account_id]
-    if (mutating || !role || role === account.role || loadState !== 'ready' || !hasFirebaseAuthBridge()) return
+    const role = schoolTarget?.account_id === account.account_id ? 'school_manager' : roleEdits[account.account_id]
+    if (mutating) return
+    if (loadState !== 'ready' || !hasFirebaseAuthBridge()) { setActionError('Phiên đăng nhập chưa sẵn sàng. Hãy tải lại danh sách hoặc đăng nhập lại.'); return }
+    if (!role || (role === account.role && !organizationEdits[account.account_id])) { setActionError('Chọn trường học trước khi lưu.'); return }
     const org = role === 'school_manager' ? organizationEdits[account.account_id]?.trim() : undefined
     if (role === 'school_manager' && !org) { setActionError('Nhập mã tổ chức trước khi gán vai trò Quản lý trường.'); return }
     setMutating(true); setActionError(''); setNotice('')
@@ -172,7 +197,9 @@ export function UsersPage() {
     try {
       await userService.updateAccount(account.account_id, payload, keyForSignature(mutationKeys.current, signature), account.revision)
       mutationKeys.current.delete(signature)
-      setNotice('Đã cập nhật vai trò. Quyền truy cập lớp vẫn cần phân công riêng bởi Quản lý trường.')
+      setNotice('Đã cập nhật vai trò và trường học. Quyền truy cập lớp vẫn cần phân công riêng bởi Quản lý trường.')
+      setSchoolTarget(null)
+      setRoleTarget(null)
       await loadAccounts()
     } catch (cause) { setActionError(accountMutationErrorMessage(cause, 'Không cập nhật được vai trò.')) }
     finally { setMutating(false) }
@@ -195,11 +222,12 @@ export function UsersPage() {
 
   const loginAgain = () => { logout(); navigate('/login?role=admin', { replace: true }) }
   const resendSetupEmail = async () => {
-    if (!emailTarget || emailSending.current || mutating) return
+    if (!emailTarget || emailSending.current || mutating || emailWait) return
     emailSending.current = true
     setMutating(true); setActionError(''); setNotice('')
     try {
       await sendCommand('/accounts/' + encodeURIComponent(emailTarget.account_id) + '/setup-email')
+      setEmailCooldowns((current) => ({ ...current, [emailTarget.account_id]: Date.now() + 60000 }))
       setEmailTarget(null)
       setNotice('Đã đưa email thiết lập mật khẩu vào hàng đợi. Theo dõi kết quả trong Email hệ thống.')
     } catch (cause) { setActionError(messageFrom(cause, 'Không gửi được yêu cầu email.')) }
@@ -228,7 +256,8 @@ export function UsersPage() {
         <div className='accounts-error-actions'><button type='button' className='accounts-button accounts-button-secondary' onClick={() => void loadAccounts()} disabled={loadState === 'loading'}><MgIcon name='refresh' size={17} />Thử tải lại</button>{loadFailure.auth && <button type='button' className='accounts-button accounts-button-primary' onClick={loginAgain}>Đăng nhập lại</button>}</div>
       </section>}
 
-      {noActiveSchools && <p className='accounts-form-hint' role='status'>Hiện không có trường nào ở trạng thái đang hoạt động. Chỉ trường đang hoạt động mới có thể được chọn để gán vai trò Quản lý trường.</p>}
+      {creating && newRole === 'school_manager' && <p className='accounts-form-hint' role='status'>Cần tạo trường học trước khi tạo tài khoản Quản lý trường. Mỗi trường chỉ được phân công một quản lý. <a href='/platform/a02-platform-operations?panel=orgs'>Đến quản lý trường học</a></p>}
+      {noActiveSchools && <p className='accounts-form-hint' role='status'>Hiện không có trường nào ở trạng thái đang hoạt động. Hãy tạo trường hoặc kích hoạt trường trước khi phân công quản lý.</p>}
 
       {creating && loadState === 'ready' && <form className='accounts-panel accounts-create-form' noValidate onSubmit={(event) => void createAccount(event)} aria-busy={mutating}>
         <div className='accounts-panel-heading'><div><p className='accounts-eyebrow'>Danh tính mới</p><h2>Tạo tài khoản</h2></div><span className='accounts-panel-mark' aria-hidden='true'><MgIcon name='userplus' size={21} /></span></div>
@@ -236,10 +265,10 @@ export function UsersPage() {
           <FormField className='accounts-field' label='Email tài khoản' htmlFor='create-account-email' required error={touched.email && !emailValid ? 'Nhập email hợp lệ, từ 3 đến 254 ký tự.' : undefined}><input id='create-account-email' required type='email' maxLength={254} autoComplete='email' value={email} onBlur={() => setTouched((current) => ({ ...current, email: true }))} onChange={(event) => setEmail(event.target.value)} disabled={mutating} /></FormField>
           <FormField className='accounts-field' label='Tên hiển thị' htmlFor='create-account-name' required error={touched.name && !nameValid ? 'Nhập tên hiển thị, tối đa 200 ký tự.' : undefined}><input id='create-account-name' required maxLength={200} autoComplete='name' value={displayName} onBlur={() => setTouched((current) => ({ ...current, name: true }))} onChange={(event) => setDisplayName(event.target.value)} disabled={mutating} /></FormField>
           <label className='accounts-field'><span>Vai trò sản phẩm</span><AdminSelect aria-label='Vai trò sản phẩm' value={newRole} onChange={(event) => setNewRole(event.target.value as AccountRole)} disabled={mutating}>{CREATE_ROLE_OPTIONS.map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}</AdminSelect></label>
-          {newRole === 'school_manager' && <FormField className='accounts-field' label='Trường học' htmlFor='create-account-school' required error={touched.school && !schoolValid ? 'Chọn trường học.' : undefined}><div onBlur={() => setTouched((current) => ({ ...current, school: true }))}><AdminSelect id='create-account-school' required aria-label='Trường học cho tài khoản mới' value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} disabled={mutating || schools.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map(o => <option key={o.organization_id} value={o.organization_id}>{o.display_name}</option>)}</AdminSelect></div></FormField>}
+          {newRole === 'school_manager' && <FormField className='accounts-field' label='Trường học' htmlFor='create-account-school' required error={touched.school && !schoolValid ? 'Chọn trường học.' : undefined}><div onBlur={() => setTouched((current) => ({ ...current, school: true }))}><AdminSelect id='create-account-school' required aria-label='Trường học cho tài khoản mới' value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} disabled={mutating || schools.loading || managerAssignments.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map((school) => { const manager = assignedManager(school.organization_id); return <option key={school.organization_id} value={school.organization_id} disabled={Boolean(manager)}>{school.display_name}{manager ? ` — Đã có quản lý: ${assignedManagerLabel(school.organization_id)}` : ''}</option> })}</AdminSelect></div></FormField>}
         </div>
         <p className='accounts-form-hint'>Người nhận được gửi email hướng dẫn đặt mật khẩu. Tài khoản giáo viên do Quản lý trường mời.</p>
-        <div className='accounts-form-actions'><button type='button' className='accounts-button accounts-button-secondary' onClick={() => setCreating(false)} disabled={mutating}>Hủy</button><button type='submit' className='accounts-button accounts-button-primary' disabled={mutating || (newRole === 'school_manager' && (schools.loading || activeSchools.length === 0))}><MgIcon name={mutating ? 'refresh' : 'plus'} size={18} />{mutating ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}</button></div>
+        <div className='accounts-form-actions'><button type='button' className='accounts-button accounts-button-secondary' onClick={() => setCreating(false)} disabled={mutating}>Hủy</button><button type='submit' className='accounts-button accounts-button-primary' disabled={mutating || (newRole === 'school_manager' && (schools.loading || managerAssignments.loading || activeSchools.length === 0))}><MgIcon name={mutating ? 'refresh' : 'plus'} size={18} />{mutating ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}</button></div>
       </form>}
 
       <div className='koi-accounts-band'>
@@ -259,16 +288,14 @@ export function UsersPage() {
         {loadState === 'ready' && accounts.length > 0 && <div className='accounts-table-wrap'><table className='accounts-table'><thead><tr><th scope='col'>Tài khoản</th><th scope='col'>Vai trò</th><th scope='col'>Trạng thái</th><th scope='col'>Thao tác</th></tr></thead><tbody>
           {accounts.map((account) => {
             const role = roleEdits[account.account_id] ?? account.role ?? ''
-            const changed = Boolean(role && role !== account.role)
-            const needsOrganization = role === 'school_manager' && changed
-            const orgValue = organizationEdits[account.account_id] ?? ''
+            const changed = Boolean(role && (role !== account.role || (role === 'school_manager' && organizationEdits[account.account_id])))
             const label = account.email ?? account.account_id
             const displayName = accountDisplayName(account)
             return <tr key={account.account_id} data-account-role={account.role ?? 'unassigned'} data-role-edited={changed || undefined}>
               <td data-label='Tài khoản'><div className='accounts-person'><span className='accounts-avatar' aria-hidden='true'>{(displayName || account.email || '?').replace(/^\[TEST\]\s*/, '').trim().slice(0, 1).toLocaleUpperCase('vi-VN')}</span><span className='accounts-person-copy'><strong>{displayName || 'Chưa có tên'}</strong><span>{account.email || 'Chưa có email'}</span></span></div></td>
-              <td data-label='Vai trò'><div className='accounts-role-editor'><label className='accounts-visually-hidden' htmlFor={`account-role-${account.account_id}`}>Vai trò của {label}</label><AdminSelect id={`account-role-${account.account_id}`} value={role} onChange={(event) => setRoleEdits((current) => ({ ...current, [account.account_id]: event.target.value as AccountRole | '' }))} disabled={!canManage}><option value=''>Chưa gán vai trò</option>{ROLE_OPTIONS.map((item) => <option key={item} value={item}>{ROLE_LABELS[item]}</option>)}</AdminSelect>{needsOrganization && <label className='accounts-inline-organization'><span>Trường học</span><AdminSelect required aria-label={`Trường học cho ${label}`} value={orgValue} onChange={(event) => setOrganizationEdits((current) => ({ ...current, [account.account_id]: event.target.value }))} disabled={!canManage || schools.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map(o => <option key={o.organization_id} value={o.organization_id}>{o.display_name}</option>)}</AdminSelect></label>}</div></td>
+              <td data-label='Vai trò'><button type='button' className='s2l-select-trigger accounts-role-dialog-trigger' disabled={!canManage} aria-label={`Chỉnh vai trò của ${label}`} onClick={() => { setActionError(''); setRoleEdits((current) => ({ ...current, [account.account_id]: account.role ?? '' })); setOrganizationEdits((current) => ({ ...current, [account.account_id]: '' })); setRoleTarget(account) }}>{account.role ? ROLE_LABELS[account.role] : 'Chưa gán vai trò'} <MgIcon name='chevron-down' size={15} /></button></td>
               <td data-label='Trạng thái'><span className={`accounts-status ${account.state === 'active' ? 'is-active' : account.state === 'pending_verification' ? 'is-pending' : 'is-disabled'}`}><span aria-hidden='true' />{account.state === 'active' ? 'Đang hoạt động' : account.state === 'pending_verification' ? 'Chờ xác minh email' : 'Đã khóa'}</span></td>
-<td data-label='Thao tác'><div className='accounts-row-actions'>{account.state !== 'disabled' && account.email && <button type='button' className='accounts-button accounts-button-small accounts-button-secondary' disabled={!canManage} onClick={() => { setActionError(''); setEmailTarget(account) }}>Gửi email thiết lập</button>}{changed && <button type='button' className='accounts-button accounts-button-small accounts-button-primary' disabled={!canManage || !changed || (needsOrganization && !orgValue.trim())} onClick={() => void saveRole(account)}>Lưu vai trò</button>}<button type='button' className={`accounts-button accounts-button-small ${account.state === 'disabled' ? 'accounts-button-outline' : 'accounts-button-danger'}`} disabled={!canManage} onClick={() => { setActionError(''); setStateTarget(account) }}>{account.state === 'disabled' ? 'Mở lại' : 'Khóa tài khoản'}</button></div></td>
+<td data-label='Thao tác'><div className='accounts-row-actions'>{account.state !== 'disabled' && account.email && <button type='button' className='accounts-button accounts-button-small accounts-button-secondary' disabled={!canManage} onClick={() => { setActionError(''); setEmailTarget(account) }}>Gửi email thiết lập</button>}<button type='button' className={`accounts-button accounts-button-small ${account.state === 'disabled' ? 'accounts-button-outline' : 'accounts-button-danger'}`} disabled={!canManage} onClick={() => { setActionError(''); setStateTarget(account) }}>{account.state === 'disabled' ? 'Mở lại' : 'Khóa tài khoản'}</button>{account.role === 'school_manager' && <button type='button' className='accounts-button accounts-button-small accounts-school-action' disabled={!canManage} onClick={() => { setActionError(''); setOrganizationEdits((current) => ({ ...current, [account.account_id]: '' })); setSchoolTarget(account) }}><Building2 size={15} aria-hidden='true' /> Chỉnh trường</button>}</div></td>
             </tr>
           })}
         </tbody></table></div>}
@@ -277,6 +304,24 @@ export function UsersPage() {
       </section>}
 
       {needsSchools && schools.error && <p role='alert' className='pa-alert'>{schools.error} <button type='button' onClick={schools.reload}>Tải lại danh sách trường</button></p>}
+      <AccessibleDialog className='platform-accounts accounts-email-dialog' open={Boolean(roleTarget)} onOpenChange={(open) => { if (!open && !mutating) setRoleTarget(null) }} title='Chỉnh vai trò tài khoản' description={roleTarget?.email || ''} showClose={!mutating}>
+        <h2>Chỉnh vai trò tài khoản</h2>
+        <p>{roleTarget?.email}</p>
+        {roleTarget && <div className='accounts-role-editor'>
+          <label className='accounts-inline-organization'><span>Vai trò</span><AdminSelect aria-label='Vai trò mới' value={roleEdits[roleTarget.account_id] ?? ''} disabled={mutating} onChange={(event) => setRoleEdits((current) => ({ ...current, [roleTarget.account_id]: event.target.value as AccountRole }))}><option value=''>Chọn vai trò</option>{ROLE_OPTIONS.map((item) => <option key={item} value={item}>{ROLE_LABELS[item]}</option>)}</AdminSelect></label>
+          {roleEdits[roleTarget.account_id] === 'school_manager' && roleTarget.role !== 'school_manager' && <label className='accounts-inline-organization'><span>Trường học</span><AdminSelect aria-label='Trường học cho vai trò mới' value={organizationEdits[roleTarget.account_id] ?? ''} disabled={mutating || schools.loading || managerAssignments.loading} onChange={(event) => setOrganizationEdits((current) => ({ ...current, [roleTarget.account_id]: event.target.value }))}><option value=''>Chọn trường học</option>{activeSchools.map((school) => { const manager = assignedManager(school.organization_id); return <option key={school.organization_id} value={school.organization_id} disabled={Boolean(manager)}>{school.display_name}{manager ? ` — Đã có quản lý: ${assignedManagerLabel(school.organization_id)}` : ''}</option> })}</AdminSelect></label>}
+        </div>}
+        {actionError && <p role='alert'>{actionError}</p>}
+        <div className='accounts-row-actions'><button type='button' className='accounts-button accounts-button-secondary' disabled={mutating} onClick={() => setRoleTarget(null)}>Hủy</button><button type='button' className='accounts-button accounts-button-primary' disabled={mutating || !roleTarget || !roleEdits[roleTarget.account_id] || roleEdits[roleTarget.account_id] === roleTarget.role || (roleEdits[roleTarget.account_id] === 'school_manager' && !organizationEdits[roleTarget.account_id])} onClick={() => roleTarget && void saveRole(roleTarget)}>Lưu vai trò</button></div>
+      </AccessibleDialog>
+      <AccessibleDialog className='platform-accounts accounts-email-dialog' open={Boolean(schoolTarget)} onOpenChange={(open) => { if (!open && !mutating) setSchoolTarget(null) }} title='Chỉnh trường' description={schoolTarget?.email || ''} showClose={!mutating}>
+        <h2>Chỉnh trường cho Quản lý trường</h2>
+        <p>{schoolTarget?.email}</p>
+        {schoolTarget && <p>Trường hiện tại: {schoolTarget.organization_ids === undefined ? 'Chưa tải được thông tin phân công từ máy chủ' : schoolTarget.organization_ids.length ? schoolTarget.organization_ids.map((id) => schools.data?.items.find((school) => school.organization_id === id)?.display_name || id).join(', ') : 'Chưa phân công'}</p>}
+        {schoolTarget && <label className='accounts-inline-organization'><span>Trường học mới</span><AdminSelect required aria-label='Trường học mới' value={organizationEdits[schoolTarget.account_id] ?? ''} onChange={(event) => setOrganizationEdits((current) => ({ ...current, [schoolTarget.account_id]: event.target.value }))} disabled={mutating || schools.loading || managerAssignments.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map((school) => { const manager = assignedManager(school.organization_id); return <option key={school.organization_id} value={school.organization_id} disabled={Boolean(manager)}>{school.display_name}{manager ? ` — Đã có quản lý: ${assignedManagerLabel(school.organization_id)}` : ''}</option> })}</AdminSelect></label>}
+        {actionError && <p role='alert'>{actionError}</p>}
+        <div className='accounts-row-actions'><button type='button' className='accounts-button' disabled={mutating} onClick={() => setSchoolTarget(null)}>Hủy</button><button type='button' className='accounts-button accounts-button-primary' disabled={!schoolTarget || !organizationEdits[schoolTarget.account_id]?.trim() || mutating} onClick={() => schoolTarget && void saveRole(schoolTarget)}>Lưu trường</button></div>
+      </AccessibleDialog>
       <AccessibleDialog className="platform-accounts accounts-email-dialog" open={Boolean(stateTarget)} onOpenChange={(open) => { if (!open && !mutating) setStateTarget(null) }} title="Đổi trạng thái tài khoản" description={stateTarget?.email || stateTarget?.account_id || ''} showClose={!mutating}>
         <h2>{stateTarget?.state === 'disabled' ? 'Mở lại tài khoản?' : 'Khóa tài khoản?'}</h2>
         <strong>{stateTarget?.email || stateTarget?.account_id}</strong>
@@ -295,7 +340,7 @@ export function UsersPage() {
         {actionError && <p role='alert'>{actionError}</p>}
         <div className='accounts-row-actions'>
           <button type='button' className='accounts-button accounts-button-secondary' disabled={mutating} onClick={() => setEmailTarget(null)}>Hủy</button>
-          <button type='button' className='accounts-button accounts-button-primary' disabled={mutating} onClick={() => void resendSetupEmail()}>{mutating ? 'Đang gửi yêu cầu…' : 'Xác nhận gửi'}</button>
+          <button type='button' className='accounts-button accounts-button-primary' disabled={mutating || emailWait > 0} onClick={() => void resendSetupEmail()}>{mutating ? 'Đang gửi yêu cầu…' : emailWait ? `Gửi lại sau ${emailWait}s` : 'Xác nhận gửi'}</button>
         </div>
       </AccessibleDialog>
     </section>

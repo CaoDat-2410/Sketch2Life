@@ -8,8 +8,6 @@ html[data-portal="platform"] .s2l-app-shell .pa-dashboard-v3 .pa-dashboard-metri
 html[data-portal="platform"] .s2l-app-shell .pa-dashboard-v3 .pa-dashboard-tablist { justify-content: flex-start; padding: 0; border: 0; border-bottom: 1px solid #ded7eb; border-radius: 0; background: transparent; }
 html[data-portal="platform"] .s2l-app-shell .pa-dashboard-v3 .pa-dashboard-tablist [role="tab"] { flex: 0 0 auto; padding: 10px 18px; color: #4a4160; }
 html[data-portal="platform"] .s2l-app-shell .pa-dashboard-v3 .pa-dashboard-tablist [role="tab"][aria-selected="true"] { border-bottom: 3px solid #6a2bd9; border-radius: 0; background: transparent; color: #22105a; box-shadow: none; }
-html[data-portal="platform"] .s2l-app-shell .pa-dashboard-v3 .pa-dashboard-overview .pa-dashboard-panel { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-html[data-portal="platform"] .pa-dashboard-v3 .pa-dashboard-overview .pa-dashboard-panel-heading { padding: 12px 0; }
 html[data-portal="platform"] .pa-dashboard-v3 .pa-school-status .pa-columns-summary strong { font-size: 44px; line-height: 1; }
 html[data-portal="platform"] .pa-dashboard-v3 .pa-school-stack { display: flex; gap: 2px; height: 14px; overflow: hidden; border-radius: 4px; background: var(--s2l-ui-rule); }
 html[data-portal="platform"] .pa-dashboard-v3 .pa-school-stack span { min-width: 0; border-radius: 4px; }
@@ -28,6 +26,93 @@ html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-lis
 html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-directory-icon { display: none; }
 html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters { padding: 0; border: 0; background: transparent; box-shadow: none; }
 html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters > button { background: var(--s2l-ui-primary); border-color: var(--s2l-ui-primary); color: var(--s2l-ui-on-primary); }
+
+/* Accounts toolbar: keep the title, count and controls on clear alignment lines. */
+html[data-portal="platform"] .platform-accounts .koi-accounts-band {
+  display: grid;
+  gap: 16px;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-list-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-directory-title,
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions {
+  min-width: 0;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-directory-title h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.25;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-result-pill {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--s2l-ui-primary) 12%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--s2l-ui-primary-soft) 78%, white);
+  color: var(--s2l-ui-primary-hover);
+  white-space: nowrap;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions .accounts-button {
+  min-height: 40px;
+  white-space: nowrap;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.55fr) minmax(180px, .72fr) minmax(180px, .72fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-search-slot,
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-select-field,
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters > .accounts-button {
+  min-width: 0;
+  width: 100%;
+}
+html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters > .accounts-button {
+  padding-inline: 18px;
+}
+@media (max-width: 1120px) and (min-width: 901px) {
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(175px, .72fr);
+  }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-search-slot { grid-column: 1 / -1; }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters > .accounts-button { grid-column: 2; }
+}
+@media (max-width: 900px) {
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-list-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-search-slot,
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-filters > .accounts-button { grid-column: 1; }
+}
+@media (max-width: 480px) {
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band { padding: 18px; border-radius: 22px; }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions { align-items: stretch; flex-direction: column; }
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-result-pill,
+  html[data-portal="platform"] .platform-accounts .koi-accounts-band .accounts-row-actions .accounts-button { width: 100%; justify-content: center; }
+}
 html[data-portal="platform"] .s2l-app-shell .platform-accounts .accounts-list-panel { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 html[data-portal="platform"] .s2l-app-shell .platform-accounts .accounts-table thead th { background: transparent; color: #4a4160; }
 html[data-portal="platform"] .s2l-app-shell .platform-accounts .accounts-table .accounts-button-danger { border: 1px solid var(--s2l-ui-danger-base); background: transparent; color: var(--s2l-ui-danger-base); box-shadow: none; }

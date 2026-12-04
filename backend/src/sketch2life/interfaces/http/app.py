@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -530,6 +531,24 @@ def create_app(
         openapi_tags=public_tags(TAG_DESCRIPTIONS),
         lifespan=main_lifespan if story_demo_enabled else None,
     )
+    cors_origins = storage_example_settings.parsed_cors_allowed_origins
+    if cors_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=[
+                "Authorization",
+                "Cache-Control",
+                "Content-Type",
+                "Idempotency-Key",
+                "If-Match",
+                "X-Request-ID",
+            ],
+            expose_headers=["ETag", "Retry-After", "X-Request-ID"],
+            max_age=600,
+        )
     if story_demo_enabled:
         application.description += (
             "\n\nStoryRun-lite routes are an unauthenticated, loopback-only synthetic demo; "

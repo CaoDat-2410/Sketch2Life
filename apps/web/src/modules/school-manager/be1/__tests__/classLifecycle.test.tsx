@@ -1,5 +1,6 @@
 // Goal v3 Phase B (T-7a/T-7b): A07 paging and state filter, class suspend/archive with class revision.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as awaitBackendApi from "../../../../shared/api/backendApi";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AdminBe1Error } from "../services/be1Client";
@@ -9,6 +10,7 @@ import { allowedClassCommands, classService, classStateOutcomeMessage, type Be1C
 beforeEach(() => {
   vi.stubEnv("VITE_BE1_BASE_URL", "https://api.example.test");
   vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-test");
+  vi.spyOn(awaitBackendApi, "configuredOrganizationId").mockReturnValue("org-test");
 });
 
 afterEach(() => {

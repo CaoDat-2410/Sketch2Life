@@ -597,9 +597,14 @@ def runtime_settings(svc=Depends(service)):
             "vnpay_checkout_enabled": vnpay_enabled,
             "vnpay_sandbox_enabled": settings.vnpay_sandbox_enabled,
             "monthly_auto_renew_enabled": False,
-            "billing_sandbox_enabled": settings.env in {"local", "test"}
+            "billing_sandbox_enabled": settings.env in {"local", "test", "staging"}
             and settings.billing_sandbox_enabled,
             "smtp_configured": bool(settings.smtp_host),
+            "email_configured": (
+                bool(settings.resend_api_key)
+                if settings.email_provider == "resend"
+                else bool(settings.smtp_host)
+            ),
             "preferences": svc.preferences(),
         }
 
