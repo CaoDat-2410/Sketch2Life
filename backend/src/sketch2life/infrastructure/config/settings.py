@@ -401,8 +401,8 @@ class Settings(BaseSettings):
             if not self.runpod_endpoint_id or self.runpod_api_key_file is None:
                 raise ValueError("production Runpod endpoint and key file are required")
 
-        if self.ai_provider == "modal_dev" and self.env not in {"local", "test"}:
-            raise ValueError("Modal dev inference is available only in local/test environments")
+        if self.ai_provider == "modal_dev" and self.env not in {"local", "test", "staging"}:
+            raise ValueError("Modal dev inference is not available in production")
 
         return self
 
