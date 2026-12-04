@@ -321,18 +321,20 @@ export function commandClient() {
     revision?: number,
     method = "POST",
     suppliedKey?: string,
+    options?: { timeoutMs: number },
   ) => {
     const signature = JSON.stringify([path, body, revision, method]);
     const key = suppliedKey ?? keys.get(signature) ?? createIdempotencyKey();
     keys.set(signature, key);
-    const result = await backendRequest<T>(ADMIN + path, {
+    const init = {
       method,
       body: JSON.stringify(body),
       headers: {
         "Idempotency-Key": key,
         ...(revision === undefined ? {} : { "If-Match": `"${revision}"` }),
       },
-    });
+    };
+    const result = await (options ? backendRequest<T>(ADMIN + path, init, options) : backendRequest<T>(ADMIN + path, init));
     // A confirmed success completes this intent; another click is a new command.
     keys.delete(signature);
     return result;

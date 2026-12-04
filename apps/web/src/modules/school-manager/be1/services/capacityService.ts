@@ -1,4 +1,5 @@
 import { parseApiError } from "../../../../shared/api/errorEnvelope";
+import { PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS } from "../../../../shared/api/paymentTimeout";
 import { AdminBe1Error } from "./be1Client";
 import { authService } from "./authService";
 
@@ -233,7 +234,7 @@ export const capacityService = {
     };
   },
   purchaseAction: async (organizationId: string, invoiceId: string, action: "reconcile" | "cancel"): Promise<void> => {
-    const { data } = await requestCapacity<unknown>(organizationPath(organizationId) + "/purchases/" + encodeURIComponent(invoiceId) + "/" + action, { method: "POST" });
+    const { data } = await requestCapacity<unknown>(organizationPath(organizationId) + "/purchases/" + encodeURIComponent(invoiceId) + "/" + action, { method: "POST", signal: AbortSignal.timeout(PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS) });
     const v = record(data);
     if (v.invoice_id !== invoiceId || typeof v.state !== "string") throw new Error("Invalid purchase status");
   },

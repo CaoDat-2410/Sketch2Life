@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownToLine, ArrowUpRight, CreditCard, Gauge, RefreshCw, Users, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { createIdempotencyKey } from "../../../../shared/api/backendApi";
+import { PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS } from "../../../../shared/api/paymentTimeout";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { managerBusinessService, type Be1Organization } from "../services/managerBusinessService";
 import { AdminBe1Error, adminBe1Request } from "../services/be1Client";
@@ -360,7 +361,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
     try {
       const result = await adminBe1Request<{ invoice_id: string; state: string; reconciled: boolean }>(
         `${organizationPath}/invoices/${encodeURIComponent(invoiceId)}/reconcile`,
-        { method: "POST" },
+        { method: "POST", signal: AbortSignal.timeout(PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS) },
       );
       if (result.state === "PAID") {
         setInvoiceReconcileCooldown(invoiceId, null);
@@ -395,7 +396,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
     try {
       const result = await adminBe1Request<{ invoice_id: string; state: string; canceled: boolean; reconciled: boolean }>(
         `${organizationPath}/invoices/${encodeURIComponent(invoiceId)}/cancel`,
-        { method: "POST" },
+        { method: "POST", signal: AbortSignal.timeout(PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS) },
       );
       if (result.state === "PAID") {
         setInvoiceReconcileCooldown(invoiceId, null);
