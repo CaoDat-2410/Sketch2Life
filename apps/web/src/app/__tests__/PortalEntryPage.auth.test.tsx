@@ -31,6 +31,7 @@ describe('School Manager login auth API flow', () => {
   let accountRole: string
   let accountStatus: number
   let assignments: Array<{ role: string; class_id: string | null }>
+  let accountOrganizations: Array<{ organization_id: string; display_name: string; roles: string[] }> | undefined
   let authBridge: FirebaseAuthBridge
   let fetchMock: ReturnType<typeof vi.fn>
 
@@ -38,6 +39,7 @@ describe('School Manager login auth API flow', () => {
     accountRole = 'school_manager'
     accountStatus = 200
     assignments = [{ role: 'school_admin', class_id: null }]
+    accountOrganizations = undefined
     window.sessionStorage.clear()
     window.sketch2lifeConfig = {
       apiBaseUrl: 'https://api.example.test',
@@ -53,13 +55,18 @@ describe('School Manager login auth API flow', () => {
     fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const path = new URL(String(input)).pathname
       if (path === '/api/auth/v1/me') {
-        return jsonResponse({ role: accountRole, state: 'active', role_revision: 1 }, accountStatus)
+        return jsonResponse({
+          role: accountRole,
+          state: 'active',
+          role_revision: 1,
+          ...(accountOrganizations ? { scope: { organizations: accountOrganizations } } : {}),
+        }, accountStatus)
       }
-      if (path === '/api/be1/v1/organizations/org-manager-test/me') {
+      if (path === '/api/be1/v1/organizations/org-manager-test/me' || path === '/api/be1/v1/organizations/org-assigned-school/me') {
         return jsonResponse({
           contract: 'Be1AdultAssignmentsV1',
           subject: 'manager-test-subject',
-          organization_id: 'org-manager-test',
+          organization_id: path.includes('org-assigned-school') ? 'org-assigned-school' : 'org-manager-test',
           assignments,
         })
       }
@@ -129,6 +136,24 @@ describe('School Manager login auth API flow', () => {
     submitManagerCredentials()
 
     expect(await screen.findByText('Manager classes')).toBeTruthy()
+  })
+
+  it('uses the assigned school from the account scope instead of the fixed env organization', async () => {
+    accountOrganizations = [{ organization_id: 'org-assigned-school', display_name: 'Assigned School', roles: ['school_admin'] }]
+    window.sketch2lifeConfig = {
+      apiBaseUrl: 'https://api.example.test',
+      organizationId: 'org-manager-test',
+    }
+    renderLogin()
+    submitManagerCredentials()
+
+    expect(await screen.findByText('Manager portal')).toBeTruthy()
+    expect(window.sessionStorage.getItem('s2l-selected-organization-id')).toBe('org-assigned-school')
+    expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/api/auth/v1/me',
+      '/api/be1/v1/organizations/org-assigned-school/me',
+      '/api/auth/v1/me',
+    ])
   })
 
   it('rejects a non-Manager backend role and signs Firebase back out', async () => {
