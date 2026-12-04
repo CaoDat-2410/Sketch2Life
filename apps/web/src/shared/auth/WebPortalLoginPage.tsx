@@ -198,7 +198,7 @@ export function WebPortalLoginPage({
   return (
     <main className="s2l-login-shell s2l-login-v9">
       <div className="s2l-login-card">
-        <section className="s2l-login-intro">
+        <section className="s2l-login-intro" data-portal-role={portalRole}>
           <div className="s2l-login-message">
             <p className="s2l-login-eyebrow">{portal.code}</p>
             <h1>{portal.heading}</h1>
