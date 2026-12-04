@@ -1,6 +1,6 @@
 import { ModalPortal } from "../../../../shared/ui/ModalPortal";
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, Users } from "lucide-react";
+import { RefreshCw, Users, School, ClipboardCheck } from "lucide-react";
 import { createIdempotencyKey } from "../../../../shared/api/backendApi";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { Alert, EmptyState, FormField, Select, StatCard, StatusBadge, type StatusTone } from "../../../../shared/ui";
@@ -428,7 +428,7 @@ export function RosterConsentPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Danh sách lớp & đồng ý"
-        description="Hiển thị sĩ số, mã tham chiếu ẩn danh và trạng thái xác nhận tối thiểu theo lớp; không đọc nội dung hồ sơ."
+        description="Theo dõi sĩ số, xếp lớp và sự đồng ý của phụ huynh."
         action={
           <button
             type="button"
@@ -492,7 +492,7 @@ export function RosterConsentPage() {
         ) : classState === "error" ? (
           <Alert role="status" tone="warning">Không thể chọn lớp khi chưa tải được danh sách lớp.</Alert>
         ) : classes.length === 0 ? (
-          <EmptyState title="Trường chưa có lớp nào được cấp quyền. Sĩ số và xác nhận chỉ tải sau khi chọn một lớp." />
+          <EmptyState illustration={<School size={24} strokeWidth={1.6} />} title="Chưa có lớp nào được cấp quyền." />
         ) : (
           <div className="cozy-form-grid">
             <FormField
@@ -538,7 +538,7 @@ export function RosterConsentPage() {
             </div>
           </div>
           <p className="manager-business-subtle">
-            Tên và tuổi bị ẩn khỏi Quản lý trường theo thiết kế. Danh sách này chỉ có mã tham chiếu ẩn danh; không hiển thị ảnh, video, mục đích đồng ý, nhu cầu hỗ trợ hoặc nguồn dữ liệu.
+            Hồ sơ được hiển thị bằng mã ẩn danh để bảo vệ thông tin trẻ.
           </p>
           {selectedClass && selectedClass.state !== "active" && (
             <Alert role="status" tone="warning">Lớp nguồn đang tạm ngưng hoặc đã lưu trữ; không thể chuyển hồ sơ.</Alert>
@@ -571,7 +571,7 @@ export function RosterConsentPage() {
           ) : profileRefsState === "error" ? (
             <Alert role="alert" tone="danger">{profileRefsError}</Alert>
           ) : profileRefsState === "loaded" && profileRefs.length === 0 ? (
-            <EmptyState title="Chưa có mã hồ sơ nào để chuyển trong lớp này." />
+            <EmptyState illustration={<Users size={24} strokeWidth={1.6} />} title="Chưa có mã hồ sơ nào để chuyển trong lớp này." />
           ) : profileRefsState === "loaded" ? (
             <div className="manager-business-table-wrap">
               <table className="manager-business-table">
@@ -663,7 +663,7 @@ export function RosterConsentPage() {
             ) : consentState === "error" ? (
               <Alert role="alert" tone="danger">{consentError}</Alert>
             ) : consentState === "loaded" && consents.length === 0 ? (
-              <EmptyState title="Chưa có bản ghi đồng ý cho lớp này." />
+              <EmptyState illustration={<ClipboardCheck size={24} strokeWidth={1.6} />} title="Chưa có bản ghi đồng ý cho lớp này." />
             ) : consentState === "loaded" ? (
               <div className="manager-business-table-wrap">
                 <table className="manager-business-table">

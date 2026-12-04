@@ -39,7 +39,7 @@ describe("Teacher candidates", () => {
     expect(screen.getByRole("option", { name: "Giáo viên chưa có tên hiển thị (1)" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Giáo viên chưa có tên hiển thị (2)" })).toBeTruthy();
     expect(screen.queryByText(/private-ref/)).toBeNull();
-    expect(await screen.findByText("Hiển thị tên và email đã được che (nếu có); không hiển thị mã định danh đăng nhập.")).toBeTruthy();
+    expect(await screen.findByText("Chỉ giáo viên đã kích hoạt trong trường mới có thể được phân công.")).toBeTruthy();
   });
 
   it("asks with the class and does not offer the current Teacher as a new one", async () => {
@@ -53,6 +53,7 @@ describe("Teacher candidates", () => {
     render(<TeacherAssignmentCard selectedClass={assigned} onAssigned={() => undefined} />);
     await vi.waitFor(() => expect(list).toHaveBeenCalledWith(undefined, "class-1"));
     expect(await screen.findByText("o***@school.test", { selector: "option" })).toBeTruthy();
-    expect(screen.queryByText("n***@school.test")).toBeNull();
+    expect(screen.queryByText("n***@school.test", { selector: "option" })).toBeNull();
+    expect(screen.getByText("n***@school.test", { selector: "strong" })).toBeTruthy();
   });
 });

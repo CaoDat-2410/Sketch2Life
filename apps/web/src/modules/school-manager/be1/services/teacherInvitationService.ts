@@ -83,7 +83,7 @@ export function teacherInvitationOutcomeMessage(cause: unknown): TeacherInvitati
     }
     if (cause.status === 409 && cause.code === "ACCOUNT_SETUP_UNAVAILABLE") {
       return {
-        message: "Không thể mời email này với trạng thái tài khoản hiện tại. Nhờ quản trị viên kiểm tra tài khoản và phân công; hoặc sử dụng email khác. Nếu đã có lời mời chờ xác minh, hãy dùng chức năng gửi lại lời mời.",
+        message: "Không thể mời giáo viên bằng email này. Hãy dùng email khác hoặc liên hệ quản trị viên.",
         keepIdempotencyKey: false,
       };
     }

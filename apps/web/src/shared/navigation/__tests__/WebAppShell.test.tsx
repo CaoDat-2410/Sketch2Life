@@ -131,7 +131,7 @@ describe("cozy role shell", () => {
     expect(screen.getByRole("link", { name: "Giáo án" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("keeps account actions in the sidebar for teacher and manager, and in the Admin menu", () => {
+  it("keeps teacher actions in the sidebar and manager/admin actions in the top menu", () => {
     const teacher = renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace");
     expect(screen.queryByText("Nội dung dành cho giáo viên")).toBeNull();
     expect(screen.queryByText("Quyền được kiểm tra theo phiên")).toBeNull();
@@ -146,7 +146,10 @@ describe("cozy role shell", () => {
     expect(screen.queryByText("Quyền được kiểm tra theo phiên")).toBeNull();
     expect(document.querySelector(".s2l-mode-chip")).toBeNull();
     expect(document.querySelector(".s2l-brand-wordmark")?.textContent).toBe("Sketch2LifeQuản lý trường");
-    expect(document.querySelector(".s2l-session-status")?.textContent).toBe("Phiên đang hoạt động");
+    expect(document.querySelector(".s2l-sidebar-bottom")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mở tài khoản quản lý trường"));
+    expect(document.querySelector(".s2l-account-session")?.textContent).toBe("Phiên đang hoạt động");
+    expect(screen.getByRole("link", { name: "Thông tin tài khoản" }).getAttribute("href")).toBe("/school/account");
     expect(screen.getByRole("button", { name: "Đổi mật khẩu" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
     manager.unmount();
@@ -192,6 +195,8 @@ describe("cozy role shell", () => {
     teacher.unmount();
 
     const manager = renderRoleShell("Quản lý trường", SCHOOL_MANAGER_NAVIGATION, "manager", "/school/account");
+    expect(document.querySelector('.s2l-sidebar a[href="/school/account"]')).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mở tài khoản quản lý trường"));
     expect(screen.getByRole("link", { name: "Thông tin tài khoản" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Cài đặt" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Cài đặt tài khoản" })).toBeNull();

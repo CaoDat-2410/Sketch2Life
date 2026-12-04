@@ -1,0 +1,33 @@
+html[data-portal="school-be1"] .s2l-empty-state > span[aria-hidden="true"] {
+  background: #eee4fc;
+  color: #6934ac;
+  border-radius: 14px;
+}
+html[data-portal="school-be1"] .s2l-topbar-account > summary {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 48px;
+  padding: 6px 14px 6px 6px; border: 1px solid #e2d5f2; border-radius: 999px;
+  background: #fff; color: #29164b; font-size: .9rem; font-weight: 650;
+}
+html[data-portal="school-be1"] .s2l-topbar-account .s2l-topbar-popover {
+  width: min(310px, calc(100vw - 24px)); min-width: 0; padding: 8px;
+  border: 1px solid #e2d5f2; border-radius: 16px; background: #fff;
+  box-shadow: 0 14px 36px rgb(57 30 94 / 12%);
+}
+html[data-portal="school-be1"] .s2l-topbar-account-info { padding: 12px; border-bottom: 1px solid #e9e0f3; }
+html[data-portal="school-be1"] .s2l-account-menu-action {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px;
+  padding: 10px 12px; border: 0; border-radius: 10px; background: transparent;
+  color: #29164b; font: inherit; font-size: .875rem; font-weight: 600;
+  text-align: left; text-decoration: none; cursor: pointer;
+}
+html[data-portal="school-be1"] .s2l-account-menu-action:hover { background: #f4edfc; }
+html[data-portal="school-be1"] .s2l-account-menu-action svg { flex-shrink: 0; color: #7040ac; }
+html[data-portal="school-be1"] .s2l-account-session { display: flex; align-items: center; gap: 9px; padding: 12px; color: #52614f; font-size: .8rem; }
+html[data-portal="school-be1"] .s2l-account-session > span { width: 8px; height: 8px; border-radius: 50%; background: #6ca575; }
+html[data-portal="school-be1"] .s2l-account-logout { color: #8b3434; }
+html[data-portal="school-be1"] .s2l-topbar-account summary:focus-visible,
+html[data-portal="school-be1"] .s2l-account-menu-action:focus-visible { outline: 2px solid #8650c6; outline-offset: 2px; }
+@media (max-width: 600px) {
+  html[data-portal="school-be1"] .s2l-topbar-account-name { display: none; }
+  html[data-portal="school-be1"] .s2l-topbar-account > summary { min-height: 40px; padding: 4px 8px 4px 4px; }
+}

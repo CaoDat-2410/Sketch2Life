@@ -47,7 +47,7 @@ function saveSessionInvitation(
     .slice(0, MAX_SESSION_INVITATIONS);
 }
 
-export function TeacherInvitationsPanel() {
+export function TeacherInvitationsPanel({ onInvited }: { onInvited?: () => void } = {}) {
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,6 +81,7 @@ export function TeacherInvitationsPanel() {
       setEmail("");
       setEmailTouched(false);
       const invitation = successInvitation(response, submittedEmail);
+      onInvited?.();
       setSentInvitations((current) => saveSessionInvitation(current, invitation));
       setNotice({
         tone: "success",

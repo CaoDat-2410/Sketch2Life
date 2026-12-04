@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { FeedbackPage } from "../pages/FeedbackPage";
 import { TeacherAssignmentsPage } from "../pages/TeacherAssignmentsPage";
 import { managerBusinessService } from "../services/managerBusinessService";
@@ -135,7 +136,7 @@ describe("Manager feedback", () => {
 
 it("lists class status and assignment status without exposing candidate identifiers", async () => {
   vi.spyOn(classService, "listClasses").mockResolvedValue([{ class_id: "c1", display_name: "Lớp Lá", state: "suspended", has_active_teacher: false }]);
-  render(<TeacherAssignmentsPage />);
+  render(<MemoryRouter><TeacherAssignmentsPage /></MemoryRouter>);
   const list = await screen.findByRole("list", { name: "Danh sách lớp và trạng thái phân công" });
   const row = list.querySelector("li");
   if (!row) throw new Error("Expected the class list to contain a row.");
@@ -147,7 +148,7 @@ it("lists class status and assignment status without exposing candidate identifi
 
 it("offers a retry when the class list fails", async () => {
   vi.spyOn(classService, "listClasses").mockRejectedValueOnce(new Error("private")).mockResolvedValueOnce([]);
-  render(<TeacherAssignmentsPage />);
+  render(<MemoryRouter><TeacherAssignmentsPage /></MemoryRouter>);
   expect(await screen.findByText("Không tải được danh sách lớp.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
   expect(await screen.findByText("Chưa có lớp nào trong trường.")).toBeTruthy();

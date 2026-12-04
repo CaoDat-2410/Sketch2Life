@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  ContactRound,
   CreditCard,
   DatabaseBackup,
   Eye,
@@ -109,6 +110,7 @@ export const SCHOOL_MANAGER_NAVIGATION: PortalNavigationGroup[] = [
       { href: "/school", label: "Tổng quan", icon: LayoutDashboard, state: "available" },
       { href: "/school/classes", label: "Lớp học", icon: School, state: "available" },
       { href: "/school/teachers", label: "Hồ sơ & đồng ý", icon: ClipboardCheck, state: "available" },
+      { href: "/school/teacher-directory", label: "Giáo viên", icon: ContactRound, state: "available" },
       { href: "/school/teacher-assignments", label: "Phân công giáo viên", icon: GraduationCap, state: "available" },
       { href: "/school/parent-groups", label: "Nhóm phụ huynh", icon: Users, state: "available" },
       { href: "/school/data-requests", label: "Yêu cầu dữ liệu", icon: FileClock, state: "available" },
@@ -241,12 +243,14 @@ export function WebAppShell({
   const [passwordBusy, setPasswordBusy] = useState(false);
   const isPlatformAdmin = portal === "platform";
   const isSchoolManager = portal === "manager";
+  const hasAccountMenu = isPlatformAdmin || isSchoolManager;
   const [account, setAccount] = useState({ displayName: "", email: "" });
   useEffect(() => {
-    if (!isPlatformAdmin) return;
+    if (!hasAccountMenu) return;
     return authService.observe((user) => setAccount({ displayName: user?.displayName ?? "", email: user?.email ?? "" }));
-  }, [isPlatformAdmin]);
-  const accountDisplayName = account.displayName || "Quản trị viên";
+  }, [hasAccountMenu]);
+  const accountRoleName = isSchoolManager ? "Quản lý trường" : "Quản trị viên";
+  const accountDisplayName = account.displayName || accountRoleName;
   const activeGroup = navigation.find((group) =>
     group.items.some((item) => navigationMatches(item.href, location.pathname, location.search, item.matchPrefix)),
   )?.label ?? navigation[0]?.label;
@@ -343,7 +347,7 @@ export function WebAppShell({
           <button type="button" className="s2l-close-menu" aria-label="Đóng điều hướng" onClick={closeMenu}><X size={19} /></button>
         </div>
         <nav className="s2l-nav" aria-label={"Điều hướng " + roleLabel}>
-          {navigation.map((group, groupIndex) => {
+          {navigation.map((group) => isSchoolManager ? { ...group, items: group.items.filter((item) => item.href !== "/school/account") } : group).filter((group) => group.items.length > 0).map((group, groupIndex) => {
             const groupId = `s2l-nav-group-${groupIndex}`;
             const preference = expandedGroups[group.label];
             const defaultOpen = group.label === "Quản lý" || group.label === "Nội dung"
@@ -408,7 +412,7 @@ export function WebAppShell({
             </section>
           );})}
         </nav>
-        {!isPlatformAdmin && <div className="s2l-sidebar-bottom">
+        {!hasAccountMenu && <div className="s2l-sidebar-bottom">
           {modeLabel && <div className="s2l-session-status"><span aria-hidden="true" /><div><strong>{modeLabel}</strong></div></div>}
           <button className="s2l-password-button" type="button" onClick={() => { setPasswordMessage(""); setPasswordDialogOpen(true); }}><KeyRound size={17} aria-hidden="true" />Đổi mật khẩu</button>
           <button className="s2l-logout-button" type="button" onClick={logout}><LogOut size={17} aria-hidden="true" />Đăng xuất</button>
@@ -428,29 +432,24 @@ export function WebAppShell({
             </nav>
           </div>
           <div className="s2l-topbar-tools">
-            {isPlatformAdmin ? <details className="s2l-topbar-account" ref={topAccountDetails}>
-              <summary aria-label="Mở tài khoản quản trị viên">
-                <span className="s2l-account-avatar" aria-hidden="true">PA</span>
-                <span className="s2l-topbar-account-name">{accountDisplayName}</span>
+            {hasAccountMenu ? <details className="s2l-topbar-account" ref={topAccountDetails}>
+              <summary aria-label={isSchoolManager ? "Mở tài khoản quản lý trường" : "Mở tài khoản quản trị viên"}>
+                <span className="s2l-account-avatar" aria-hidden="true">{isSchoolManager ? "QL" : "PA"}</span>
+                <span className="s2l-topbar-account-name">{isSchoolManager ? accountRoleName : accountDisplayName}</span>
                 <ChevronDown size={15} aria-hidden="true" />
               </summary>
               <div className="s2l-account-popover s2l-topbar-popover">
                 <div className="s2l-topbar-account-info">
                   <strong>{accountDisplayName}</strong>
                   <span>{account.email || "Tài khoản của tôi"}</span>
-                  {accountDisplayName !== "Quản trị viên" && <span>Quản trị viên</span>}
+                  {accountDisplayName !== accountRoleName && <span>{accountRoleName}</span>}
                 </div>
                 {modeLabel && <div className="s2l-account-session"><span aria-hidden="true" />{modeLabel}</div>}
+                {isSchoolManager && <Link className="s2l-account-menu-action" to="/school/account" aria-current={location.pathname === "/school/account" ? "page" : undefined} onClick={() => { if (topAccountDetails.current) topAccountDetails.current.open = false; }}><UserRound size={17} aria-hidden="true" />Thông tin tài khoản</Link>}
                 <button type="button" className="s2l-account-menu-action" onClick={() => { if (topAccountDetails.current) topAccountDetails.current.open = false; setPasswordMessage(""); setPasswordDialogOpen(true); }}><KeyRound size={17} aria-hidden="true" />Đổi mật khẩu</button>
                 <button type="button" className="s2l-account-menu-action s2l-account-logout" onClick={() => { if (topAccountDetails.current) topAccountDetails.current.open = false; logout(); }}><LogOut size={17} aria-hidden="true" />Đăng xuất</button>
               </div>
-            </details> : isSchoolManager ? (
-              <span className="s2l-account-indicator" role="group" aria-label="Vai trò hiện tại: Quản lý trường">
-                <span className="s2l-account-avatar" aria-hidden="true">QL</span>
-                <span>Quản lý trường</span>
-                <ShieldCheck size={16} aria-hidden="true" />
-              </span>
-            ) : (
+            </details> : (
               <button type="button" className="s2l-account-button" onClick={() => navigate("/teacher/t11-profile")}>
                 <span className="s2l-account-avatar" aria-hidden="true">GV</span>
                 <span>{roleLabel}</span><ArrowUpRight size={15} aria-hidden="true" />

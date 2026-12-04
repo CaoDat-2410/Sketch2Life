@@ -106,7 +106,7 @@ describe("TeacherInvitationsPanel", () => {
     enterEmail("mai@example.com");
     submitInvite();
 
-    expect(await screen.findByText(/Không thể mời email này với trạng thái tài khoản hiện tại/)).toBeTruthy();
+    expect(await screen.findByText("Không thể mời giáo viên bằng email này. Hãy dùng email khác hoặc liên hệ quản trị viên.")).toBeTruthy();
     expect(screen.queryByText(/already exists|account exists/i)).toBeNull();
   });
 

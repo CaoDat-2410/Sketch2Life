@@ -120,7 +120,7 @@ describe("School Manager SRS-compatible business pages", () => {
     expect(disclosure?.querySelector("summary")?.contains(longRef)).toBe(true);
     expect(disclosure?.textContent).toContain(reference);
     expect(screen.getByText(shortReference).closest("details")).toBeNull();
-    expect(screen.getByText(/Tên và tuổi bị ẩn khỏi Quản lý trường theo thiết kế/)).toBeTruthy();
+    expect(screen.getByText("Hồ sơ được hiển thị bằng mã ẩn danh để bảo vệ thông tin trẻ.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("display_name");
     expect(document.body.textContent).not.toContain("age_months");
     fireEvent.click(screen.getByRole("combobox", { name: "Lớp đích" }));
@@ -646,7 +646,7 @@ describe("Parent group memberships", () => {
     render(<MemoryRouter><ParentGroupsPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: /Nhóm Lá/ }));
     const input = await screen.findByLabelText("Mã tài khoản phụ huynh") as HTMLTextAreaElement;
-    expect(screen.getByText("Không tra cứu bằng email. Nhập một mã mỗi dòng; dấu phẩy, chấm phẩy hoặc khoảng trắng cũng được tính là dấu ngăn cách.")).toBeTruthy();
+    expect(screen.getByText("Nhập mã tài khoản phụ huynh, mỗi mã một dòng. Không dùng email.")).toBeTruthy();
     fireEvent.change(input, { target: { value: "parent:opaque-ref" } });
     fireEvent.click(screen.getByRole("button", { name: "Mời phụ huynh" }));
 

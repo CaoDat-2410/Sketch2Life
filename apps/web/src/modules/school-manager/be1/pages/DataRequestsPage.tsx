@@ -169,7 +169,7 @@ export function DataRequestsPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Yêu cầu dữ liệu"
-        description="Tạo yêu cầu xuất hoặc xóa dữ liệu trong phạm vi nhà trường, rồi kiểm tra trạng thái bằng mã yêu cầu."
+        description="Yêu cầu xuất, xóa dữ liệu và theo dõi tiến trình xử lý."
       />
 
       <div className="manager-data-requests-layout">
@@ -264,7 +264,7 @@ export function DataRequestsPage() {
               </div>
               <span className="manager-business-chip">{createdRequestIds.length}</span>
             </div>
-            <p className="manager-business-subtle">Mã chỉ được lưu trong phiên trình duyệt này. Hãy lưu lại mã nếu bạn cần tra cứu sau.</p>
+            <p className="manager-business-subtle">Lưu lại mã yêu cầu để tra cứu sau.</p>
             {createdRequestIds.length === 0 ? (
               <p className="manager-data-request-empty">Chưa có mã yêu cầu nào trong phiên này.</p>
             ) : (

@@ -12,6 +12,7 @@ import {
 } from "../services/classService";
 import { AdminBe1Error } from "../services/be1Client";
 import { Alert, Button, ConfirmDialog, EmptyState, FormField, Select } from "../../../../shared/ui";
+import { GraduationCap } from "lucide-react";
 
 const CANDIDATE_ERROR = "Không tải được danh sách Giáo viên của tổ chức.";
 const DEFAULT_TRANSFER_POLL_INTERVAL_MS = 2_000;
@@ -407,7 +408,7 @@ export function TeacherAssignmentCard({
   } else if (selectedClass.has_active_teacher !== true && selectedClass.has_active_teacher !== false) {
     body = <Alert role="status" tone="warning">Chưa xác định được trạng thái giáo viên phụ trách; hãy tải lại danh sách lớp.</Alert>;
   } else if (candidatesLoaded && !loading && !error && candidates.length === 0 && !isReassignment) {
-    body = <EmptyState title="Chưa có Giáo viên nào của tổ chức đủ điều kiện." />;
+    body = <EmptyState illustration={<GraduationCap size={24} strokeWidth={1.6} />} title="Chưa có Giáo viên nào của tổ chức đủ điều kiện." />;
   } else {
     body = (
       <div className="cozy-form-stack">
@@ -418,7 +419,7 @@ export function TeacherAssignmentCard({
           </div>
         )}
         {isReassignment && candidatesLoaded && !loading && !error && candidates.every((item) => item.is_current) && !nextCursor
-          ? <EmptyState title="Chưa có Giáo viên nào khác của tổ chức đủ điều kiện." />
+          ? <EmptyState illustration={<GraduationCap size={24} strokeWidth={1.6} />} title="Chưa có Giáo viên nào khác của tổ chức đủ điều kiện." />
           : (
             <form className="cozy-form-stack" onSubmit={(event) => { void handleAssignmentSubmit(event); }}>
               <div className="cozy-form-grid">
@@ -441,11 +442,12 @@ export function TeacherAssignmentCard({
                   <Button type="submit" variant="primary" loading={busy} disabled={busy || loading || !candidateRef || Boolean(activePendingAction)}>
                     {isReassignment ? "Đổi giáo viên phụ trách" : "Phân công"}
                   </Button>
+                  {isReassignment && <Button type="button" variant="secondary" onClick={requestOffboard} disabled={busy || Boolean(activePendingAction)}>Gỡ giáo viên phụ trách</Button>}
                 </div>
               </div>
             </form>
           )}
-        {isReassignment && (
+        {isReassignment && candidatesLoaded && !loading && !error && candidates.every((item) => item.is_current) && !nextCursor && (
           <div className="cozy-form-actions manager-teacher-assignment-remove" style={{ marginTop: 0 }}>
             <Button type="button" variant="secondary" onClick={requestOffboard} disabled={busy || Boolean(activePendingAction)} loading={busy}>
               Gỡ giáo viên phụ trách
@@ -461,6 +463,7 @@ export function TeacherAssignmentCard({
       <div className="cozy-form-stack">
         <p className="manager-business-eyebrow" style={{ margin: 0 }}>{isReassignment ? "Quản lý phân công" : "Phân công lần đầu"}</p>
         <h2 id="teacher-assignment-title" style={{ margin: 0 }}>Giáo viên phụ trách</h2>
+        {isReassignment && candidates.some((item) => item.is_current) && <div className="assignment-current-teacher"><span>Đang phụ trách</span><strong>{teacherCandidateLabels(candidates.filter((item) => item.is_current)).join(", ")}</strong></div>}
         {transfer && transferStatus && TERMINAL_TRANSFER_STATES.has(transferStatus.state) && (
           <Alert role="status" tone={transferTone}>
             <p>{assignmentTransferStateLabel(transferStatus.state)}</p>
@@ -469,7 +472,7 @@ export function TeacherAssignmentCard({
         )}
         {body}
         {notice && <Alert role="status" tone="success">{notice}</Alert>}
-        <p className="manager-business-subtle" style={{ margin: 0 }}>Hiển thị tên và email đã được che (nếu có); không hiển thị mã định danh đăng nhập.</p>
+        <p className="manager-business-subtle assignment-field-note" style={{ margin: 0 }}>Chỉ giáo viên đã kích hoạt trong trường mới có thể được phân công.</p>
       </div>
       <ConfirmDialog
         open={Boolean(activePendingAction)}

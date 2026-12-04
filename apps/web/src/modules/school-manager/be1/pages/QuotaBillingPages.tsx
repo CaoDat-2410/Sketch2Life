@@ -478,7 +478,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
                 void runCommand(`reclaim:${allocation.teacher_ref}:${amount}`, organizationPath + "/allocations/reclaim", { teacher_ref: allocation.teacher_ref, units: amount }, "POST", allocation.revision);
               }}>Thu hồi {number(Math.min(units, allocation.available_units))} lượt</button></td>
             </tr>)}</tbody></table></div>}
-            <p className="manager-quota-policy">Hạn mức chưa dùng tự trả về số dư trường khi giáo viên rời phân công; hạn mức đã dùng vẫn được tính vào mức sử dụng của trường.</p>
+            <p className="manager-quota-policy">Khi giáo viên rời trường, lượt chưa dùng tự trả về trường. Lượt đã dùng vẫn được ghi nhận.</p>
           </section>
         </> : <>
           {openPaymentInvoice && <section className="manager-quota-payment-hold" role="alert">
@@ -519,7 +519,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
                 {!hasPaymentActions && "—"}
               </div></td></tr>;
             })}</tbody></table></div>}
-            <p className="manager-quota-policy">Đóng trang thanh toán không tự hủy hóa đơn. Với VNPay, khi liên kết hết hạn, chọn “Hủy đơn hết hạn”; hệ thống xác minh với cổng trước khi cho tạo đơn mới.</p>
+            <p className="manager-quota-policy">Đóng trang thanh toán không hủy hóa đơn. Khi liên kết VNPay hết hạn, chọn “Hủy đơn hết hạn” để kiểm tra và hủy.</p>
           </section>
         </>}
       </>}

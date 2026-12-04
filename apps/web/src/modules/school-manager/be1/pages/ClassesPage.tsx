@@ -167,7 +167,7 @@ export function ClassesPage() {
       <section className="manager-business-card cozy-form-card cozy-form-card--wide manager-business-create-class" aria-labelledby="create-class-heading">
         <div>
           <h2 id="create-class-heading">Tạo lớp</h2>
-          <p className="manager-business-subtle">Nhập tên lớp. Nếu kết quả gửi chưa rõ, hãy gửi lại cùng yêu cầu để tránh tạo trùng.</p>
+          <p className="manager-business-subtle">Tên lớp tối đa 200 ký tự.</p>
         </div>
         <form className="cozy-form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void createClass(); }}>
           {capacityReached && <Alert role="alert" tone="danger">
