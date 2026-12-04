@@ -26,7 +26,7 @@ from sketch2life.infrastructure.platform_admin.pagination import (
 
 class SandboxBillingService:
     def __init__(self, db, actor, settings, clock=lambda: datetime.now(UTC)):
-        if settings.env not in {"local", "test"} or not settings.billing_sandbox_enabled:
+        if settings.env not in {"local", "test", "staging"} or not settings.billing_sandbox_enabled:
             raise AdminError("BILLING_SANDBOX_DISABLED", 403)
         self.db, self.actor, self.clock = db, actor, clock
 
