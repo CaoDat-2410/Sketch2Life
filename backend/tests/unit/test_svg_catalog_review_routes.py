@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from io import BytesIO
+from pathlib import Path
 from typing import Any, BinaryIO
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, insert, select
@@ -19,6 +22,8 @@ from sqlalchemy.pool import StaticPool
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.application.ports.object_storage import StoredObject
 from sketch2life.infrastructure.catalog.svg_assets import SqlSvgCatalogRepository
+from sketch2life.infrastructure.lesson_occurrences.presentations import LessonPresentationService
+from sketch2life.infrastructure.lesson_occurrences.scope import LessonOccurrenceError
 from sketch2life.infrastructure.persistence.be1_models import (
     AdultIdentityModel,
     OrganizationAssignmentModel,
@@ -35,6 +40,7 @@ from sketch2life.infrastructure.persistence.svg_catalog_tables import (
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
 from sketch2life.interfaces.http.routers.svg_catalog import router
 
+BACKEND = Path(__file__).resolve().parents[2]
 ORG_ID = "review-org"
 OTHER_ORG_ID = "other-org"
 TEACHER = "teacher-reviewer"
@@ -43,6 +49,7 @@ ADMIN = "platform-admin"
 VIEWER_ADMIN = "viewer-admin"
 CONTENT_ADMIN = "content-admin"
 PARENT = "parent-user"
+OUTSIDER = "teacher-outsider"
 ISSUER = "test-issuer"
 SOURCE_HASH = "a" * 64
 GUIDE_HASH = "b" * 64
@@ -261,6 +268,7 @@ def svg_review_api():
                         (VIEWER_ADMIN, "platform_admin"),
                         (CONTENT_ADMIN, "platform_admin"),
                         (PARENT, "parent"),
+                        (OUTSIDER, "teacher"),
                     )
                 ),
                 *(
@@ -288,6 +296,13 @@ def svg_review_api():
                     assignment_id="reviewer-other-org-assignment",
                     organization_id=OTHER_ORG_ID,
                     subject=TEACHER,
+                    role="teacher",
+                    active=True,
+                ),
+                OrganizationAssignmentModel(
+                    assignment_id="outsider-assignment",
+                    organization_id=OTHER_ORG_ID,
+                    subject=OUTSIDER,
                     role="teacher",
                     active=True,
                 ),
@@ -711,6 +726,8 @@ def test_submission_stays_inside_the_teachers_organization(svg_review_api: Any) 
     client, engine, principal = svg_review_api
     asset = _create(client, principal, "ORGANIZATION")
     platform = _create(client, principal, "PLATFORM")
+    _as(principal, CONTENT_ADMIN)
+    assert _decide(client, platform).status_code == 200
     _as(principal, TEACHER)
     outside = client.post(
         f"{BASE}/organizations/{OTHER_ORG_ID}/assets/{asset['catalog_entry_id']}/submissions",
@@ -736,7 +753,7 @@ def test_submission_stays_inside_the_teachers_organization(svg_review_api: Any) 
 def test_teacher_list_pages_without_reading_drawings(svg_review_api: Any) -> None:
     client, _engine, principal = svg_review_api
     asset = _create(client, principal, "ORGANIZATION", guide=False)
-    _as(principal, TEACHER)
+    _as(principal, AUTHOR)
     client.app.state.lesson_library_storage.objects.clear()
 
     page = client.get(f"{BASE}/organizations/{ORG_ID}/assets", params={"limit": 2})
@@ -812,3 +829,260 @@ def test_earlier_two_step_approvals_still_count(svg_review_api: Any) -> None:
         found = repository.get_asset_for_platform(catalog_entry_id=asset["catalog_entry_id"])
     assert (found["review_state"], found["readiness"]) == ("APPROVED", "STROKE_READY")
     assert _parent_ids(client, principal) == [asset["catalog_entry_id"]]
+
+
+def _list(
+    client: TestClient,
+    principal: dict[str, Any],
+    subject: str,
+    organization_id: str = ORG_ID,
+    **params: Any,
+) -> dict[str, Any]:
+    _as(principal, subject)
+    response = client.get(
+        f"{BASE}/organizations/{organization_id}/assets", params={"limit": 100, **params}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _listed(page: dict[str, Any]) -> set[str]:
+    return {item["catalog_entry_id"] for item in page["items"]}
+
+
+def _teacher_path(asset: dict[str, Any], organization_id: str = ORG_ID) -> str:
+    return f"{BASE}/organizations/{organization_id}/assets/{asset['catalog_entry_id']}"
+
+
+def _approve(client: TestClient, principal: dict[str, Any], asset: dict[str, Any]) -> None:
+    _as(principal, CONTENT_ADMIN)
+    approved = _decide(client, asset)
+    assert approved.status_code == 200, approved.text
+
+
+def _school_drawing(
+    client: TestClient, principal: dict[str, Any], audience: str, *, approve: bool = True
+) -> dict[str, Any]:
+    asset = _create(client, principal, "ORGANIZATION")
+    _as(principal, AUTHOR)
+    submitted = client.post(
+        f"{_teacher_path(asset)}/submissions", json={**_hashes(asset), "audience": audience}
+    )
+    assert submitted.status_code == 200, submitted.text
+    if approve:
+        _approve(client, principal, asset)
+    return asset
+
+
+def _assert_hidden(
+    client: TestClient,
+    principal: dict[str, Any],
+    subject: str,
+    asset: dict[str, Any],
+    organization_id: str = ORG_ID,
+) -> None:
+    assert asset["catalog_entry_id"] not in _listed(
+        _list(client, principal, subject, organization_id)
+    )
+    path = _teacher_path(asset, organization_id)
+    hashes = _hashes(asset)
+    responses = (
+        client.get(path),
+        client.get(f"{path}/guide-revisions"),
+        client.post(f"{path}/submissions", json=hashes),
+        client.post(f"{path}/guide-revisions", json={"guide": _guide(asset)}),
+    )
+    assert [response.status_code for response in responses] == [404, 404, 404, 404]
+
+
+def test_unapproved_drawings_are_visible_to_their_author_only(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    own = _create(client, principal, "ORGANIZATION")
+    sample = _create(client, principal, "PLATFORM")
+
+    assert _listed(_list(client, principal, AUTHOR)) >= {own["catalog_entry_id"]}
+    assert sample["catalog_entry_id"] not in _listed(_list(client, principal, AUTHOR))
+    assert _list(client, principal, TEACHER) == {
+        "contract": "SvgCatalogPageV1",
+        "items": [],
+        "total": 0,
+    }
+    assert _list(client, principal, OUTSIDER, OTHER_ORG_ID)["total"] == 0
+    _assert_hidden(client, principal, TEACHER, own)
+    _assert_hidden(client, principal, TEACHER, sample)
+    _assert_hidden(client, principal, OUTSIDER, own, OTHER_ORG_ID)
+
+
+def test_the_author_sees_the_pending_and_rejected_outcome(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _school_drawing(client, principal, "PUBLIC", approve=False)
+    _as(principal, AUTHOR)
+    assert client.get(_teacher_path(asset)).json()["review_state"] == "PENDING_REVIEW"
+    _assert_hidden(client, principal, TEACHER, asset)
+    _assert_hidden(client, principal, OUTSIDER, asset, OTHER_ORG_ID)
+
+    _as(principal, CONTENT_ADMIN)
+    assert _decide(client, asset, "REJECT", reason="Net ve sai").status_code == 200
+
+    page = _list(client, principal, AUTHOR, review_state="REJECTED")
+    assert _listed(page) == {asset["catalog_entry_id"]}
+    assert page["items"][0]["review_reason"] == "Net ve sai"
+    assert client.get(_teacher_path(asset)).status_code == 200
+    _assert_hidden(client, principal, TEACHER, asset)
+
+
+def test_school_only_approval_stays_inside_the_school(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _school_drawing(client, principal, "ORGANIZATION")
+    platform = _create(client, principal, "PLATFORM")
+    _approve(client, principal, platform)
+
+    colleague = _list(client, principal, TEACHER)
+    assert _listed(colleague) == {asset["catalog_entry_id"], platform["catalog_entry_id"]}
+    assert colleague["total"] == 2
+    assert client.get(_teacher_path(asset)).json()["audience"] == "ORGANIZATION"
+    other = _list(client, principal, OUTSIDER, OTHER_ORG_ID)
+    assert _listed(other) == {platform["catalog_entry_id"]}
+    assert other["total"] == 1
+    _assert_hidden(client, principal, OUTSIDER, asset, OTHER_ORG_ID)
+
+
+def test_submission_audience_defaults_to_the_school_and_cannot_be_swapped(
+    svg_review_api: Any,
+) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "ORGANIZATION")
+    assert asset["audience"] is None
+    assert asset["owned_by_viewer"] is True
+
+    submitted = _submit(client, principal, asset)
+
+    assert submitted.json()["audience"] == "ORGANIZATION"
+    queue = _admin_entries(client, principal, review_state="PENDING_REVIEW")
+    assert queue[asset["catalog_entry_id"]]["audience"] == "ORGANIZATION"
+    _as(principal, AUTHOR)
+    path = f"{_teacher_path(asset)}/submissions"
+    swapped = client.post(path, json={**_hashes(asset), "audience": "PUBLIC"})
+    invalid = client.post(path, json={**_hashes(asset), "audience": "EVERYONE"})
+    assert swapped.json()["detail"]["code"] == "SVG_SUBMISSION_AUDIENCE_LOCKED"
+    assert invalid.status_code == 422
+    with Session(engine) as db:
+        rows = db.execute(select(SVG_CATALOG_SUBMISSIONS.c.audience)).scalars().all()
+    assert rows == ["ORGANIZATION"]
+
+
+def test_a_public_approved_drawing_is_read_only_for_other_schools(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _school_drawing(client, principal, "PUBLIC")
+    entry = asset["catalog_entry_id"]
+    admin = _admin_entries(client, principal)[entry]
+    assert admin["audience"] == "PUBLIC"
+    page = _list(client, principal, OUTSIDER, OTHER_ORG_ID)
+
+    assert _listed(page) == {entry} and page["total"] == 1
+    assert page["items"][0]["source_label"] == "Review School"
+    assert page["items"][0]["created_by"] == "other-school-author"
+    assert page["items"][0]["owned_by_viewer"] is False
+    own = _list(client, principal, AUTHOR)["items"][0]
+    assert own["owned_by_viewer"] is True
+    assert _list(client, principal, TEACHER)["items"][0]["owned_by_viewer"] is False
+    _as(principal, AUTHOR)
+    assert client.get(_teacher_path(asset)).json()["owned_by_viewer"] is True
+    _as(principal, OUTSIDER)
+    path = _teacher_path(asset, OTHER_ORG_ID)
+    detail = client.get(path).json()
+    assert detail["document"] is not None
+    assert detail["latest_guide"]["authored_by"] == "other-school-author"
+    revisions = client.get(f"{path}/guide-revisions").json()["items"]
+    assert [(item["review_state"], item["authored_by"]) for item in revisions] == [
+        ("APPROVED", "other-school-author")
+    ]
+    guide = client.post(f"{path}/guide-revisions", json={"guide": _guide(asset, "Mine")})
+    submission = client.post(f"{path}/submissions", json=_hashes(asset))
+    _as(principal, TEACHER)
+    colleague = client.post(
+        f"{_teacher_path(asset)}/guide-revisions", json={"guide": _guide(asset, "Mine")}
+    )
+    for response in (guide, submission, colleague):
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["code"] == "SVG_ASSET_READ_ONLY"
+    assert _parent_ids(client, principal) == []
+    with Session(engine) as db:
+        assert len(db.execute(select(SVG_CATALOG_GUIDE_REVISIONS)).all()) == 3
+
+
+def test_presentations_accept_another_schools_drawing_only_when_public_and_approved(
+    svg_review_api: Any,
+) -> None:
+    client, engine, principal = svg_review_api
+    public = _school_drawing(client, principal, "PUBLIC")
+    school_only = _school_drawing(client, principal, "ORGANIZATION")
+    pending = _school_drawing(client, principal, "PUBLIC", approve=False)
+
+    with Session(engine) as db:
+        service = object.__new__(LessonPresentationService)
+        service.db = db
+
+        def media(asset: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "catalog_entry_id": asset["catalog_entry_id"],
+                "canonical_sha256": asset["canonical_sha256"],
+            }
+
+        service._validate_catalog_svg_media(media(public), OTHER_ORG_ID)
+        service._validate_catalog_svg_media(media(school_only), ORG_ID)
+        for hidden in (school_only, pending):
+            with pytest.raises(LessonOccurrenceError) as refused:
+                service._validate_catalog_svg_media(media(hidden), OTHER_ORG_ID)
+            assert refused.value.code == "SVG_CATALOG_NOT_AVAILABLE"
+
+
+def test_another_teachers_unapproved_guide_stays_private(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    platform = _create(client, principal, "PLATFORM")
+    _approve(client, principal, platform)
+    path = _teacher_path(platform)
+    _as(principal, TEACHER)
+    saved = client.post(f"{path}/guide-revisions", json={"guide": _guide(platform, "Mine")})
+    assert saved.status_code == 201, saved.text
+
+    def states(subject: str) -> list[tuple[str, str]]:
+        _as(principal, subject)
+        items = client.get(f"{path}/guide-revisions", params={"limit": 1}).json()["items"]
+        return [(item["visibility_scope"], item["review_state"]) for item in items]
+
+    assert states(TEACHER) == [("ORGANIZATION", "PENDING")]
+    assert states(AUTHOR) == [("PLATFORM", "APPROVED")]
+
+
+def test_teacher_list_filters_before_paging(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    approved = []
+    for _ in range(3):
+        platform = _create(client, principal, "PLATFORM")
+        _approve(client, principal, platform)
+        approved.append(platform["catalog_entry_id"])
+        _create(client, principal, "PLATFORM")
+    public = _school_drawing(client, principal, "PUBLIC")
+    client.app.state.lesson_library_storage.objects.clear()
+
+    first = _list(client, principal, OUTSIDER, OTHER_ORG_ID, limit=2)
+    second = _list(client, principal, OUTSIDER, OTHER_ORG_ID, limit=2, offset=2)
+
+    assert first["total"] == second["total"] == 4
+    assert len(first["items"]) == len(second["items"]) == 2
+    assert _listed(first) | _listed(second) == {*approved, public["catalog_entry_id"]}
+    schools = _list(client, principal, OUTSIDER, OTHER_ORG_ID, source="ORGANIZATION")
+    assert _listed(schools) == {public["catalog_entry_id"]}
+    assert _list(client, principal, OUTSIDER, OTHER_ORG_ID, q="FOUR PATHS")["total"] == 4
+    assert _list(client, principal, OUTSIDER, OTHER_ORG_ID, q="shap")["total"] == 4
+    assert _list(client, principal, OUTSIDER, OTHER_ORG_ID, q="nothing%")["total"] == 0
+    pending = _list(client, principal, OUTSIDER, OTHER_ORG_ID, review_state="PENDING_REVIEW")
+    assert pending["total"] == 0
+
+
+def test_the_audience_migration_extends_the_deployed_submission_revision() -> None:
+    scripts = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
+    revision = scripts.get_revision("20261204_sv_0002")
+    assert revision.down_revision == "20261204_sv_0001"
+    assert "20261204_sv_0002" in scripts.get_heads()

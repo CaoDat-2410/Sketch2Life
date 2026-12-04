@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SvgThumbnail } from "../../../shared/components/SvgDrawing";
 import { ConfirmDialog } from "../../../shared/ui";
 import { AdminSelect } from "../components/AdminSelect";
-import { SvgCreatePanel, SvgItemWorkspace, SvgReadinessState, SvgState } from "../components/AdminSvgPanels";
+import { svgAudienceLabel, SvgCreatePanel, SvgItemWorkspace, SvgReadinessState, SvgState } from "../components/AdminSvgPanels";
 import { Button, CursorPager, Feedback, Heading, LoadBoundary, SearchForm, Table } from "../components/AdminUI";
 import { adminError, useAdminQuery } from "../components/adminHooks";
 import { read, type AdminSession } from "../services/adminService";
@@ -58,7 +58,7 @@ export function AdminSvgCatalogPage() {
 
       <aside className="pa-panel pa-padded pa-svg-catalog-note">
         <strong>Phạm vi quản trị</strong>
-        <p>Quản trị viên có quyền duyệt nội dung duyệt một lần cho mỗi mục và không tự duyệt mục của mình. Hình của trường chỉ dùng trong trường đó. Nạp SVG mẫu không tự duyệt nội dung.</p>
+        <p>Quản trị viên có quyền duyệt nội dung duyệt một lần cho mỗi mục và không tự duyệt mục của mình. Hình của trường chỉ dùng trong trường đó, trừ khi trường xin công khai và được duyệt. Nạp SVG mẫu không tự duyệt nội dung.</p>
       </aside>
 
       <SampleImportStatus state={sampleImport} />
@@ -141,10 +141,12 @@ function SvgCatalogList({ query, page, filters, canReview, onFilters, onSearch, 
     { title: "Tiêu đề", render: (item: SvgCatalogAssetResponseV1) => <button type="button" className="pa-svg-link" onClick={() => onOpen(item.catalog_entry_id)}>{item.title_vi}</button> },
     { title: "Chủ đề", render: (item: SvgCatalogAssetResponseV1) => <code>{item.topic_key}</code> },
     { title: "Nguồn", render: (item: SvgCatalogAssetResponseV1) => item.source_label },
+    { title: "Phạm vi chia sẻ", render: (item: SvgCatalogAssetResponseV1) => svgAudienceLabel(item) },
     { title: "Khả năng hướng dẫn", render: (item: SvgCatalogAssetResponseV1) => <SvgReadinessState asset={item} /> },
     { title: "Trạng thái duyệt", render: (item: SvgCatalogAssetResponseV1) => <SvgState value={item.review_state} /> },
   ];
   const filtered = Boolean(query || filters.reviewState || filters.source);
+  const publicCount = bulk.pending.filter((item) => item.visibility_scope === "ORGANIZATION" && item.audience === "PUBLIC").length;
 
   return (
     <section className="pa-panel pa-padded pa-svg-list" aria-label="Danh sách mục SVG">
@@ -196,7 +198,7 @@ function SvgCatalogList({ query, page, filters, canReview, onFilters, onSearch, 
         open={bulk.pending.length > 0}
         onOpenChange={(open) => { if (!open) bulk.cancel(); }}
         title={`Duyệt ${bulk.pending.length} mục SVG?`}
-        description="Mỗi mục được duyệt cùng hướng dẫn mới nhất và quyền nhóm nét. Hình dùng toàn nền tảng sẽ hiển thị cho phụ huynh."
+        description={`Mỗi mục được duyệt cùng hướng dẫn mới nhất và quyền nhóm nét. Hình dùng toàn nền tảng sẽ hiển thị cho phụ huynh. Số hình của trường sẽ công khai cho mọi trường: ${publicCount}.`}
         confirmLabel="Duyệt các mục này"
         onConfirm={bulk.confirm}
       />

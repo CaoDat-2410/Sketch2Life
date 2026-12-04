@@ -11,6 +11,8 @@ export type SvgAssetReviewState =
   | string;
 export type SvgGuideReviewState = "PENDING" | "APPROVED" | "REJECTED" | string;
 export type SvgVisibilityScope = "PLATFORM" | "ORGANIZATION";
+/** Who sees a school drawing once an administrator approves it. */
+export type SvgSubmissionAudience = "ORGANIZATION" | "PUBLIC";
 
 export interface SvgPathV1 {
   path_id: string;
@@ -45,11 +47,15 @@ export interface SvgCatalogAssetResponseV1 {
   organization_id: string | null;
   source_label: string;
   created_by: string;
+  /** True when the signed-in teacher created this school drawing. */
+  owned_by_viewer?: boolean;
   readiness: SvgReadiness;
   readiness_reasons: string[];
   structural_facts: Record<string, unknown>;
   review_state: SvgAssetReviewState;
   review_reason?: string | null;
+  /** Requested by the submission of the current revision. */
+  audience?: SvgSubmissionAudience | null;
   latest_guide_revision_id?: string | null;
   latest_guide_sha256?: string | null;
   document: SvgDocumentV1 | null;
@@ -124,6 +130,7 @@ export interface SvgSubmissionRequestV1 {
   contract: "SvgSubmissionRequestV1";
   source_sha256: string;
   guide_sha256: string | null;
+  audience?: SvgSubmissionAudience;
 }
 
 const NO_STORE = "private, no-store";
@@ -160,12 +167,23 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 
 export async function listSvgCatalogAssets(
   organizationId = configuredOrganizationId(),
-  options: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+  options: {
+    limit?: number;
+    offset?: number;
+    query?: string;
+    reviewState?: string;
+    source?: SvgVisibilityScope | "";
+    signal?: AbortSignal;
+  } = {},
 ): Promise<SvgCatalogAssetListV1> {
   const limit = options.limit ?? 50;
   validateLimit(limit);
-  const offset = options.offset ? "&offset=" + Math.max(0, Math.trunc(options.offset)) : "";
-  return get(organizationPath(organizationId) + "/assets?limit=" + limit + offset, options.signal);
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (options.offset) params.set("offset", String(Math.max(0, Math.trunc(options.offset))));
+  if (options.query?.trim()) params.set("q", options.query.trim());
+  if (options.reviewState) params.set("review_state", options.reviewState);
+  if (options.source) params.set("source", options.source);
+  return get(organizationPath(organizationId) + "/assets?" + params.toString(), options.signal);
 }
 
 export async function getSvgCatalogAsset(

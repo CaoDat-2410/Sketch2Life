@@ -188,6 +188,10 @@ SVG_CATALOG_SUBMISSIONS = sa.Table(
     sa.Column("guide_revision_id", sa.String(36)),
     sa.Column("guide_sha256", sa.String(64)),
     sa.Column("submitted_by", sa.String(256), nullable=False),
+    sa.Column("audience", sa.String(16), nullable=False, server_default="ORGANIZATION"),
+    sa.CheckConstraint(
+        "audience IN ('ORGANIZATION','PUBLIC')", name="ck_svg_submission_audience"
+    ),
     sa.Column(
         "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     ),

@@ -55,6 +55,13 @@ export function SvgReadinessState({ asset }: { asset: Pick<SvgCatalogAssetRespon
   return <span className="pa-svg-chip">{waiting ? "Sẵn sàng sau khi duyệt" : stateLabel(asset.readiness)}</span>;
 }
 
+/** Who sees the drawing, or will see it once the school's request is approved. */
+export function svgAudienceLabel(asset: Pick<SvgCatalogAssetResponseV1, "visibility_scope" | "audience" | "review_state">) {
+  if (asset.visibility_scope === "PLATFORM") return "Toàn nền tảng";
+  if (asset.audience !== "PUBLIC") return "Chỉ trong trường";
+  return asset.review_state === "APPROVED" ? "Công khai cho mọi trường" : "Xin công khai cho mọi trường";
+}
+
 export function SvgState({ value }: { value: string }) {
   return <span className="pa-svg-chip">{stateLabel(value)}</span>;
 }
@@ -241,6 +248,11 @@ export function SvgItemWorkspace({ asset, canReview, onBack, onChanged }: {
             <h2 className="m-0">Duyệt mục SVG</h2>
             <p className="pa-muted mt-1">Một quyết định áp dụng cho hình nguồn, hướng dẫn mới nhất và quyền nhóm nét. Người tạo hoặc người gửi không tự duyệt.</p>
           </div>
+          {asset.visibility_scope === "ORGANIZATION" && asset.review_state !== "APPROVED" && (
+            <p className="m-0"><strong>{asset.audience === "PUBLIC"
+              ? "Trường xin công khai: nếu duyệt, mọi trường sẽ nhìn thấy hình này."
+              : "Trường xin dùng nội bộ: nếu duyệt, chỉ trường đó nhìn thấy hình này."}</strong></p>
+          )}
           <GuideSummary guide={asset.latest_guide ?? null} />
           {!canReview && <p className="pa-muted m-0">Bạn có thể xem, nhưng tài khoản chưa có quyền duyệt nội dung.</p>}
           {canReview && reviewable && (
@@ -306,7 +318,7 @@ function AssetResult({ asset }: { asset: SvgCatalogAssetResponseV1 }) {
         <dt>Nguồn</dt><dd>{asset.source_label}</dd>
         <dt>Mã nguồn</dt><dd>{asset.source_asset_ref} · phiên bản {asset.source_asset_version}</dd>
         <dt>Mã băm nguồn</dt><dd className="pa-svg-hash">{asset.source_sha256}</dd>
-        <dt>Phạm vi hiển thị</dt><dd>{asset.visibility_scope === "PLATFORM" ? "Toàn nền tảng" : "Trong tổ chức"}</dd>
+        <dt>Phạm vi hiển thị</dt><dd>{svgAudienceLabel(asset)}</dd>
         <dt>Số nét</dt><dd>{asset.document?.paths.length ?? 0}</dd>
         {asset.review_reason && <><dt>Lý do từ chối</dt><dd>{asset.review_reason}</dd></>}
       </dl>

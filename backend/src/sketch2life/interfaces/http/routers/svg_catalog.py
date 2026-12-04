@@ -99,6 +99,10 @@ def _identity(db: Session, principal: VerifiedPrincipal, role: str) -> AdultIden
     return identity
 
 
+def _search_text(q: str | None) -> str | None:
+    return (unicodedata.normalize("NFC", q).strip() if q else "") or None
+
+
 def _teacher(db: Session, principal: VerifiedPrincipal, organization_id: str) -> None:
     require_assignment(db, principal, organization_id, roles={"teacher"})
 
@@ -143,6 +147,10 @@ def list_teacher_assets(
     organization_id: str,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    review_state: Literal["NOT_SUBMITTED", "PENDING_REVIEW", "APPROVED", "REJECTED"]
+    | None = None,
+    source: Literal["PLATFORM", "ORGANIZATION"] | None = None,
     principal: VerifiedPrincipal = Depends(get_verified_adult),
     db: Session = Depends(get_db),
     service: SvgCatalogApplicationService = Depends(get_svg_catalog_service),
@@ -150,7 +158,13 @@ def list_teacher_assets(
     _teacher(db, principal, organization_id)
     return _call(
         lambda: service.list_teacher_assets(
-            organization_id=organization_id, limit=limit, offset=offset
+            organization_id=organization_id,
+            actor=principal.subject,
+            limit=limit,
+            offset=offset,
+            query=_search_text(q),
+            review_state=review_state,
+            source=source,
         )
     )
 
@@ -175,6 +189,7 @@ def get_teacher_asset(
     return _call(
         lambda: service.get_asset_for_teacher(
             organization_id=organization_id,
+            actor=principal.subject,
             catalog_entry_id=catalog_entry_id,
         )
     )
@@ -237,12 +252,11 @@ def list_platform_assets(
     service: SvgCatalogApplicationService = Depends(get_svg_catalog_service),
 ) -> dict[str, object]:
     _platform_admin(db, principal)
-    query = unicodedata.normalize("NFC", q).strip() if q else ""
     return _call(
         lambda: service.list_platform_assets(
             limit=limit,
             offset=offset,
-            query=query or None,
+            query=_search_text(q),
             review_state=review_state,
             source=source,
         )
@@ -323,6 +337,7 @@ def submit_organization_asset(
             actor=principal.subject,
             source_sha256=payload.source_sha256,
             guide_sha256=payload.guide_sha256,
+            audience=payload.audience,
         )
     )
 
@@ -356,12 +371,14 @@ def create_organization_guide_revision(
     asset_response = _call(
         lambda: service.catalog.get_asset_for_teacher(
             organization_id=organization_id,
+            actor=principal.subject,
             catalog_entry_id=catalog_entry_id,
         )
     )
     asset_record = _call(
         lambda: service.catalog.get_asset_record_for_teacher(
             organization_id=organization_id,
+            actor=principal.subject,
             catalog_entry_id=catalog_entry_id,
         )
     )
@@ -392,6 +409,7 @@ def list_organization_guide_revisions(
     return _call(
         lambda: service.list_guide_revisions(
             organization_id=organization_id,
+            actor=principal.subject,
             catalog_entry_id=catalog_entry_id,
             limit=limit,
         )

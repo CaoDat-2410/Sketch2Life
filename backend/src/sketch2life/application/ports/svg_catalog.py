@@ -59,11 +59,13 @@ class SvgCatalogPort(Protocol):
     def list_parent_guides(self, *, topic_key: str | None, limit: int) -> dict[str, Any]: ...
 
     def list_teacher_assets(
-        self, *, organization_id: str, limit: int, offset: int = 0
+        self, *, organization_id: str, actor: str, limit: int, offset: int = 0,
+        query: str | None = None, review_state: str | None = None,
+        source: str | None = None,
     ) -> dict[str, Any]: ...
 
     def get_asset_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
     ) -> dict[str, Any]: ...
 
     def get_asset_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]: ...
@@ -80,7 +82,7 @@ class SvgCatalogPort(Protocol):
         ...
 
     def get_asset_record_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
     ) -> dict[str, Any]: ...
 
     def get_asset_record_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]: ...
@@ -90,7 +92,7 @@ class SvgCatalogPort(Protocol):
     ) -> dict[str, Any]: ...
 
     def list_guide_revisions(
-        self, *, organization_id: str, catalog_entry_id: str, limit: int
+        self, *, organization_id: str, actor: str, catalog_entry_id: str, limit: int
     ) -> dict[str, Any]: ...
 
     def create_guide_revision(
@@ -106,7 +108,7 @@ class SvgCatalogPort(Protocol):
 
     def submit_asset(
         self, *, organization_id: str, catalog_entry_id: str, actor: str,
-        source_sha256: str, guide_sha256: str | None,
+        source_sha256: str, guide_sha256: str | None, audience: str = "ORGANIZATION",
     ) -> dict[str, Any]: ...
 
 

@@ -154,6 +154,32 @@ describe("AdminSvgCatalogPage", () => {
     ]);
   });
 
+  it("shows the requested audience and counts public drawings before bulk approval", async () => {
+    const school = { ...asset, visibility_scope: "ORGANIZATION", organization_id: "org-1", source_label: "Trường Mầm Non A", document: null };
+    const items = [
+      { ...school, audience: "PUBLIC" },
+      { ...school, catalog_entry_id: "svg-entry-2", title_vi: "Con mèo", audience: "ORGANIZATION" },
+      { ...asset, catalog_entry_id: "svg-entry-3", title_vi: "Con cá", audience: null, document: null },
+    ];
+    listMock.mockResolvedValue({ contract: "SvgPlatformCatalogPageV1", total: 3, items });
+    mount();
+    await screen.findByRole("button", { name: "Hoa sen" });
+    expect(screen.getByRole("cell", { name: "Xin công khai cho mọi trường" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "Chỉ trong trường" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "Toàn nền tảng" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Chọn mục chờ duyệt trên trang" }));
+    fireEvent.click(screen.getByRole("button", { name: "Duyệt 3 mục đã chọn" }));
+    expect(screen.getByText(/Số hình của trường sẽ công khai cho mọi trường: 1\./)).toBeTruthy();
+  });
+
+  it("warns the admin that approving a public request shows the drawing to every school", async () => {
+    getMock.mockResolvedValue({ ...asset, visibility_scope: "ORGANIZATION", organization_id: "org-1", source_label: "Trường Mầm Non A", audience: "PUBLIC" });
+    mount();
+    await openDetail();
+    expect(screen.getByText("Xin công khai cho mọi trường")).toBeTruthy();
+    expect(screen.getByText("Trường xin công khai: nếu duyệt, mọi trường sẽ nhìn thấy hình này.")).toBeTruthy();
+  });
+
   it("lets an admin without content permission browse but not approve", async () => {
     readMock.mockResolvedValue(session(false));
     mount();

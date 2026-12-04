@@ -459,6 +459,7 @@ class SvgSubmissionRequestV1(StrictSvgModel):
     contract: Literal["SvgSubmissionRequestV1"] = "SvgSubmissionRequestV1"
     source_sha256: Sha256Hex
     guide_sha256: Sha256Hex | None = None
+    audience: Literal["ORGANIZATION", "PUBLIC"] = "ORGANIZATION"
 
 
 class SvgCatalogAssetResponseV1(StrictSvgModel):
@@ -480,6 +481,8 @@ class SvgCatalogAssetResponseV1(StrictSvgModel):
     organization_id: SvgId | None = None
     source_label: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     created_by: SvgId
+    # True only on teacher reads of a school drawing that the caller created.
+    owned_by_viewer: bool = False
     readiness: Literal["STROKE_READY", "REQUIRES_MANUAL_AUTHORING", "STATIC_ONLY"]
     readiness_reasons: list[str]
     structural_facts: dict[str, int | float]
@@ -487,6 +490,8 @@ class SvgCatalogAssetResponseV1(StrictSvgModel):
         "NOT_SUBMITTED", "PENDING_REVIEW", "APPROVED", "REJECTED", "ARCHIVED"
     ]
     review_reason: str | None = None
+    # Requested by the submission of the current revision; granted once approved.
+    audience: Literal["ORGANIZATION", "PUBLIC"] | None = None
     latest_guide_revision_id: SvgId | None = None
     latest_guide_sha256: Sha256Hex | None = None
     latest_guide: SvgGuideRevisionListItemV1 | None = None

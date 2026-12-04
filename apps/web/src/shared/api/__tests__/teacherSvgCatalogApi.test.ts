@@ -122,6 +122,12 @@ describe("Teacher SVG catalog routes", () => {
     }
   });
 
+  it("sends search and filter parameters only when set", async () => {
+    const fetcher = setup([response(200, { items: [], total: 0 })]);
+    await listSvgCatalogAssets("org", { limit: 20, query: " sen ", reviewState: "APPROVED", source: "PLATFORM" });
+    expect(call(fetcher).url.search).toBe("?limit=20&q=sen&review_state=APPROVED&source=PLATFORM");
+  });
+
   it("sends the page offset only past the first page", async () => {
     const fetcher = setup([response(200, { items: [], total: 0 })]);
     await listSvgCatalogAssets("org", { limit: 20, offset: 40 });

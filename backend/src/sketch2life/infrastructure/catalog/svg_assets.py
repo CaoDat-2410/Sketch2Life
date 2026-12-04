@@ -21,7 +21,11 @@ from sketch2life.application.ports.svg_catalog import (
     SvgPlatformSourceEntry,
     SvgSanitizationReceipt,
 )
-from sketch2life.domain.svg_engine import classify_svg_source, source_review_kinds
+from sketch2life.domain.svg_engine import (
+    SvgSubmissionAudience,
+    classify_svg_source,
+    source_review_kinds,
+)
 from sketch2life.infrastructure.persistence.be1_models import OrganizationModel
 from sketch2life.infrastructure.persistence.core_models import CoreAssetMetadataModel
 from sketch2life.infrastructure.persistence.svg_catalog_tables import (
@@ -44,6 +48,8 @@ class SvgCatalogPersistenceError(SvgCatalogPortError):
 
 
 PLATFORM_SOURCE_LABEL = "Sketch2Life"
+# Stands in for adult identifiers when a school reads another school's public drawing.
+OTHER_SCHOOL_AUTHOR_REF = "other-school-author"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +65,22 @@ class _ReviewStatus:
     submission: Any
     ever_submitted: bool
     review_reason: str | None
+
+    @property
+    def audience(self) -> str | None:
+        """Requested by the submission of the current revision; granted once approved."""
+        return None if self.submission is None else str(self.submission["audience"])
+
+    def visible_to_teacher(self, asset: Any, *, organization_id: str, actor: str) -> bool:
+        if asset["catalog_state"] == "ARCHIVED":
+            return False
+        school_item = asset["visibility_scope"] == "ORGANIZATION"
+        own_school = school_item and asset["organization_id"] == organization_id
+        if own_school and asset["created_by"] == actor:
+            return True
+        if self.review_state != "APPROVED":
+            return False
+        return not school_item or own_school or self.audience == SvgSubmissionAudience.PUBLIC
 
     def visible_to_admin(self, asset: Any) -> bool:
         if asset["catalog_state"] == "ARCHIVED":
@@ -177,6 +199,65 @@ def _guide_receipt(row: Any, review_state: str) -> dict[str, Any]:
         "organization_id": row["organization_id"],
         "review_state": review_state,
     }
+
+
+def _asset_key(asset: Any) -> tuple[str, int]:
+    return asset["asset_ref"], asset["asset_version"]
+
+
+def _load_statuses(db: Session, assets: Any) -> dict[tuple[str, int], _ReviewStatus]:
+    """Review facts for many assets with a fixed number of queries and no storage reads."""
+    if not assets:
+        return {}
+    refs = sorted({row["asset_ref"] for row in assets})
+
+    def grouped(table: Any, *order: Any) -> dict[tuple[str, int], list[Any]]:
+        found: dict[tuple[str, int], list[Any]] = {}
+        for row in db.execute(
+            select(table).where(table.c.asset_ref.in_(refs)).order_by(*order)
+        ).mappings():
+            found.setdefault(_asset_key(row), []).append(row)
+        return found
+
+    reviews = grouped(
+        SVG_CATALOG_REVIEWS,
+        SVG_CATALOG_REVIEWS.c.created_at.desc(),
+        SVG_CATALOG_REVIEWS.c.review_id.desc(),
+    )
+    guides = grouped(
+        SVG_CATALOG_GUIDE_REVISIONS, SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc()
+    )
+    submissions = (
+        grouped(SVG_CATALOG_SUBMISSIONS, SVG_CATALOG_SUBMISSIONS.c.created_at.desc())
+        if any(row["visibility_scope"] == "ORGANIZATION" for row in assets)
+        else {}
+    )
+    result = {}
+    for asset in assets:
+        key = _asset_key(asset)
+        result[key] = _resolve_status(
+            asset, reviews.get(key, []), guides.get(key, []), submissions.get(key, [])
+        )
+    return result
+
+
+def school_drawing_is_public(db: Session, asset: Any) -> bool:
+    """Whether schools other than the owner may use this school drawing."""
+    reviews = SVG_CATALOG_REVIEWS.c
+    approval = db.execute(
+        select(reviews.review_id)
+        .where(
+            reviews.asset_ref == asset["asset_ref"],
+            reviews.asset_version == asset["asset_version"],
+            reviews.review_subject_kind == "SOURCE_ASSET",
+            reviews.decision == "APPROVE",
+        )
+        .limit(1)
+    ).first()
+    if approval is None:
+        return False
+    status = _load_statuses(db, [asset])[_asset_key(asset)]
+    return status.review_state == "APPROVED" and status.audience == SvgSubmissionAudience.PUBLIC
 
 
 class SqlSvgSanitizer:
@@ -343,7 +424,8 @@ class SqlSvgCatalogRepository:
             raise SvgCatalogPersistenceError(
                 409, "SVG_ASSET_PERSISTENCE_FAILED", "SVG catalog item could not be saved"
             ) from None
-        return self._asset_response(self._load_asset(catalog_entry_id), include_document=True)
+        created = self._asset_response(self._load_asset(catalog_entry_id), include_document=True)
+        return {**created, "owned_by_viewer": scope_kind == "ORGANIZATION"}
 
     def list_parent_guides(self, *, topic_key: str | None, limit: int) -> dict[str, Any]:
         stmt = select(SVG_CATALOG_ASSETS).where(
@@ -389,68 +471,119 @@ class SqlSvgCatalogRepository:
         return {"contract": "SvgGuideCatalogPageV1", "items": items}
 
     def list_teacher_assets(
-        self, *, organization_id: str, limit: int, offset: int = 0
+        self,
+        *,
+        organization_id: str,
+        actor: str,
+        limit: int,
+        offset: int = 0,
+        query: str | None = None,
+        review_state: str | None = None,
+        source: str | None = None,
     ) -> dict[str, Any]:
-        conditions = [
-            SVG_CATALOG_ASSETS.c.catalog_state != "ARCHIVED",
-            SVG_CATALOG_ASSETS.c.catalog_state != "REJECTED",
-            (SVG_CATALOG_ASSETS.c.visibility_scope == "PLATFORM")
-            | (
-                (SVG_CATALOG_ASSETS.c.visibility_scope == "ORGANIZATION")
-                & (SVG_CATALOG_ASSETS.c.organization_id == organization_id)
-            ),
-        ]
-        total = self.db.scalar(
-            select(func.count()).select_from(SVG_CATALOG_ASSETS).where(*conditions)
+        assets = SVG_CATALOG_ASSETS.c
+        public_request = (
+            select(SVG_CATALOG_SUBMISSIONS.c.submission_id)
+            .where(
+                SVG_CATALOG_SUBMISSIONS.c.asset_ref == assets.asset_ref,
+                SVG_CATALOG_SUBMISSIONS.c.asset_version == assets.asset_version,
+                SVG_CATALOG_SUBMISSIONS.c.audience == SvgSubmissionAudience.PUBLIC.value,
+            )
+            .exists()
         )
+        conditions = [
+            assets.catalog_state != "ARCHIVED",
+            (assets.visibility_scope == "PLATFORM")
+            | (assets.organization_id == organization_id)
+            | public_request,
+        ]
+        if source:
+            conditions.append(assets.visibility_scope == source)
+        if query:
+            conditions.append(
+                assets.title_vi.icontains(query, autoescape=True)
+                | assets.topic_key.icontains(query, autoescape=True)
+            )
         rows = (
             self.db.execute(
                 select(SVG_CATALOG_ASSETS)
                 .where(*conditions)
-                # The school's own drawings come before the shared platform ones.
+                # School drawings come before the shared platform ones.
                 .order_by(
-                    SVG_CATALOG_ASSETS.c.visibility_scope,
-                    SVG_CATALOG_ASSETS.c.created_at.desc(),
-                    SVG_CATALOG_ASSETS.c.catalog_entry_id,
+                    assets.visibility_scope,
+                    assets.created_at.desc(),
+                    assets.catalog_entry_id,
                 )
-                .limit(limit)
-                .offset(offset)
             )
             .mappings()
             .all()
         )
+        # Visibility depends on the derived review state, so it is applied before paging.
+        statuses = self._statuses(rows)
+        matching = [
+            row
+            for row in rows
+            if statuses[self._asset_key(row)].visible_to_teacher(
+                row, organization_id=organization_id, actor=actor
+            )
+            and review_state in (None, statuses[self._asset_key(row)].review_state)
+        ]
+        items = self._asset_responses(matching[offset : offset + limit], statuses)
         return {
             "contract": "SvgCatalogPageV1",
-            "items": self._asset_responses(rows),
-            "total": int(total or 0),
+            "items": [self._for_viewer(item, organization_id, actor) for item in items],
+            "total": len(matching),
         }
 
     def get_asset_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
     ) -> dict[str, Any]:
-        row = self._load_asset_for_teacher(
-            organization_id=organization_id, catalog_entry_id=catalog_entry_id
+        row, status = self._load_asset_for_teacher(
+            organization_id=organization_id, actor=actor, catalog_entry_id=catalog_entry_id
         )
-        return self._asset_response(row, include_document=True)
+        return self._teacher_response(
+            row, status, organization_id=organization_id, actor=actor
+        )
 
     def get_asset_record_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
     ) -> dict[str, Any]:
-        return dict(
-            self._load_asset_for_teacher(
-                organization_id=organization_id, catalog_entry_id=catalog_entry_id
-            )
+        row, _ = self._load_asset_for_teacher(
+            organization_id=organization_id, actor=actor, catalog_entry_id=catalog_entry_id
         )
+        return dict(row)
 
     def _load_asset_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
-    ) -> Any:
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
+    ) -> tuple[Any, _ReviewStatus]:
         row = self._load_asset(catalog_entry_id)
-        if row["catalog_state"] in {"ARCHIVED", "REJECTED"} or (
-            row["visibility_scope"] == "ORGANIZATION" and row["organization_id"] != organization_id
-        ):
+        status = self._status(row)
+        if not status.visible_to_teacher(row, organization_id=organization_id, actor=actor):
             self._not_found()
-        return row
+        return row, status
+
+    def _teacher_response(
+        self, row: Any, status: _ReviewStatus, *, organization_id: str, actor: str
+    ) -> dict[str, Any]:
+        response = self._asset_response(row, include_document=True, status=status)
+        guide = response["latest_guide"]
+        if guide and guide["review_state"] != "APPROVED" and guide["authored_by"] != actor:
+            response["latest_guide"] = None
+        return self._for_viewer(response, organization_id, actor)
+
+    @staticmethod
+    def _for_viewer(response: dict[str, Any], organization_id: str, actor: str) -> dict[str, Any]:
+        """Mark the caller's own school drawing and mask authors from other schools."""
+        owned = response["organization_id"] == organization_id and response["created_by"] == actor
+        response = {**response, "owned_by_viewer": owned}
+        if response["organization_id"] in (None, organization_id):
+            return response
+        guide = response["latest_guide"]
+        return {
+            **response,
+            "created_by": OTHER_SCHOOL_AUTHOR_REF,
+            "latest_guide": {**guide, "authored_by": OTHER_SCHOOL_AUTHOR_REF} if guide else None,
+        }
 
     def get_asset_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]:
         row = self._load_asset_for_platform(catalog_entry_id=catalog_entry_id)
@@ -574,11 +707,8 @@ class SqlSvgCatalogRepository:
         else:
             scope_kind = "ORGANIZATION"
             scope_ref = organization_id
-        if (
-            asset["visibility_scope"] == "ORGANIZATION"
-            and asset["organization_id"] != organization_id
-        ):
-            self._not_found()
+        if asset["visibility_scope"] == "ORGANIZATION":
+            self._require_school_author(asset, organization_id=organization_id, actor=actor)
         if asset["catalog_state"] != "ACTIVE":
             raise SvgCatalogPersistenceError(
                 409, "SVG_ASSET_UNAVAILABLE", "This SVG source is not available for authoring"
@@ -669,41 +799,43 @@ class SqlSvgCatalogRepository:
         return dict(row)
 
     def list_guide_revisions(
-        self, *, organization_id: str, catalog_entry_id: str, limit: int
+        self, *, organization_id: str, actor: str, catalog_entry_id: str, limit: int
     ) -> dict[str, Any]:
-        asset = self._load_asset(catalog_entry_id)
-        if asset["catalog_state"] in {"ARCHIVED", "REJECTED"} or (
-            asset["visibility_scope"] == "ORGANIZATION"
-            and asset["organization_id"] != organization_id
-        ):
-            self._not_found()
+        asset, _ = self._load_asset_for_teacher(
+            organization_id=organization_id, actor=actor, catalog_entry_id=catalog_entry_id
+        )
+        guides = SVG_CATALOG_GUIDE_REVISIONS.c
+        schools = [organization_id]
+        if asset["organization_id"]:
+            schools.append(asset["organization_id"])
         rows = (
             self.db.execute(
                 select(SVG_CATALOG_GUIDE_REVISIONS)
                 .where(
-                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_ref == asset["asset_ref"],
-                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_version == asset["asset_version"],
-                    (
-                        (SVG_CATALOG_GUIDE_REVISIONS.c.visibility_scope == "PLATFORM")
-                        | (
-                            (SVG_CATALOG_GUIDE_REVISIONS.c.visibility_scope == "ORGANIZATION")
-                            & (SVG_CATALOG_GUIDE_REVISIONS.c.organization_id == organization_id)
-                        )
+                    guides.asset_ref == asset["asset_ref"],
+                    guides.asset_version == asset["asset_version"],
+                    (guides.visibility_scope == "PLATFORM")
+                    | (
+                        (guides.visibility_scope == "ORGANIZATION")
+                        & guides.organization_id.in_(schools)
                     ),
                 )
-                .order_by(
-                    SVG_CATALOG_GUIDE_REVISIONS.c.created_at.desc(),
-                    SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc(),
-                )
-                .limit(limit)
+                .order_by(guides.created_at.desc(), guides.guide_revision.desc())
             )
             .mappings()
             .all()
         )
-        items = [
-            _guide_receipt(row, _guide_state(self._latest_guide_review(asset, row)))
-            for row in rows
-        ]
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            state = _guide_state(self._latest_guide_review(asset, row))
+            if state != "APPROVED" and row["authored_by"] != actor:
+                continue
+            receipt = _guide_receipt(row, state)
+            if row["organization_id"] not in (None, organization_id):
+                receipt["authored_by"] = OTHER_SCHOOL_AUTHOR_REF
+            items.append(receipt)
+            if len(items) >= limit:
+                break
         return {"contract": "SvgGuideRevisionPageV1", "items": items}
 
     def record_decision(
@@ -803,15 +935,16 @@ class SqlSvgCatalogRepository:
         actor: str,
         source_sha256: str,
         guide_sha256: str | None,
+        audience: str = SvgSubmissionAudience.ORGANIZATION.value,
     ) -> dict[str, Any]:
-        asset = self._load_asset_for_teacher(
-            organization_id=organization_id, catalog_entry_id=catalog_entry_id
+        asset, status = self._load_asset_for_teacher(
+            organization_id=organization_id, actor=actor, catalog_entry_id=catalog_entry_id
         )
         if asset["visibility_scope"] != "ORGANIZATION":
             raise SvgCatalogPersistenceError(
                 409, "SVG_SUBMISSION_NOT_ALLOWED", "Only the school's own drawings can be submitted"
             )
-        status = self._status(asset)
+        self._require_school_author(asset, organization_id=organization_id, actor=actor)
         guide = status.guide
         if source_sha256 != asset["source_sha256"]:
             raise SvgCatalogPersistenceError(
@@ -829,6 +962,12 @@ class SqlSvgCatalogRepository:
             raise SvgCatalogPersistenceError(
                 409, "SVG_REVIEW_REJECTED", "Save a new guide revision before submitting again"
             )
+        if status.audience not in (None, audience):
+            raise SvgCatalogPersistenceError(
+                409,
+                "SVG_SUBMISSION_AUDIENCE_LOCKED",
+                "This revision was already submitted for a different audience",
+            )
         if status.review_state == "NOT_SUBMITTED":
             try:
                 self.db.execute(
@@ -841,6 +980,7 @@ class SqlSvgCatalogRepository:
                         guide_revision_id=guide["guide_revision_id"] if guide is not None else None,
                         guide_sha256=guide_sha256,
                         submitted_by=actor,
+                        audience=audience,
                         created_at=datetime.now(UTC),
                     )
                 )
@@ -850,46 +990,22 @@ class SqlSvgCatalogRepository:
                 raise SvgCatalogPersistenceError(
                     409, "SVG_SUBMISSION_CONFLICT", "The submission could not be saved"
                 ) from None
-        return self._asset_response(asset, include_document=True)
+        return self._teacher_response(
+            asset, self._status(asset), organization_id=organization_id, actor=actor
+        )
 
-    @staticmethod
-    def _asset_key(asset: Any) -> tuple[str, int]:
-        return asset["asset_ref"], asset["asset_version"]
+    def _require_school_author(
+        self, asset: Any, *, organization_id: str | None, actor: str
+    ) -> None:
+        if asset["organization_id"] != organization_id or asset["created_by"] != actor:
+            raise SvgCatalogPersistenceError(
+                403, "SVG_ASSET_READ_ONLY", "Only the author of this drawing can change it"
+            )
+
+    _asset_key = staticmethod(_asset_key)
 
     def _statuses(self, assets: Any) -> dict[tuple[str, int], _ReviewStatus]:
-        """Review facts for many assets with a fixed number of queries and no storage reads."""
-        if not assets:
-            return {}
-        refs = sorted({row["asset_ref"] for row in assets})
-
-        def grouped(table: Any, *order: Any) -> dict[tuple[str, int], list[Any]]:
-            found: dict[tuple[str, int], list[Any]] = {}
-            for row in self.db.execute(
-                select(table).where(table.c.asset_ref.in_(refs)).order_by(*order)
-            ).mappings():
-                found.setdefault(self._asset_key(row), []).append(row)
-            return found
-
-        reviews = grouped(
-            SVG_CATALOG_REVIEWS,
-            SVG_CATALOG_REVIEWS.c.created_at.desc(),
-            SVG_CATALOG_REVIEWS.c.review_id.desc(),
-        )
-        guides = grouped(
-            SVG_CATALOG_GUIDE_REVISIONS, SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc()
-        )
-        submissions = (
-            grouped(SVG_CATALOG_SUBMISSIONS, SVG_CATALOG_SUBMISSIONS.c.created_at.desc())
-            if any(row["visibility_scope"] == "ORGANIZATION" for row in assets)
-            else {}
-        )
-        result = {}
-        for asset in assets:
-            key = self._asset_key(asset)
-            result[key] = _resolve_status(
-                asset, reviews.get(key, []), guides.get(key, []), submissions.get(key, [])
-            )
-        return result
+        return _load_statuses(self.db, assets)
 
     def _status(self, asset: Any) -> _ReviewStatus:
         return self._statuses([asset])[self._asset_key(asset)]
@@ -970,6 +1086,7 @@ class SqlSvgCatalogRepository:
             "structural_facts": dict(row["structural_facts"]),
             "review_state": status.review_state,
             "review_reason": status.review_reason,
+            "audience": status.audience if row["visibility_scope"] == "ORGANIZATION" else None,
             "latest_guide_revision_id": guide["guide_revision_id"] if guide is not None else None,
             "latest_guide_sha256": guide["guide_sha256"] if guide is not None else None,
             # The guide body is only sent with a single item, never in a list.
@@ -1066,4 +1183,9 @@ class SqlSvgCatalogRepository:
         )
 
 
-__all__ = ["SqlSvgCatalogRepository", "SqlSvgSanitizer", "SvgCatalogPersistenceError"]
+__all__ = [
+    "SqlSvgCatalogRepository",
+    "SqlSvgSanitizer",
+    "SvgCatalogPersistenceError",
+    "school_drawing_is_public",
+]

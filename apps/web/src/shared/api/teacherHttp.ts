@@ -35,6 +35,8 @@ const CODE_MESSAGES: Record<string, string> = {
   SVG_ALREADY_APPROVED: "Hình này đã được duyệt.",
   SVG_REVIEW_REJECTED: "Hình đã bị từ chối. Hãy lưu phiên bản hướng dẫn mới trước khi gửi lại.",
   SVG_SUBMISSION_NOT_ALLOWED: "Chỉ gửi duyệt được hình của trường.",
+  SVG_ASSET_READ_ONLY: "Chỉ người tạo hình mới được thêm hướng dẫn hoặc gửi duyệt.",
+  SVG_SUBMISSION_AUDIENCE_LOCKED: "Hình đã được gửi với phạm vi chia sẻ khác. Hãy tải lại để xem.",
   SVG_REVIEW_SOURCE_STALE: "Hình vẽ đã thay đổi. Hãy tải lại rồi gửi duyệt.",
   SVG_REVIEW_GUIDE_STALE: "Hướng dẫn đã thay đổi. Hãy tải lại rồi gửi duyệt.",
   SVG_CATALOG_ITEM_NOT_FOUND: "Không tìm thấy nội dung hoặc bạn không có quyền truy cập. Hãy làm mới danh sách.",

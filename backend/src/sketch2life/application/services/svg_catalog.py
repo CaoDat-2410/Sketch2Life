@@ -67,19 +67,34 @@ class SvgCatalogApplicationService:
         return self.catalog.list_parent_guides(topic_key=topic_key, limit=limit)
 
     def list_teacher_assets(
-        self, *, organization_id: str, limit: int, offset: int = 0
+        self,
+        *,
+        organization_id: str,
+        actor: str,
+        limit: int,
+        offset: int = 0,
+        query: str | None = None,
+        review_state: str | None = None,
+        source: str | None = None,
     ) -> dict[str, Any]:
         if not 1 <= limit <= 100 or offset < 0:
             raise SvgCatalogError(422, "INVALID_REQUEST", "limit or offset is out of range")
         return self.catalog.list_teacher_assets(
-            organization_id=organization_id, limit=limit, offset=offset
+            organization_id=organization_id,
+            actor=actor,
+            limit=limit,
+            offset=offset,
+            query=query,
+            review_state=review_state,
+            source=source,
         )
 
     def get_asset_for_teacher(
-        self, *, organization_id: str, catalog_entry_id: str
+        self, *, organization_id: str, actor: str, catalog_entry_id: str
     ) -> dict[str, Any]:
         return self.catalog.get_asset_for_teacher(
             organization_id=organization_id,
+            actor=actor,
             catalog_entry_id=catalog_entry_id,
         )
 
@@ -210,6 +225,7 @@ class SvgCatalogApplicationService:
         actor: str,
         source_sha256: str,
         guide_sha256: str | None,
+        audience: str = "ORGANIZATION",
     ) -> dict[str, Any]:
         return self.catalog.submit_asset(
             organization_id=organization_id,
@@ -217,6 +233,7 @@ class SvgCatalogApplicationService:
             actor=actor,
             source_sha256=source_sha256,
             guide_sha256=guide_sha256,
+            audience=audience,
         )
 
     def get_guide_revision(
@@ -228,12 +245,13 @@ class SvgCatalogApplicationService:
         )
 
     def list_guide_revisions(
-        self, *, organization_id: str, catalog_entry_id: str, limit: int
+        self, *, organization_id: str, actor: str, catalog_entry_id: str, limit: int
     ) -> dict[str, Any]:
         if not 1 <= limit <= 100:
             raise SvgCatalogError(422, "INVALID_REQUEST", "limit must be between 1 and 100")
         return self.catalog.list_guide_revisions(
             organization_id=organization_id,
+            actor=actor,
             catalog_entry_id=catalog_entry_id,
             limit=limit,
         )

@@ -60,6 +60,11 @@ class SvgRuleError(ValueError):
         super().__init__(code)
 
 
+class SvgSubmissionAudience(StrEnum):
+    ORGANIZATION = "ORGANIZATION"
+    PUBLIC = "PUBLIC"
+
+
 class SvgReadiness(StrEnum):
     STROKE_READY = "STROKE_READY"
     REQUIRES_MANUAL_AUTHORING = "REQUIRES_MANUAL_AUTHORING"

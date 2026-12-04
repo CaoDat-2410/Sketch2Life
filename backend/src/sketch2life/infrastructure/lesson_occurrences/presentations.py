@@ -38,6 +38,7 @@ from sketch2life.domain.lesson_occurrences.presentation import (
     etag as presentation_etag,
 )
 from sketch2life.domain.svg_engine import source_review_kinds
+from sketch2life.infrastructure.catalog.svg_assets import school_drawing_is_public
 from sketch2life.infrastructure.lesson_occurrences.scope import (
     LessonOccurrenceError,
     OccurrenceAccess,
@@ -905,7 +906,10 @@ class LessonPresentationService:
             row["visibility_scope"] == "PLATFORM"
             or (
                 row["visibility_scope"] == "ORGANIZATION"
-                and row["organization_id"] == organization_id
+                and (
+                    row["organization_id"] == organization_id
+                    or school_drawing_is_public(self.db, row)
+                )
             )
         ):
             raise LessonOccurrenceError(404, "SVG_CATALOG_NOT_AVAILABLE")

@@ -66,6 +66,8 @@ export interface SvgCatalogAssetResponseV1 {
   structural_facts: Record<string, unknown>;
   review_state: SvgAssetReviewState;
   review_reason?: string | null;
+  /** Requested by the school's submission; approval grants it. Null for platform drawings. */
+  audience?: "ORGANIZATION" | "PUBLIC" | null;
   latest_guide_revision_id?: string | null;
   latest_guide_sha256?: string | null;
   latest_guide?: SvgGuideRevisionReceiptV1 | null;

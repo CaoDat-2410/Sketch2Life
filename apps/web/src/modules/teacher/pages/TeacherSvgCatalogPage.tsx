@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   createSvgCatalogAsset,
   createSvgGuideRevision,
@@ -10,11 +10,13 @@ import {
   type SvgCatalogAssetCreateRequestV1,
   type SvgCatalogAssetResponseV1,
   type SvgGuideRevisionReceiptV1,
+  type SvgSubmissionAudience,
+  type SvgVisibilityScope,
 } from "../../../shared/api/teacherSvgCatalogApi";
 import { configuredOrganizationId } from "../../../shared/api/backendApi";
 import { PageHeading } from "../../../shared/components/FeatureAvailability";
 import { SvgDrawing } from "../../../shared/components/SvgDrawing";
-import { Button, StatusBadge } from "../../../shared/ui";
+import { Button, Select, StatusBadge } from "../../../shared/ui";
 import { SvgAssetList, svgReadinessMeta } from "../components/SvgAssetList";
 import { SvgGuideAuthoring } from "../components/SvgGuideAuthoring";
 import { SvgGuidePlayer } from "../components/SvgGuidePlayer";
@@ -43,6 +45,17 @@ function scopeLabel(scope: string): string {
   return "Phạm vi khác";
 }
 
+const AUDIENCE_CHOICES: { value: SvgSubmissionAudience; label: string; help: string }[] = [
+  { value: "ORGANIZATION", label: "Chỉ trường mình", help: "Sau khi được duyệt, chỉ giáo viên trong trường nhìn thấy hình." },
+  { value: "PUBLIC", label: "Công khai cho mọi trường", help: "Sau khi được duyệt, mọi trường đều nhìn thấy và trình chiếu được hình này." },
+];
+
+function audienceLabel(asset: SvgCatalogAssetResponseV1): string {
+  if (asset.visibility_scope === "PLATFORM") return "Mọi trường";
+  if (asset.audience === "PUBLIC") return asset.review_state === "APPROVED" ? "Công khai cho mọi trường" : "Xin công khai cho mọi trường";
+  return "Chỉ trường mình";
+}
+
 const READINESS_REASON_COPY: Record<string, string> = {
   PATH_COUNT_BELOW_MIN: "Hình vẽ chưa có đủ nét độc lập để biên soạn hướng dẫn.",
   EDUCATOR_REVIEW_REQUIRED: "Hình vẽ đang chờ được duyệt.",
@@ -64,6 +77,12 @@ export function TeacherSvgCatalogPage() {
   const [assets, setAssets] = useState<SvgCatalogAssetResponseV1[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
+  const [searchText, setSearchText] = useState("");
+  const [query, setQuery] = useState("");
+  const [reviewFilter, setReviewFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<SvgVisibilityScope | "">("");
+  const [audience, setAudience] = useState<SvgSubmissionAudience>("ORGANIZATION");
+  const listRequest = useRef(0);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [detail, setDetail] = useState<SvgCatalogAssetResponseV1 | null>(null);
   const [detailError, setDetailError] = useState<UiError | null>(null);
@@ -91,19 +110,28 @@ export function TeacherSvgCatalogPage() {
   const refreshAssets = useCallback(async (showLoading = false) => {
     if (showLoading) setLoadingAssets(true);
     setAssetError(null);
+    const request = ++listRequest.current;
     try {
-      const result = await listSvgCatalogAssets(organizationId, { limit: PAGE_SIZE, offset: page * PAGE_SIZE });
+      const result = await listSvgCatalogAssets(organizationId, {
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+        ...(query ? { query } : {}),
+        ...(reviewFilter ? { reviewState: reviewFilter } : {}),
+        ...(sourceFilter ? { source: sourceFilter } : {}),
+      });
+      // A slower answer for an earlier search must not replace the current one.
+      if (request !== listRequest.current) return;
       setAssets(result.items);
       setTotal(result.total);
-      setSelectedAssetId((current) => result.items.some((asset) => asset.catalog_entry_id === current)
-        ? current
-        : result.items[0]?.catalog_entry_id ?? null);
     } catch (cause) {
+      if (request !== listRequest.current) return;
       setAssetError(safeError(cause));
+      setAssets([]);
+      setTotal(0);
     } finally {
-      if (showLoading) setLoadingAssets(false);
+      if (request === listRequest.current) setLoadingAssets(false);
     }
-  }, [organizationId, page]);
+  }, [organizationId, page, query, reviewFilter, sourceFilter]);
 
   const loadAsset = useCallback((assetId: string) => getSvgCatalogAsset(organizationId, assetId), [organizationId]);
 
@@ -132,6 +160,26 @@ export function TeacherSvgCatalogPage() {
   useEffect(() => {
     void refreshAssets(true);
   }, [refreshAssets]);
+
+  function openAsset(assetId: string | null) {
+    setPlayingRevisionId(null);
+    setAudience("ORGANIZATION");
+    setDetailError(null);
+    setSubmitError(null);
+    setSelectedAssetId(assetId);
+  }
+
+  function backToList() {
+    openAsset(null);
+    setDetail(null);
+    void refreshAssets(true);
+  }
+
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPage(0);
+    setQuery(searchText.trim());
+  }
 
   useEffect(() => {
     if (!selectedAssetId) return undefined;
@@ -166,10 +214,9 @@ export function TeacherSvgCatalogPage() {
     setAssets((current) => [created, ...current.filter((asset) => asset.catalog_entry_id !== created.catalog_entry_id)]);
     setTotal((current) => current + 1);
     setDetail(created);
-    setPlayingRevisionId(null);
     setRevisions([]);
     setRevisionsAssetId(null);
-    setSelectedAssetId(created.catalog_entry_id);
+    openAsset(created.catalog_entry_id);
   }
 
   async function handleCreateGuide(body: CreateSvgGuideRevisionRequestV1): Promise<SvgGuideRevisionReceiptV1> {
@@ -194,6 +241,7 @@ export function TeacherSvgCatalogPage() {
         contract: "SvgSubmissionRequestV1",
         source_sha256: asset.source_sha256,
         guide_sha256: asset.latest_guide_sha256 ?? null,
+        audience,
       }));
     } catch (cause) {
       setSubmitError({ assetId: asset.catalog_entry_id, message: safeError(cause).message });
@@ -208,52 +256,79 @@ export function TeacherSvgCatalogPage() {
       <PageHeading
         eyebrow="Giáo viên · Học liệu"
         title="Danh mục SVG"
-        description="Xem hình vẽ SVG của tổ chức và của Sketch2Life, biên soạn hướng dẫn vẽ theo phiên bản rồi gửi quản trị viên nội dung duyệt trước khi trình chiếu."
+        description="Danh sách gồm hình của Sketch2Life, hình đã duyệt của trường, hình công khai đã duyệt của trường khác và hình do bạn tạo. Hình mới chỉ bạn nhìn thấy cho đến khi quản trị viên nội dung duyệt."
       />
       <p style={{ margin: 0 }}><StatusBadge tone="neutral">Bản nháp AI chưa khả dụng.</StatusBadge></p>
 
-      {loadingAssets && <p role="status" style={noticeStyle}>Đang tải danh mục SVG…</p>}
-      {assetError && (
-        <div role="alert" style={{ ...noticeStyle, borderColor: "#e7c3bd", color: "#8a3530" }}>
-          <strong>{assetError.status === 503 ? "Dịch vụ đang tạm thời chưa sẵn sàng." : "Chưa thể tải danh mục SVG."}</strong>
-          <span>{assetError.message}</span>
-          <div><Button type="button" variant="secondary" size="sm" onClick={() => void refreshAssets(true)}>Thử lại</Button></div>
-        </div>
-      )}
+      {!selectedAssetId && (
+        <>
+          <form role="search" onSubmit={search} style={filterBarStyle}>
+            <label style={{ display: "grid", gap: 6, flex: "1 1 240px", minWidth: 0 }}>
+              <span className="cozy-form-label">Tìm theo tiêu đề hoặc mã chủ đề</span>
+              <input className="cozy-input" type="search" maxLength={120} value={searchText} onChange={(event) => setSearchText(event.currentTarget.value)} />
+            </label>
+            <div style={{ flex: "0 1 220px", minWidth: 180 }}>
+              <Select aria-label="Lọc theo trạng thái duyệt" value={reviewFilter} onChange={(event) => { setPage(0); setReviewFilter(event.target.value); }}>
+                <option value="">Mọi trạng thái duyệt</option>
+                <option value="NOT_SUBMITTED">Chưa gửi duyệt</option>
+                <option value="PENDING_REVIEW">Chờ duyệt</option>
+                <option value="APPROVED">Đã duyệt</option>
+                <option value="REJECTED">Bị từ chối</option>
+              </Select>
+            </div>
+            <div style={{ flex: "0 1 200px", minWidth: 160 }}>
+              <Select aria-label="Lọc theo nguồn" value={sourceFilter} onChange={(event) => { setPage(0); setSourceFilter(event.target.value as SvgVisibilityScope | ""); }}>
+                <option value="">Mọi nguồn</option>
+                <option value="PLATFORM">Sketch2Life</option>
+                <option value="ORGANIZATION">Trường học</option>
+              </Select>
+            </div>
+            <Button type="submit" variant="secondary">Tìm kiếm</Button>
+          </form>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))", gap: 24, alignItems: "start" }}>
-        <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
+          {loadingAssets && <p role="status" style={noticeStyle}>Đang tải danh mục SVG…</p>}
+          {assetError && (
+            <div role="alert" style={{ ...noticeStyle, borderColor: "#e7c3bd", color: "#8a3530" }}>
+              <strong>{assetError.status === 503 ? "Dịch vụ đang tạm thời chưa sẵn sàng." : "Chưa thể tải danh mục SVG."}</strong>
+              <span>{assetError.message}</span>
+              <div><Button type="button" variant="secondary" size="sm" onClick={() => void refreshAssets(true)}>Thử lại</Button></div>
+            </div>
+          )}
+
           <SvgAssetList
             assets={assets}
-            selectedAssetId={selectedAssetId}
-            onSelect={(asset) => {
-              setPlayingRevisionId(null);
-              setSelectedAssetId(asset.catalog_entry_id);
-            }}
+            loading={loadingAssets}
+            filtered={Boolean(query || reviewFilter || sourceFilter)}
+            onSelect={(asset) => openAsset(asset.catalog_entry_id)}
             onCreate={handleCreateAsset}
             loadAsset={loadAsset}
+            pagination={total > PAGE_SIZE ? (
+              <nav aria-label="Phân trang SVG" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                <Button type="button" variant="secondary" size="sm" disabled={page === 0 || loadingAssets} onClick={() => setPage(page - 1)}>Trang trước</Button>
+                <span>Trang {page + 1}/{Math.ceil(total / PAGE_SIZE)} · {total} hình</span>
+                <Button type="button" variant="secondary" size="sm" disabled={(page + 1) * PAGE_SIZE >= total || loadingAssets} onClick={() => setPage(page + 1)}>Trang sau</Button>
+              </nav>
+            ) : null}
           />
-          {total > PAGE_SIZE && (
-            <nav aria-label="Phân trang SVG" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-              <Button type="button" variant="secondary" size="sm" disabled={page === 0 || loadingAssets} onClick={() => { setPlayingRevisionId(null); setPage(page - 1); }}>Trang trước</Button>
-              <span>Trang {page + 1}/{Math.ceil(total / PAGE_SIZE)} · {total} hình</span>
-              <Button type="button" variant="secondary" size="sm" disabled={(page + 1) * PAGE_SIZE >= total || loadingAssets} onClick={() => { setPlayingRevisionId(null); setPage(page + 1); }}>Trang sau</Button>
-            </nav>
-          )}
-        </div>
+        </>
+      )}
 
-        <section aria-labelledby="svg-asset-detail-heading" style={{ display: "grid", gap: 18, minWidth: 0 }}>
-          {!selectedAsset && !loadingAssets && !assetError && (
-            <div style={noticeStyle}>
-              <h2 style={{ margin: 0, fontSize: 20 }}>Chọn một SVG</h2>
-              <p style={{ margin: 0 }}>Chọn hình vẽ SVG trong danh sách để xem hướng dẫn, đánh giá hoặc biên soạn phiên bản mới.</p>
+      {selectedAssetId && (
+        <section aria-label="Chi tiết hình vẽ SVG" style={{ display: "grid", gap: 18, minWidth: 0 }}>
+          <div><Button type="button" variant="secondary" size="sm" onClick={backToList}>Quay lại danh sách</Button></div>
+          {!selectedAsset && !detailError && <p role="status" style={noticeStyle}>Đang tải hình vẽ…</p>}
+          {!selectedAsset && detailError && (
+            <div role="alert" style={{ ...noticeStyle, borderColor: "#e7c3bd", color: "#8a3530" }}>
+              <strong>Chưa thể tải hình vẽ.</strong>
+              <span>{detailError.message}</span>
+              <div><Button type="button" variant="secondary" size="sm" onClick={() => setDetailVersion((value) => value + 1)}>Thử lại</Button></div>
             </div>
           )}
 
           {selectedAsset && (() => {
             const assetReview = teacherStatusMeta(selectedAsset.review_state);
             const assetReadiness = svgReadinessMeta(selectedAsset);
-            const ownDrawing = selectedAsset.visibility_scope === "ORGANIZATION";
+            const ownDrawing = selectedAsset.owned_by_viewer === true;
             return (
               <>
                 <article style={detailCardStyle}>
@@ -271,19 +346,31 @@ export function TeacherSvgCatalogPage() {
                     <div><dt>Nguồn</dt><dd><a href={selectedAsset.source_uri} target="_blank" rel="noreferrer">Mở nguồn SVG</a></dd></div>
                     <div><dt>Giấy phép</dt><dd><a href={selectedAsset.license_uri} target="_blank" rel="noreferrer">{selectedAsset.license_id}</a></dd></div>
                     <div><dt>Phạm vi</dt><dd>{scopeLabel(selectedAsset.visibility_scope)}</dd></div>
+                    <div><dt>Hiển thị cho</dt><dd>{audienceLabel(selectedAsset)}</dd></div>
                   </dl>
                   {selectedAsset.readiness_reasons.length > 0 && <p style={{ margin: 0, color: "var(--s2l-ui-ink-soft)" }}>Ghi chú kiểm tra: {readinessReasonCopy(selectedAsset.readiness_reasons)}</p>}
                   {selectedDetail?.document && (
-                    <div style={drawingStyle}><SvgDrawing document={selectedDetail.document} label={"Bản xem trước: " + selectedAsset.title_vi} /></div>
+                    <div className="s2l-svg-detail-preview" style={drawingStyle}><SvgDrawing document={selectedDetail.document} label={"Bản xem trước: " + selectedAsset.title_vi} /></div>
                   )}
                   {selectedAsset.review_reason && <p style={{ margin: 0 }}>Lý do từ chối: {selectedAsset.review_reason}</p>}
                   {ownDrawing && selectedAsset.review_state === "NOT_SUBMITTED" && (
-                    <div style={{ display: "grid", gap: 6, justifyItems: "start" }}>
+                    <div style={{ display: "grid", gap: 10, justifyItems: "start" }}>
+                      <fieldset style={audienceFieldStyle} disabled={submitting}>
+                        <legend style={{ fontWeight: 700 }}>Phạm vi chia sẻ sau khi duyệt</legend>
+                        {AUDIENCE_CHOICES.map((choice) => (
+                          <label key={choice.value} style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44 }}>
+                            <input type="radio" name="svg-audience" value={choice.value} checked={audience === choice.value} onChange={() => setAudience(choice.value)} />
+                            <span>{choice.label}</span>
+                          </label>
+                        ))}
+                        <small role="note">{AUDIENCE_CHOICES.find((choice) => choice.value === audience)?.help}</small>
+                      </fieldset>
                       <Button type="button" variant="primary" size="sm" disabled={submitting} onClick={() => void handleSubmit(selectedAsset)}>{submitting ? "Đang gửi…" : "Gửi duyệt"}</Button>
-                      <small>Quản trị viên nội dung sẽ duyệt hình và hướng dẫn mới nhất. Hình vẫn chỉ dùng trong trường.</small>
+                      <small>Quản trị viên nội dung sẽ duyệt hình, hướng dẫn mới nhất và phạm vi chia sẻ đã chọn.</small>
                     </div>
                   )}
                   {ownDrawing && selectedAsset.review_state === "PENDING_REVIEW" && <p role="status" style={{ margin: 0 }}>Đã gửi, đang chờ quản trị viên nội dung duyệt.</p>}
+                  {!ownDrawing && selectedAsset.visibility_scope === "ORGANIZATION" && <p style={{ margin: 0 }}>Hình do giáo viên khác tạo: bạn chỉ xem và trình chiếu.</p>}
                   {submitError?.assetId === selectedAsset.catalog_entry_id && <p role="alert" style={{ margin: 0, color: "#8a3530" }}>{submitError.message}</p>}
                 </article>
 
@@ -336,7 +423,7 @@ export function TeacherSvgCatalogPage() {
             );
           })()}
         </section>
-      </div>
+      )}
 
       {playingRevision && selectedDetail?.document && (
         <SvgGuidePlayer
@@ -361,6 +448,10 @@ const noticeStyle = {
   background: "var(--s2l-ui-paper-muted)",
   color: "var(--s2l-ui-ink-soft)",
 };
+
+const filterBarStyle = { display: "flex", flexWrap: "wrap" as const, gap: 12, alignItems: "end" };
+
+const audienceFieldStyle = { display: "grid", gap: 4, margin: 0, padding: 14, border: "1px solid var(--s2l-ui-rule)", borderRadius: 14, minWidth: 0 };
 
 const detailCardStyle = {
   display: "grid",

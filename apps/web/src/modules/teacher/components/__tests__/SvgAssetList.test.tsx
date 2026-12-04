@@ -36,14 +36,19 @@ const asset: SvgCatalogAssetResponseV1 = {
 };
 
 describe("SvgAssetList", () => {
-  it("shows the source and a thumbnail read per item, and keeps unknown chips neutral", async () => {
+  it("lists source, review state and a thumbnail per item, and keeps unknown chips neutral", async () => {
     const loadAsset = vi.fn(async () => asset);
+    const onSelect = vi.fn();
     const { container } = render(
-      <SvgAssetList assets={[{ ...asset, document: null }]} selectedAssetId="asset-1" onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} loadAsset={loadAsset} />,
+      <SvgAssetList assets={[{ ...asset, document: null }]} onSelect={onSelect} onCreate={vi.fn(async () => undefined)} loadAsset={loadAsset} />,
     );
-    expect(screen.getAllByText("Đang xử lý")).toHaveLength(1);
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Hình", "Tiêu đề", "Chủ đề", "Nguồn", "Khả năng hướng dẫn", "Trạng thái duyệt"]);
+    // The unknown readiness and review codes each get one neutral chip.
+    expect(screen.getAllByText("Đang xử lý")).toHaveLength(2);
     expect(container.querySelector("details")?.open).toBe(false);
-    expect(screen.getByText("Nguồn: Trường Mầm Non A")).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "Trường Mầm Non A" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Con mèo" }));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ catalog_entry_id: "asset-1" }));
     const preview = await screen.findByRole("img", { name: "Hình thu nhỏ: Con mèo" });
     expect(loadAsset).toHaveBeenCalledWith("asset-1");
     expect(preview.getAttribute("viewBox")).toBe("0 0 100 100");
@@ -69,7 +74,7 @@ describe("SvgAssetList", () => {
   });
 
   it("uses a valid topic pattern that accepts a hyphen", () => {
-    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} loadAsset={vi.fn()} />);
+    render(<SvgAssetList assets={[]} onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} loadAsset={vi.fn()} />);
     const topicInput = screen.getByLabelText("Mã chủ đề") as HTMLInputElement;
     expect(topicInput.pattern).toBe("[a-z0-9\\-]+");
     topicInput.value = "valid-topic";
@@ -80,7 +85,7 @@ describe("SvgAssetList", () => {
 
   it("trims text fields before validation and sending the asset", async () => {
     const onCreate = vi.fn(async () => undefined);
-    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={onCreate} loadAsset={vi.fn()} />);
+    render(<SvgAssetList assets={[]} onSelect={vi.fn()} onCreate={onCreate} loadAsset={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Tên tiếng Việt"), { target: { value: "  Con mèo  " } });
     fireEvent.change(screen.getByLabelText("Mã chủ đề"), { target: { value: " animals " } });
     fireEvent.change(screen.getByLabelText("Mô tả thay thế"), { target: { value: "  Một con mèo  " } });

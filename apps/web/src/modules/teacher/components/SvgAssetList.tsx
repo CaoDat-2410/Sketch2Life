@@ -1,22 +1,28 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   type SvgCatalogAssetCreateRequestV1,
   type SvgCatalogAssetResponseV1,
 } from "../../../shared/api/teacherSvgCatalogApi";
 import { SvgThumbnail } from "../../../shared/components/SvgDrawing";
-import { Button, FormField, StatusBadge } from "../../../shared/ui";
+import { Button, DataTable, EmptyState, FormField, StatusBadge, type DataTableColumn } from "../../../shared/ui";
 import { FormActionBar } from "./FormActionBar";
 import { teacherStatusMeta } from "../services/teacherStatus";
 
 const MAX_SOURCE_CHARS = 1_000_000;
 const TOPIC_KEY = /^[a-z0-9-]+$/;
 
-const cardStyle = {
-  border: "1px solid var(--s2l-ui-rule)",
-  borderRadius: 18,
-  padding: 16,
-  background: "var(--s2l-ui-paper)",
-  color: "var(--s2l-ui-ink)",
+const titleLinkStyle = {
+  minHeight: 44,
+  padding: 0,
+  border: 0,
+  background: "transparent",
+  color: "inherit",
+  font: "inherit",
+  fontWeight: 700,
+  textAlign: "left" as const,
+  textDecoration: "underline",
+  textUnderlineOffset: 3,
+  cursor: "pointer",
 };
 
 export function validateSvgAssetInput(input: Omit<SvgCatalogAssetCreateRequestV1, "contract">): string | null {
@@ -72,15 +78,18 @@ const emptyForm: AssetForm = {
 
 export interface SvgAssetListProps {
   assets: SvgCatalogAssetResponseV1[];
-  selectedAssetId: string | null;
   onSelect: (asset: SvgCatalogAssetResponseV1) => void;
   onCreate: (body: SvgCatalogAssetCreateRequestV1) => Promise<void>;
   /** Reads one item with its drawing; the list itself carries no drawing. */
   loadAsset: (catalogEntryId: string) => Promise<SvgCatalogAssetResponseV1>;
   creating?: boolean;
+  loading?: boolean;
+  /** A search or filter is active, so an empty list does not mean an empty catalog. */
+  filtered?: boolean;
+  pagination?: ReactNode;
 }
 
-export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, loadAsset, creating = false }: SvgAssetListProps) {
+export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating = false, loading = false, filtered = false, pagination }: SvgAssetListProps) {
   const [form, setForm] = useState<AssetForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,51 +147,55 @@ export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, load
     }
   }
 
+  const columns: DataTableColumn<SvgCatalogAssetResponseV1>[] = [
+    {
+      key: "thumbnail",
+      header: "Hình",
+      render: (asset) => <SvgThumbnail cacheKey={`${asset.catalog_entry_id}:${asset.source_sha256}`} title={asset.title_vi} load={() => loadAsset(asset.catalog_entry_id)} />,
+    },
+    {
+      key: "title",
+      header: "Tiêu đề",
+      render: (asset) => <button type="button" style={titleLinkStyle} onClick={() => onSelect(asset)}>{asset.title_vi}</button>,
+    },
+    { key: "topic", header: "Chủ đề", render: (asset) => asset.topic_key },
+    { key: "source", header: "Nguồn", render: (asset) => asset.source_label },
+    {
+      key: "readiness",
+      header: "Khả năng hướng dẫn",
+      render: (asset) => {
+        const readiness = svgReadinessMeta(asset);
+        return <StatusBadge tone={readiness.tone}>{readiness.label}</StatusBadge>;
+      },
+    },
+    {
+      key: "review",
+      header: "Trạng thái duyệt",
+      render: (asset) => {
+        const review = teacherStatusMeta(asset.review_state);
+        return <StatusBadge tone={review.tone}>{review.label}</StatusBadge>;
+      },
+    },
+  ];
+
   return (
     <section aria-labelledby="svg-assets-heading" style={{ display: "grid", gap: 14 }}>
       <div>
         <h2 id="svg-assets-heading" style={{ margin: 0, fontSize: 22 }}>SVG hiện có</h2>
       </div>
-      {assets.length === 0 ? (
-        <p style={{ ...cardStyle, margin: 0, padding: 20, border: "1px dashed var(--s2l-ui-rule)", background: "var(--s2l-ui-paper-muted)", color: "var(--s2l-ui-ink-soft)", lineHeight: 1.55, textAlign: "center" }}>Chưa có hình vẽ SVG nào. Thêm hình vẽ nguồn bằng biểu mẫu bên dưới.</p>
-      ) : (
-        <div style={{ display: "grid", gap: 12 }}>
-          {assets.map((asset) => {
-            const readinessMeta = svgReadinessMeta(asset);
-            const selected = asset.catalog_entry_id === selectedAssetId;
-            return (
-              <article
-                key={asset.catalog_entry_id}
-                style={{
-                  ...cardStyle,
-                  display: "grid",
-                  gap: 11,
-                  borderColor: selected ? "var(--s2l-ui-primary-400)" : "var(--s2l-ui-rule)",
-                  boxShadow: selected ? "0 0 0 2px var(--s2l-ui-primary-soft)" : undefined,
-                }}
-              >
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => onSelect(asset)}
-                  style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", width: "100%", padding: 0, border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}
-                >
-                  <SvgThumbnail cacheKey={`${asset.catalog_entry_id}:${asset.source_sha256}`} title={asset.title_vi} load={() => loadAsset(asset.catalog_entry_id)} />
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <strong style={{ display: "block", fontSize: 17 }}>{asset.title_vi}</strong>
-                    <small style={{ display: "block", marginTop: 3, color: "var(--s2l-ui-ink-soft)" }}>Chủ đề: {asset.topic_key}</small>
-                    <small style={{ display: "block", marginTop: 3, color: "var(--s2l-ui-ink-soft)" }}>Nguồn: {asset.source_label}</small>
-                  </span>
-                  <span aria-hidden="true" style={{ color: "var(--s2l-ui-ink-soft)" }}>›</span>
-                </button>
-                <span style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
-                  <StatusBadge tone={readinessMeta.tone}>{readinessMeta.label}</StatusBadge>
-                </span>
-              </article>
-            );
-          })}
-        </div>
-      )}
+      <div className="s2l-data-card" style={{ minWidth: 0, padding: 0, overflow: "hidden" }}>
+        <DataTable
+          caption="Danh sách hình vẽ SVG"
+          columns={columns}
+          rows={assets}
+          getRowKey={(asset) => asset.catalog_entry_id}
+          loading={loading}
+          emptyState={filtered
+            ? <EmptyState title="Không có hình phù hợp" description="Thử từ khóa khác hoặc bỏ bớt bộ lọc." />
+            : <EmptyState title="Chưa có hình vẽ SVG nào" description="Thêm hình vẽ nguồn bằng biểu mẫu bên dưới." />}
+        />
+      </div>
+      {pagination}
 
       <details className="tw-card tp-collapsible tp-form-column" style={{ padding: 20 }}>
         <summary style={{ cursor: "pointer", fontSize: 16, fontWeight: 750, minHeight: 28 }}>Thêm SVG cho tổ chức</summary>
