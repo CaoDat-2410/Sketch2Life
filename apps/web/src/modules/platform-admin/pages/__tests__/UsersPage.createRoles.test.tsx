@@ -92,6 +92,29 @@ describe("Platform Admin account creation roles (SRS UC-13)", () => {
     );
   });
 
+  it("disables schools that already have a manager when creating one", async () => {
+    vi.spyOn(backendApi, "listPlatformAccounts").mockResolvedValue({
+      items: [], total: 0, limit: 25, next_cursor: null,
+    });
+    vi.spyOn(adminService, "readAllPages")
+      .mockResolvedValueOnce({ items: [
+        { organization_id: "assigned-school", display_name: "Trường đã có quản lý", state: "active", revision: 1 },
+        { organization_id: "free-school", display_name: "Trường còn trống", state: "active", revision: 1 },
+      ], total: 2 })
+      .mockResolvedValueOnce({ items: [
+        { account_id: "manager-1", email: "manager@example.test", display_name: "Cô Mai", role: "school_manager", state: "active", revision: 1, organization_ids: ["assigned-school"] },
+      ], total: 1 });
+    render(<MemoryRouter><PortalSessionProvider><UsersPage /></PortalSessionProvider></MemoryRouter>);
+    await screen.findByText("Chưa có tài khoản");
+    fireEvent.click(screen.getByRole("button", { name: "Tạo tài khoản" }));
+
+    const schoolChoice = screen.getByRole("combobox", { name: "Trường học cho tài khoản mới" });
+    await waitFor(() => expect((schoolChoice as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(schoolChoice);
+    expect(screen.getByRole("option", { name: /Trường đã có quản lý/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("option", { name: "Trường còn trống" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("explains when the organization list has no active school", async () => {
     vi.spyOn(backendApi, "listPlatformAccounts").mockResolvedValue({
       items: [], total: 0, limit: 25, next_cursor: null,
