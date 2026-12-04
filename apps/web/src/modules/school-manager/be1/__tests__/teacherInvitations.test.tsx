@@ -57,6 +57,7 @@ beforeEach(() => {
   idempotencySequence = 0;
   vi.stubEnv("VITE_BE1_BASE_URL", "https://be1.example.test/");
   vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-qa");
+  vi.spyOn(backendApi, "configuredOrganizationId").mockReturnValue("org-qa");
   vi.spyOn(authService, "getIdToken").mockResolvedValue("test-token");
   vi.spyOn(backendApi, "createIdempotencyKey").mockImplementation(
     () => `invitation-test-key-${++idempotencySequence}`,
@@ -105,8 +106,21 @@ describe("TeacherInvitationsPanel", () => {
     enterEmail("mai@example.com");
     submitInvite();
 
-    expect(await screen.findByText("Không thể gửi lời mời đến email này.")).toBeTruthy();
+    expect(await screen.findByText(/Không thể mời email này với trạng thái tài khoản hiện tại/)).toBeTruthy();
     expect(screen.queryByText(/already exists|account exists/i)).toBeNull();
+  });
+
+  it.each([
+    [429, "RATE_LIMITED", /gửi quá nhiều lời mời/],
+    [403, "ACTION_NOT_ALLOWED", /không có quyền mời giáo viên/],
+    [422, "INVALID_REQUEST", /kiểm tra lại thông tin/],
+  ])("explains invitation validation status %s", async (status, code, message) => {
+    queueApiError(code, "private server details", status);
+    render(<TeacherInvitationsPanel />);
+    enterEmail("mai@example.com");
+    submitInvite();
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText("private server details")).toBeNull();
   });
 
   it("rotates the key after an idempotency mismatch", async () => {

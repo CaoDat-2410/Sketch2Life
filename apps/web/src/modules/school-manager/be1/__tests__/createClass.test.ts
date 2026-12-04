@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classService, type Be1CreatedClassResponse } from "../services/classService";
+import * as backendApi from "../../../../shared/api/backendApi";
 
 beforeEach(() => {
   vi.stubEnv("VITE_BE1_BASE_URL", "https://api.example.test");
   vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-test");
+  vi.spyOn(backendApi, "configuredOrganizationId").mockReturnValue("org-test");
 });
 
 afterEach(() => {
@@ -27,6 +29,11 @@ async function stubFetch() {
 }
 
 describe("classService.createClass Idempotency-Key", () => {
+  it.each(["   ", "a".repeat(201)])("rejects an invalid class name before sending", async (name) => {
+    const calls = await stubFetch();
+    await expect(classService.createClass(name)).rejects.toMatchObject({ status: 422, code: "INVALID_REQUEST" });
+    expect(calls).toHaveLength(0);
+  });
   it("sends a fresh key per action and types state and assignment_revision", async () => {
     const calls = await stubFetch();
 

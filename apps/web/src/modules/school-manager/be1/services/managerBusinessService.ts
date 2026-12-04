@@ -264,6 +264,8 @@ function safeDataRequestError(cause: unknown, fallback: string): unknown {
     ? cause
     : new AdminBe1Error("Chưa rõ kết quả. Hãy kiểm tra trạng thái trước khi gửi lại.", 0, "NETWORK_ERROR", undefined, true);
   const message = source.status === 404 ? "Không tìm thấy yêu cầu hoặc bạn không có quyền truy cập."
+    : source.status === 401 ? "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại."
+    : source.status === 429 ? "Bạn đã gửi quá nhiều yêu cầu dữ liệu. Hãy chờ trước khi thử lại."
     : source.status === 403 ? "Không có quyền thực hiện thao tác này."
     : source.status === 0 ? fallback
     : source.status === 400 || source.status === 422 ? "Thông tin yêu cầu chưa hợp lệ. Hãy kiểm tra lại."
@@ -304,6 +306,7 @@ function dataRequest(value: unknown, requestId: string): Be1DataRequest {
 }
 
 function membershipErrorMessage(status: number, code: string) {
+  if (status === 429) return "Bạn thao tác quá nhanh. Hãy chờ rồi thử lại.";
   if (status === 404 || code === "RESOURCE_NOT_FOUND") return "Không tìm thấy nhóm hoặc membership yêu cầu.";
   if (code === "STALE_REVISION") return "Danh sách đã thay đổi. Hãy tải lại số lượng và thử lại.";
   if (code === "INVALID_STATE_TRANSITION") return "Membership đã thay đổi trạng thái. Hãy làm mới danh sách.";
@@ -312,7 +315,7 @@ function membershipErrorMessage(status: number, code: string) {
   if (status === 503 || code === "PROVIDER_UNAVAILABLE") return "Dịch vụ tạm thời chưa sẵn sàng. Hãy thử lại sau.";
   if (status === 401) return "Phiên đăng nhập chưa sẵn sàng. Hãy đăng nhập lại.";
   if (status === 403) return "Tài khoản không có quyền thực hiện thao tác này.";
-  if (status === 400 || code === "INVALID_REQUEST") return "Yêu cầu chưa hợp lệ. Hãy kiểm tra bộ lọc rồi thử lại.";
+  if (status === 400 || status === 422 || code === "INVALID_REQUEST") return "Yêu cầu chưa hợp lệ. Hãy kiểm tra thông tin rồi thử lại.";
   return "Không thể tải hoặc cập nhật membership lúc này.";
 }
 

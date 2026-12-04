@@ -117,6 +117,7 @@ MESSAGES: Mapping[str, str] = {
     "STALE_REVISION": "Thông tin đã thay đổi. Vui lòng tải lại và thử lại.",
     "PUSH_PLATFORM_UNSUPPORTED": "Nền tảng thông báo đẩy này chưa được hỗ trợ.",
     "PUSH_REGISTRATION_UNAVAILABLE": "Đăng ký thông báo đẩy tạm thời chưa sẵn sàng.",
+    "ACCOUNT_SETUP_UNAVAILABLE": "Không thể thiết lập tài khoản với email này. Kiểm tra tài khoản và phân công hiện tại với quản trị viên trước khi thử lại.",
     "PROVIDER_UNAVAILABLE": "Dịch vụ tạm thời chưa sẵn sàng. Vui lòng thử lại sau.",
     "PARENT_STORY_RUN_STORE_UNAVAILABLE": (
         "Kho lưu trữ lượt kể chuyện tạm thời chưa sẵn sàng. Vui lòng thử lại sau."

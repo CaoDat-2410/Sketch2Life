@@ -78,9 +78,12 @@ export const teacherInvitationService = {
 /** Maps API and network outcomes to safe manager copy without exposing server text. */
 export function teacherInvitationOutcomeMessage(cause: unknown): TeacherInvitationOutcomeMessage {
   if (cause instanceof AdminBe1Error) {
+    if (cause.status === 401) {
+      return { message: "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại trước khi gửi lời mời.", keepIdempotencyKey: true };
+    }
     if (cause.status === 409 && cause.code === "ACCOUNT_SETUP_UNAVAILABLE") {
       return {
-        message: "Không thể gửi lời mời đến email này.",
+        message: "Không thể mời email này với trạng thái tài khoản hiện tại. Nhờ quản trị viên kiểm tra tài khoản và phân công; hoặc sử dụng email khác. Nếu đã có lời mời chờ xác minh, hãy dùng chức năng gửi lại lời mời.",
         keepIdempotencyKey: false,
       };
     }
@@ -92,7 +95,21 @@ export function teacherInvitationOutcomeMessage(cause: unknown): TeacherInvitati
       };
     }
 
-    if (cause.status === 400) {
+    if (cause.status === 429) {
+      return {
+        message: "Bạn đã gửi quá nhiều lời mời. Hãy chờ trước khi thử lại.",
+        keepIdempotencyKey: true,
+      };
+    }
+
+    if (cause.status === 403) {
+      return {
+        message: "Bạn không có quyền mời giáo viên cho trường này. Nhờ quản trị viên kiểm tra phân công quản lý trường.",
+        keepIdempotencyKey: false,
+      };
+    }
+
+    if (cause.status === 400 || cause.status === 422) {
       return {
         message: "Yêu cầu chưa hợp lệ. Hãy kiểm tra lại thông tin.",
         keepIdempotencyKey: false,

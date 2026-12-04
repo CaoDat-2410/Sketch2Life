@@ -289,7 +289,7 @@ describe("School Manager business API adapter", () => {
 
     mocks.adminApiRequest.mockRejectedValueOnce(new mocks.AdminBe1Error("raw", 400, "INVALID_REQUEST"));
     await expect(managerBusinessService.parentGroupMembers("group-1"))
-      .rejects.toMatchObject({ message: "Yêu cầu chưa hợp lệ. Hãy kiểm tra bộ lọc rồi thử lại." });
+      .rejects.toMatchObject({ message: "Yêu cầu chưa hợp lệ. Hãy kiểm tra thông tin rồi thử lại." });
 
     mocks.adminApiRequest.mockRejectedValueOnce(new mocks.AdminBe1Error("raw", 409, "INVALID_TRANSITION"));
     await expect(managerBusinessService.revokeParentGroupMember("group-1", "member-1", 1, "revoke-key"))

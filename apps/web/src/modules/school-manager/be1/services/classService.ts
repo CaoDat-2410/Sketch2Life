@@ -245,13 +245,15 @@ export const classService = {
     ),
   /** One Idempotency-Key per user action: the caller passes the same key when it retries that action. */
   createClass: async (displayName: string, idempotencyKey: string = createIdempotencyKey()) => {
+    const name = displayName.trim()
+    if (!name || name.length > 200) throw new AdminBe1Error('Tên lớp phải có từ 1 đến 200 ký tự.', 422, 'INVALID_REQUEST')
     const organization = adminOrganizationId()
     return adminBe1Request<Be1CreatedClassResponse>(
       `/organizations/${encodeURIComponent(organization)}/classes`,
       {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ display_name: displayName }),
+        body: JSON.stringify({ display_name: name }),
       },
     )
   },
@@ -260,6 +262,11 @@ export const classService = {
 /** FEAT-066 M9-B: page message for a failed assignment and whether the page reloads. */
 export function assignmentOutcomeMessage(cause: unknown): { text: string; reload: boolean } {
   if (cause instanceof AdminBe1Error) {
+    if (cause.status === 401) return { text: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', reload: false }
+    if (cause.status === 429) return { text: 'Bạn thao tác quá nhanh. Hãy chờ rồi thử lại.', reload: false }
+    if (cause.status === 400 || cause.status === 422) return { text: 'Thông tin phân công chưa hợp lệ. Hãy kiểm tra lớp và giáo viên đã chọn.', reload: false }
+    if (cause.code === 'STALE_REVISION') return { text: 'Phân công đã thay đổi. Hãy kiểm tra danh sách mới trước khi xác nhận lại.', reload: true }
+    if (cause.code === 'INVALID_STATE_TRANSITION') return { text: 'Trạng thái hiện tại của lớp không cho phép phân công. Hãy kiểm tra lại lớp.', reload: true }
     if (cause.code === 'TEACHER_ASSIGNMENT_REQUIRED') {
       return { text: 'Lớp hiện không có Giáo viên phụ trách. Danh sách lớp đã được tải lại.', reload: true }
     }
@@ -267,7 +274,7 @@ export function assignmentOutcomeMessage(cause: unknown): { text: string; reload
     if (cause.status === 404) return { text: 'Không thể hoàn tất phân công; danh sách đã được tải lại.', reload: true }
     if (cause.status === 403) return { text: 'Tài khoản không có quyền phân công.', reload: false }
   }
-  return { text: cause instanceof Error ? cause.message : 'Không thể phân công Giáo viên lúc này.', reload: false }
+  return { text: 'Chưa thể xác nhận kết quả phân công. Hãy tải lại danh sách trước khi thử lại.', reload: false }
 }
 
 const NOT_FOUND_OR_NO_ACCESS = 'Không tìm thấy lớp hoặc bạn không có quyền truy cập. Danh sách lớp đã được tải lại.'
