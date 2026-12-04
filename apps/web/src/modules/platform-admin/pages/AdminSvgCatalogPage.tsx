@@ -5,6 +5,7 @@ import { AdminSelect } from "../components/AdminSelect";
 import { svgAudienceLabel, SvgCreatePanel, SvgItemWorkspace, SvgReadinessState, SvgState } from "../components/AdminSvgPanels";
 import { Button, CursorPager, Feedback, Heading, LoadBoundary, SearchForm, Table } from "../components/AdminUI";
 import { adminError, useAdminQuery } from "../components/adminHooks";
+import { ImportRunner } from "../components/ImportRunner";
 import { read, type AdminSession } from "../services/adminService";
 import {
   bulkApproveSvgCatalogAssets,
@@ -363,6 +364,7 @@ function SampleImportStatus({ state }: { state: SampleImportState }) {
         {state.busy && state.progress && <span> · đang nạp tiếp…</span>}
         {state.notice && <span> · {state.notice}</span>}
       </div>
+      {state.busy && <ImportRunner done={state.progress?.done ?? 0} total={state.progress?.total ?? 1} />}
       {state.progress && <progress aria-label="Tiến độ nạp" value={state.progress.done} max={Math.max(1, state.progress.total)} />}
       <Feedback error={state.error} />
       {state.failures.length > 0 && (
