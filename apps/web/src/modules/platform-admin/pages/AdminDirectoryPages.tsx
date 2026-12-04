@@ -1,4 +1,5 @@
 import { AdminSelect } from '../components/AdminSelect'
+import type { ManagedAccount } from '../services/userService'
 import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -136,6 +137,10 @@ export function OrganizationsPage() {
   const [editing, setEditing] = useState<Organization | null>(null);
   const [editName, setEditName] = useState("");
   const [editState, setEditState] = useState("");
+  const managers = useAdminQuery(
+    () => editing ? readAllPages<ManagedAccount>("/accounts") : Promise.resolve({ items: [] as ManagedAccount[] }),
+    editing?.organization_id ?? "",
+  );
   const q = useAdminQuery(
     () => read<Page<Organization>>("/organizations" + query({ search, state, cursor: pagination.cursor, limit: 25 })),
     JSON.stringify([search, state, pagination.cursor]),
@@ -196,6 +201,14 @@ export function OrganizationsPage() {
             <div><h2 id="pa-org-edit-title">Chỉnh sửa trường học</h2><p>{editing.display_name}</p></div>
           </div>
           <Feedback {...editCmd} />
+          <section className="pa-org-managers" aria-label="Quản lý trường được phân công">
+            <div className="pa-org-managers-heading"><h3>Quản lý trường</h3><Link to="/platform/accounts">Quản lý phân công <ArrowUpRight size={14} aria-hidden="true" /></Link></div>
+            {managers.loading ? <p>Đang tải quản lý trường…</p> : managers.error ? <p role="alert">{managers.error} <button type="button" onClick={managers.reload}>Thử lại</button></p> : (() => {
+              const assigned = (managers.data?.items ?? []).filter((account) => account.organization_ids?.includes(editing.organization_id));
+              const unavailable = (managers.data?.items ?? []).some((account) => account.role === 'school_manager' && !Array.isArray(account.organization_ids));
+              return assigned.length ? <ul>{assigned.map((account) => <li key={account.account_id}><span className="pa-avatar" aria-hidden="true"><Users size={18} /></span><div><strong>{account.display_name || 'Quản lý trường'}</strong><span>{account.email || 'Chưa có email'}</span></div><Status value={account.state} /></li>)}</ul> : <p>{unavailable ? 'Chưa tải được thông tin phân công từ máy chủ.' : 'Chưa có quản lý được phân công cho trường này.'}</p>;
+            })()}
+          </section>
           <Form onSubmit={() => {
             if (editCmd.busy || !editName.trim()) return;
             const payload = { display_name: editName.trim(), ...(editState ? { state: editState } : {}) };
@@ -286,7 +299,7 @@ export function OrganizationsPage() {
             columns={[
               { title: "Trường học", render: (row) => <div className="pa-person">
                 <span className="pa-avatar" aria-hidden="true">{row.display_name.replace(/^\[TEST\]\s*/, "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}</span>
-                <strong>{row.display_name}</strong>
+                <button type="button" className="pa-org-name-button" onClick={() => { setEditing(row); setEditName(row.display_name); setEditState(""); editCmd.clear(); }}>{row.display_name}</button>
               </div> },
               { title: "Mã trường", render: (row) => <code className="pa-org-code" title={row.organization_id}
                 tabIndex={0} aria-label={"Mã trường: " + row.organization_id}>{short(row.organization_id)}</code> },

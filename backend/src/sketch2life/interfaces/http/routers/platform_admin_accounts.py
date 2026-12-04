@@ -107,6 +107,7 @@ class AccountResponse(BaseModel):
     role: AccountRole | None
     state: AccountState
     revision: int = Field(ge=1)
+    organization_ids: list[str] = Field(default_factory=list)
 
 
 class AccountPageResponse(BaseModel):
@@ -486,8 +487,17 @@ def list_accounts(
     next_cursor = (
         _encode_cursor(rows[-1].created_at, rows[-1].account_id) if has_more and rows else None
     )
+    assignments = list(db.scalars(select(OrganizationAssignmentModel).where(
+        OrganizationAssignmentModel.subject.in_([row.subject for row in rows]),
+        OrganizationAssignmentModel.role == "school_admin",
+        OrganizationAssignmentModel.class_id.is_(None),
+        OrganizationAssignmentModel.active.is_(True),
+    ))) if rows else []
     return AccountPageResponse(
-        items=[_response(row, profiles.get(row.subject)) for row in rows],
+        items=[_response(row, profiles.get(row.subject)).model_copy(update={
+            "organization_ids": sorted({assignment.organization_id for assignment in assignments
+                                        if assignment.subject == row.subject and row.account_role == "school_manager"}),
+        }) for row in rows],
         total=total,
         limit=limit,
         offset=0 if position is not None else offset,

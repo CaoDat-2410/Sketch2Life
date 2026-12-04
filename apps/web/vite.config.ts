@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir: repositoryRoot,
+    resolve: { dedupe: ['react', 'react-dom'] },
     server: {
       allowedHosts: (env.SKETCH2LIFE_WEB_ALLOWED_HOSTS || '').split(',').map((host) => host.trim()).filter(Boolean),
       proxy: {

@@ -163,8 +163,10 @@ export function UsersPage() {
   }
 
   const saveRole = async (account: ManagedAccount) => {
-    const role = roleEdits[account.account_id]
-    if (mutating || !role || (role === account.role && !organizationEdits[account.account_id]) || loadState !== 'ready' || !hasFirebaseAuthBridge()) return
+    const role = schoolTarget?.account_id === account.account_id ? 'school_manager' : roleEdits[account.account_id]
+    if (mutating) return
+    if (loadState !== 'ready' || !hasFirebaseAuthBridge()) { setActionError('Phiên đăng nhập chưa sẵn sàng. Hãy tải lại danh sách hoặc đăng nhập lại.'); return }
+    if (!role || (role === account.role && !organizationEdits[account.account_id])) { setActionError('Chọn trường học trước khi lưu.'); return }
     const org = role === 'school_manager' ? organizationEdits[account.account_id]?.trim() : undefined
     if (role === 'school_manager' && !org) { setActionError('Nhập mã tổ chức trước khi gán vai trò Quản lý trường.'); return }
     setMutating(true); setActionError(''); setNotice('')
@@ -282,6 +284,7 @@ export function UsersPage() {
       <AccessibleDialog className='platform-accounts accounts-email-dialog' open={Boolean(schoolTarget)} onOpenChange={(open) => { if (!open && !mutating) setSchoolTarget(null) }} title='Chỉnh trường' description={schoolTarget?.email || ''} showClose={!mutating}>
         <h2>Chỉnh trường cho Quản lý trường</h2>
         <p>{schoolTarget?.email}</p>
+        {schoolTarget && <p>Trường hiện tại: {schoolTarget.organization_ids === undefined ? 'Chưa tải được thông tin phân công từ máy chủ' : schoolTarget.organization_ids.length ? schoolTarget.organization_ids.map((id) => schools.data?.items.find((school) => school.organization_id === id)?.display_name || id).join(', ') : 'Chưa phân công'}</p>}
         {schoolTarget && <label className='accounts-inline-organization'><span>Trường học mới</span><AdminSelect required aria-label='Trường học mới' value={organizationEdits[schoolTarget.account_id] ?? ''} onChange={(event) => setOrganizationEdits((current) => ({ ...current, [schoolTarget.account_id]: event.target.value }))} disabled={mutating || schools.loading || activeSchools.length === 0}><option value=''>{activeSchools.length ? 'Chọn trường học' : 'Không có trường đang hoạt động'}</option>{activeSchools.map((school) => <option key={school.organization_id} value={school.organization_id}>{school.display_name}</option>)}</AdminSelect></label>}
         {actionError && <p role='alert'>{actionError}</p>}
         <div className='accounts-row-actions'><button type='button' className='accounts-button' disabled={mutating} onClick={() => setSchoolTarget(null)}>Hủy</button><button type='button' className='accounts-button accounts-button-primary' disabled={!schoolTarget || !organizationEdits[schoolTarget.account_id]?.trim() || mutating} onClick={() => schoolTarget && void saveRole(schoolTarget)}>Lưu trường</button></div>

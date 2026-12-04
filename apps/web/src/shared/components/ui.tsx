@@ -41,6 +41,9 @@ export function AccessibleDialog({
           className={`s2l-dialog-content ${className}`.trim()}
           onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
+          onInteractOutside={(event) => {
+            if (event.target instanceof Element && event.target.closest('.s2l-select-menu')) event.preventDefault();
+          }}
         >
           <DialogPrimitive.Title className={showTitle ? "s2l-dialog-title" : "s2l-sr-only"}>{titleIcon}{title}</DialogPrimitive.Title>
           {description && (
