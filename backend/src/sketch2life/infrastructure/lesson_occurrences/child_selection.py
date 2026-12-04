@@ -11,8 +11,8 @@ locks (FR-T-14: a revoked assignment is 404 at the next call). The state machine
 ``decide_next`` of the domain module; this module reads the facts, writes the rows and keeps the
 guards of the plan (D1 to D13):
 
-* only ``SYNTHETIC_DEV`` children behind the local/test synthetic gate are ever candidates; a REAL
-  child is never one (X-19: no valid consent state exists);
+* only ``SYNTHETIC_DEV`` children behind the synthetic gate (local/test pilot or opted-in staging)
+  are ever candidates; a REAL child is never one (X-19: no valid consent state exists);
 * the drawn index, the generator and any seed stay local to ``pick_child``; the evidence row, the
   receipt and the audit row hold the selection id or opaque refs only, never a name;
 * no run, job, claim, quota usage or occurrence write exists before the T-4b2 create;
@@ -94,13 +94,15 @@ def _utcnow() -> datetime:
 
 @dataclass(frozen=True, slots=True)
 class SyntheticGate:
-    """The local/test synthetic gate (the condition of ``parent_runtime``): off means none."""
+    """The synthetic candidate gate (local/test pilot or opted-in staging): off means none."""
 
     enabled: bool
 
 
 def synthetic_gate_from_settings(settings: Any) -> SyntheticGate:
-    enabled = settings.env in {"local", "test"} and settings.synthetic_pilot_enabled is True
+    local = settings.env in {"local", "test"} and settings.synthetic_pilot_enabled is True
+    staging = settings.env == "staging" and settings.staging_synthetic_profiles_enabled is True
+    enabled = local or staging
     return SyntheticGate(enabled=bool(enabled))
 
 

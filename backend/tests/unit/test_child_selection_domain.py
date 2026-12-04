@@ -472,7 +472,9 @@ def test_the_real_origin_never_appears_in_the_selection_source() -> None:
 def test_the_synthetic_gate_follows_the_parent_runtime_condition(
     env: str, flag: Any, expected: bool
 ) -> None:
-    settings = SimpleNamespace(env=env, synthetic_pilot_enabled=flag)
+    settings = SimpleNamespace(
+        env=env, synthetic_pilot_enabled=flag, staging_synthetic_profiles_enabled=False
+    )
     assert infra.synthetic_gate_from_settings(settings).enabled is expected
 
 

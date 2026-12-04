@@ -5,14 +5,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
+from time import monotonic
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+_LOG = logging.getLogger(__name__)
 
 
 class ProviderError(Exception):
@@ -53,6 +57,26 @@ def _append_invoice(url: str, invoice_id: str) -> str:
     )
 
 
+def _failure_cause(error: Exception) -> str:
+    """Name a transport failure without echoing the request or the response body."""
+    if isinstance(error, HTTPError):
+        return f"HTTPError status={error.code}"
+    cause = error
+    if isinstance(error, URLError) and isinstance(error.reason, Exception):
+        cause = error.reason
+    errno = getattr(cause, "errno", None)
+    return f"{type(cause).__name__} errno={errno}" if errno else type(cause).__name__
+
+
+def _log_provider_failure(url: str, cause: str, started: float) -> None:
+    _LOG.warning(
+        "payment provider call failed: host=%s cause=%s elapsed_seconds=%.1f",
+        urlsplit(url).hostname,
+        cause,
+        monotonic() - started,
+    )
+
+
 def _post_json(url: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
     request = Request(
         url,
@@ -60,6 +84,7 @@ def _post_json(url: str, payload: dict[str, Any], timeout: int) -> dict[str, Any
         headers={"Accept": "application/json", "Content-Type": "application/json"},
         method="POST",
     )
+    started = monotonic()
     try:
 
         class RejectRedirects(HTTPRedirectHandler):
@@ -70,9 +95,11 @@ def _post_json(url: str, payload: dict[str, Any], timeout: int) -> dict[str, Any
 
         with build_opener(RejectRedirects).open(request, timeout=timeout) as response:
             if not 200 <= response.status < 300:
+                _log_provider_failure(url, f"status={response.status}", started)
                 raise ProviderError("PAYMENT_PROVIDER_UNAVAILABLE", 503)
             result = json.loads(response.read(256_000).decode("utf-8"))
-    except (URLError, TimeoutError, OSError, ValueError):
+    except (URLError, TimeoutError, OSError, ValueError) as error:
+        _log_provider_failure(url, _failure_cause(error), started)
         raise ProviderError("PAYMENT_PROVIDER_UNAVAILABLE", 503) from None
     if not isinstance(result, dict):
         raise ProviderError("PAYMENT_PROVIDER_INVALID_RESPONSE", 503)

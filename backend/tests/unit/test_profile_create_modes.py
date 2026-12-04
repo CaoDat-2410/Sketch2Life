@@ -309,13 +309,24 @@ def test_an_assigned_teacher_creates_a_synthetic_profile_on_opted_in_staging() -
     assert db.commits == 1
 
 
-def test_opted_in_staging_still_has_no_sample_child_gate() -> None:
+@pytest.mark.parametrize(
+    ("env", "synthetic", "staging_synthetic", "enabled"),
+    [
+        ("staging", False, True, True),
+        ("staging", True, False, False),
+        ("production", True, True, False),
+        ("local", False, True, False),
+    ],
+)
+def test_sample_child_gate_opens_on_opted_in_staging_only(
+    env: str, synthetic: bool, staging_synthetic: bool, enabled: bool
+) -> None:
     from sketch2life.infrastructure.lesson_occurrences.child_selection import (
         synthetic_gate_from_settings,
     )
 
-    settings = _runtime(env="staging", synthetic=True, staging_synthetic=True).settings
-    assert synthetic_gate_from_settings(settings).enabled is False
+    settings = _runtime(env=env, synthetic=synthetic, staging_synthetic=staging_synthetic).settings
+    assert synthetic_gate_from_settings(settings).enabled is enabled
 
 
 def test_the_setting_defaults_off() -> None:
