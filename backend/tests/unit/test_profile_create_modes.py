@@ -49,6 +49,7 @@ def _runtime(
     env: str = "test",
     synthetic: bool = True,
     real: bool = False,
+    staging_synthetic: bool = False,
     key: str | None = RECEIPT_KEY,
     limiter: SlidingWindowLimiter | None = None,
 ) -> be1_registry.Be1Runtime:
@@ -58,6 +59,7 @@ def _runtime(
             settings=SimpleNamespace(
                 env=env,
                 synthetic_pilot_enabled=synthetic,
+                staging_synthetic_profiles_enabled=staging_synthetic,
                 real_profile_data_enabled=real,
                 profile_receipt_hmac_key=SecretStr(key) if key is not None else None,
             ),
@@ -184,11 +186,23 @@ def _http_error(**kwargs: Any) -> HTTPException:
 @pytest.mark.parametrize("real", [False, True])
 def test_matrix_without_consent_id_is_synthetic_when_the_pilot_is_on(real: bool) -> None:
     assert (
-        _mode(env="test", synthetic_pilot_enabled=True, real_enabled=real, consent_id=None)
+        _mode(
+            env="test",
+            synthetic_pilot_enabled=True,
+            staging_synthetic_enabled=False,
+            real_enabled=real,
+            consent_id=None,
+        )
         == "synthetic"
     )
     assert (
-        _mode(env="local", synthetic_pilot_enabled=True, real_enabled=real, consent_id=None)
+        _mode(
+            env="local",
+            synthetic_pilot_enabled=True,
+            staging_synthetic_enabled=False,
+            real_enabled=real,
+            consent_id=None,
+        )
         == "synthetic"
     )
 
@@ -200,12 +214,20 @@ def test_matrix_without_consent_id_and_without_the_pilot_is_409_unless_real_is_o
     env: str, pilot: bool
 ) -> None:
     error = _http_error(
-        env=env, synthetic_pilot_enabled=pilot, real_enabled=False, consent_id=None
+        env=env,
+        synthetic_pilot_enabled=pilot,
+        staging_synthetic_enabled=False,
+        real_enabled=False,
+        consent_id=None,
     )
     assert error.status_code == 409
     assert cast(dict[str, Any], error.detail)["code"] == "SYNTHETIC_PROFILE_CREATION_UNAVAILABLE"
     required = _http_error(
-        env=env, synthetic_pilot_enabled=pilot, real_enabled=True, consent_id=None
+        env=env,
+        synthetic_pilot_enabled=pilot,
+        staging_synthetic_enabled=False,
+        real_enabled=True,
+        consent_id=None,
     )
     assert required.status_code == 400
     assert required.detail == {
@@ -217,7 +239,11 @@ def test_matrix_without_consent_id_and_without_the_pilot_is_409_unless_real_is_o
 @pytest.mark.parametrize("pilot", [False, True])
 def test_matrix_with_consent_id_while_real_data_is_off_is_unknown_field(pilot: bool) -> None:
     error = _http_error(
-        env="test", synthetic_pilot_enabled=pilot, real_enabled=False, consent_id="c-1"
+        env="test",
+        synthetic_pilot_enabled=pilot,
+        staging_synthetic_enabled=False,
+        real_enabled=False,
+        consent_id="c-1",
     )
     assert error.status_code == 400
     assert error.detail == {
@@ -229,15 +255,74 @@ def test_matrix_with_consent_id_while_real_data_is_off_is_unknown_field(pilot: b
 @pytest.mark.parametrize(("env", "pilot"), [("test", True), ("production", False), ("test", False)])
 def test_matrix_with_consent_id_while_real_data_is_on_is_the_gate(env: str, pilot: bool) -> None:
     assert (
-        _mode(env=env, synthetic_pilot_enabled=pilot, real_enabled=True, consent_id="c-1")
+        _mode(
+            env=env,
+            synthetic_pilot_enabled=pilot,
+            staging_synthetic_enabled=False,
+            real_enabled=True,
+            consent_id="c-1",
+        )
         == "real_gate"
     )
+
+
+@pytest.mark.parametrize("pilot", [False, True])
+def test_the_staging_opt_in_makes_staging_synthetic_whatever_the_pilot_flag(pilot: bool) -> None:
+    mode = _mode(
+        env="staging",
+        synthetic_pilot_enabled=pilot,
+        staging_synthetic_enabled=True,
+        real_enabled=False,
+        consent_id=None,
+    )
+    assert mode == "synthetic"
+
+
+@pytest.mark.parametrize("env", ["local", "test", "production"])
+def test_the_staging_opt_in_opens_nothing_outside_staging(env: str) -> None:
+    error = _http_error(
+        env=env,
+        synthetic_pilot_enabled=False,
+        staging_synthetic_enabled=True,
+        real_enabled=False,
+        consent_id=None,
+    )
+    assert cast(dict[str, Any], error.detail)["code"] == "SYNTHETIC_PROFILE_CREATION_UNAVAILABLE"
+
+
+def test_the_staging_opt_in_never_accepts_a_consent_id() -> None:
+    error = _http_error(
+        env="staging",
+        synthetic_pilot_enabled=False,
+        staging_synthetic_enabled=True,
+        real_enabled=False,
+        consent_id="c-1",
+    )
+    assert error.status_code == 400
+
+
+def test_an_assigned_teacher_creates_a_synthetic_profile_on_opted_in_staging() -> None:
+    db = FakeSession([_class(), _class()])
+    body = _create(db, runtime=_runtime(env="staging", synthetic=False, staging_synthetic=True))
+    assert body["data_origin"] == "SYNTHETIC_DEV"
+    assert len([row for row in db.added if isinstance(row, ManagedProfileModel)]) == 1
+    assert db.commits == 1
+
+
+def test_opted_in_staging_still_has_no_sample_child_gate() -> None:
+    from sketch2life.infrastructure.lesson_occurrences.child_selection import (
+        synthetic_gate_from_settings,
+    )
+
+    settings = _runtime(env="staging", synthetic=True, staging_synthetic=True).settings
+    assert synthetic_gate_from_settings(settings).enabled is False
 
 
 def test_the_setting_defaults_off() -> None:
     from sketch2life.infrastructure.config.settings import Settings
 
     assert Settings.model_fields["real_profile_data_enabled"].default is False
+    assert Settings.model_fields["staging_synthetic_profiles_enabled"].default is False
 
 
 # ------------------------------------------------------------------ receipt helpers

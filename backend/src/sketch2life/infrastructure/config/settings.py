@@ -151,6 +151,9 @@ class Settings(BaseSettings):
     # FEAT-064 dev pilot: synthetic eligibility is honored only when this is on in local/test.
     parent_topic_subject_ai_enabled: bool = False
     synthetic_pilot_enabled: bool = False
+    # FEAT-107: opt-in for synthetic Teacher child profile creation on `staging`, and nothing
+    # else (no sample child selection, no pilot route). It needs a configured profile receipt key.
+    staging_synthetic_profiles_enabled: bool = False
     # FEAT-066 T-4b1 (OPEN-3, owner-visible): the most draws (one draw, one stale reselect) a
     # lesson occurrence ever gets. A product deviation that goes beyond SRS l.346; 1 forbids the
     # reselect, 2 is the shipped default, and a higher cap needs a migration (draw_no is 1 or 2).
@@ -326,6 +329,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def enforce_deployment_provider_policy(self) -> Self:
+        # FEAT-107: checked on the configured values, before a per-process key is generated.
+        if self.staging_synthetic_profiles_enabled:
+            if self.env == "production":
+                raise ValueError("staging synthetic profiles are not available in production")
+            if self.profile_receipt_hmac_key is None:
+                raise ValueError("staging synthetic profiles require the profile receipt key")
+
         # Checked first so staging/production fail on this reason before any other policy reason.
         if self.parent_self_registration_enabled and self.env not in {"local", "test"}:
             raise ValueError("Parent self-registration is available only in local/test")

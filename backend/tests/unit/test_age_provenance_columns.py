@@ -171,6 +171,7 @@ def test_registry_profile_creation_records_synthetic_age_and_origin(
                 settings=SimpleNamespace(
                     env="test",
                     synthetic_pilot_enabled=True,
+                    staging_synthetic_profiles_enabled=False,
                     real_profile_data_enabled=False,
                     profile_receipt_hmac_key=SecretStr("synthetic-receipt-key-" + "k" * 32),
                 )

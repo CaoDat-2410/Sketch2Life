@@ -154,6 +154,43 @@ def test_the_key_is_not_the_room_code_key() -> None:
         assert ROOM_KEY not in str(caught.value)
 
 
+def test_the_staging_opt_in_starts_with_a_distinct_key_of_32_bytes_or_more() -> None:
+    configured = _staging(
+        staging_synthetic_profiles_enabled=True,
+        profile_receipt_hmac_key=KEY,
+        room_code_hmac_key=ROOM_KEY,
+    )
+    assert configured.staging_synthetic_profiles_enabled is True
+
+
+@pytest.mark.parametrize(
+    ("values", "reason"),
+    [
+        ({}, "require the profile receipt key"),
+        ({"profile_receipt_hmac_key": " "}, "require the profile receipt key"),
+        ({"profile_receipt_hmac_key": "short-" + "s" * 20}, "32 or more bytes"),
+        (
+            {"profile_receipt_hmac_key": ROOM_KEY, "room_code_hmac_key": ROOM_KEY},
+            "differ from the room-code key",
+        ),
+    ],
+)
+def test_the_staging_opt_in_fails_startup_without_a_usable_key(
+    values: dict[str, Any], reason: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _staging(staging_synthetic_profiles_enabled=True, **values)
+    assert reason in str(caught.value)
+    assert ROOM_KEY not in str(caught.value) and "short-" not in str(caught.value)
+
+
+def test_the_staging_opt_in_fails_startup_in_production_even_with_a_key() -> None:
+    with pytest.raises(ValidationError) as caught:
+        _production(staging_synthetic_profiles_enabled=True, profile_receipt_hmac_key=KEY)
+    assert "not available in production" in str(caught.value)
+    assert KEY not in str(caught.value)
+
+
 def test_gate_limit_settings_have_the_plan_defaults_and_bounds() -> None:
     configured = _settings()
     assert (
@@ -328,6 +365,7 @@ def _runtime(
             settings=SimpleNamespace(
                 env=env,
                 synthetic_pilot_enabled=synthetic,
+                staging_synthetic_profiles_enabled=False,
                 real_profile_data_enabled=real,
                 profile_receipt_hmac_key=SecretStr(key) if key is not None else None,
                 room_code_hmac_key=SecretStr(room_key) if room_key is not None else None,
