@@ -210,7 +210,7 @@ export function DashboardOverviewPage() {
                   {schoolSummary.data && <OrganizationStateOverview summary={schoolSummary.data} />}
                 </LoadBoundary>
               </section>
-              <section className="pa-panel pa-dashboard-panel" aria-labelledby="pa-dashboard-account-roles-title">
+              <section className="pa-panel pa-dashboard-panel pa-dashboard-roles" aria-labelledby="pa-dashboard-account-roles-title">
                 <div className="pa-dashboard-panel-heading">
                   <div><h2 id="pa-dashboard-account-roles-title">Tài khoản theo vai trò</h2><p>Tỷ lệ trên tổng số tài khoản.</p></div>
                 </div>

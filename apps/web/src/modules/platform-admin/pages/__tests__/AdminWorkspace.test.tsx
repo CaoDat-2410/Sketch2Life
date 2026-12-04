@@ -346,7 +346,7 @@ describe("Admin workspace API integration", () => {
 
   it("shows live API health without treating an empty queue as a failure", async () => {
     const fetch = vi.fn(async (url: string) => {
-      if (url === "/health") return response({ status: "ok", service: "sketch2life-api" });
+      if (url.endsWith("/health")) return response({ status: "ok", service: "sketch2life-api" });
       if (url.includes("/operations")) return response(operations);
       return response({}, 404);
     });

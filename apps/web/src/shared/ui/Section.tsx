@@ -1,6 +1,5 @@
 import { useId, type ReactNode } from "react";
 import { cn } from "./cn";
-import { ScribbleUnderline } from "./illustrations";
 
 /** A titled content section with optional supporting copy and actions. */
 export function Section({
@@ -32,8 +31,7 @@ export function Section({
       )}>
         <div className="min-w-0">
           <h2 id={headingId} className="m-0 font-ui text-base font-bold leading-6 text-ink">{title}</h2>
-          <ScribbleUnderline className="mt-1 h-2 w-11 text-butter" />
-          {description && <p className="mb-0 mt-1 font-ui text-sm leading-5 text-ink-soft">{description}</p>}
+          {description && <p className="mb-0 mt-2 font-ui text-sm leading-5 text-ink-soft">{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </header>

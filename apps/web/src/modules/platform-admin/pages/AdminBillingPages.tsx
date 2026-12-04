@@ -1,6 +1,6 @@
 import { ModalPortal } from "../../../shared/ui/ModalPortal";
 import { AdminSelect } from '../components/AdminSelect'
-import { Layers, School, Tags } from "lucide-react";
+import { CreditCard, Gauge, Layers, School, Tags, Wallet } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -89,7 +89,7 @@ function ScopeFields({
     </LoadBoundary>
   );
 }
-function SandboxGate({ children }: { children: React.ReactNode }) {
+function SandboxGate({ children, icon }: { children: React.ReactNode; icon?: React.ReactNode }) {
   const q = useAdminQuery(() => read<Settings>("/settings"), "billing-mode");
   return (
     <LoadBoundary {...q}>
@@ -107,6 +107,7 @@ function SandboxGate({ children }: { children: React.ReactNode }) {
         <Empty
           text="Thanh toán thử nghiệm đang tắt"
           detail="Không thể tạo hoặc xác nhận giao dịch trong môi trường này."
+          icon={icon ?? <CreditCard size={22} strokeWidth={1.8} />}
         />
       )}
     </LoadBoundary>
@@ -525,7 +526,7 @@ export function QuotaPage({ initialScope }: { initialScope?: Scope } = {}) {
       <QuotaCatalogWorkspace initialScope={initialScope} />
       <details className="pa-panel pa-padded">
         <summary className="font-semibold cursor-pointer">Công cụ hạn mức thử nghiệm</summary>
-        <div className="mt-4"><SandboxGate><QuotaWorkspace initialScope={initialScope} /></SandboxGate></div>
+        <div className="mt-4"><SandboxGate icon={<Wallet size={22} strokeWidth={1.8} />}><QuotaWorkspace initialScope={initialScope} /></SandboxGate></div>
       </details>
     </div>
   );
@@ -864,7 +865,7 @@ export function CapacityPage() {
       >
         <span className="pa-sandbox-badge">Chạy thử</span>
       </Heading>
-      <SandboxGate>
+      <SandboxGate icon={<Gauge size={22} strokeWidth={1.8} />}>
         <CapacityWorkspace />
       </SandboxGate>
     </div>

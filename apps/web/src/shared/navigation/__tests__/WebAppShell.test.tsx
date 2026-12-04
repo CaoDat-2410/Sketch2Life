@@ -32,7 +32,7 @@ function renderPlatformShell(initialPath = "/platform/a02-platform-operations") 
         roleSubtitle=""
         navigation={PLATFORM_ADMIN_NAVIGATION}
         loginHref="/login"
-        modeLabel=""
+        modeLabel="Phiên đã xác minh"
         onLogout={() => undefined}
       >
         <main>Page content</main>
@@ -131,7 +131,7 @@ describe("cozy role shell", () => {
     expect(screen.getByRole("link", { name: "Giáo án" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows one brand block and one footer in all three portals, without captions or mode chips", () => {
+  it("keeps account actions in the sidebar for teacher and manager, and in the Admin menu", () => {
     const teacher = renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace");
     expect(screen.queryByText("Nội dung dành cho giáo viên")).toBeNull();
     expect(screen.queryByText("Quyền được kiểm tra theo phiên")).toBeNull();
@@ -153,8 +153,12 @@ describe("cozy role shell", () => {
 
     renderPlatformShell();
     expect(document.querySelector(".s2l-brand-wordmark")?.textContent).toBe("Sketch2LifePlatform Admin");
-    expect(screen.getByRole("button", { name: "Đổi mật khẩu" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
+    expect(document.querySelector(".s2l-sidebar-bottom")).toBeNull();
+    openPlatformAccountPopover();
+    const adminMenu = document.querySelector(".s2l-topbar-popover") as HTMLElement;
+    expect(within(adminMenu).getByText("Phiên đã xác minh")).toBeTruthy();
+    expect(within(adminMenu).getByRole("button", { name: "Đổi mật khẩu" })).toBeTruthy();
+    expect(within(adminMenu).getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
   });
 
   it("shows read-only Admin account details", () => {
@@ -337,6 +341,7 @@ describe("inbox navigation badge", () => {
 it("validates password fields and identifies an incorrect current password", async () => {
   vi.mocked(authService.changePassword).mockRejectedValueOnce({ code: "auth/wrong-password" });
   renderPlatformShell();
+  openPlatformAccountPopover();
   fireEvent.click(screen.getByRole("button", { name: "Đổi mật khẩu" }));
   const current = screen.getByLabelText("Mật khẩu hiện tại");
   const next = screen.getByLabelText("Mật khẩu mới");
