@@ -229,7 +229,8 @@ def get_topic_suggestions(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     account_id = _require_parent(db, principal)
-    if get_settings().ai_provider == "modal_dev":
+    settings = get_settings()
+    if settings.env in {"local", "test"} and settings.ai_provider == "modal_dev":
         # The drawing is analysed a minute or two from now; start the model while the parent chooses.
         background.add_task(_QWEN_WARM_UP.request)
     _validate_excluded_set_ids(exclude_set_ids, prefix="pts")

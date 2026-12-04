@@ -84,7 +84,7 @@ def _bounded_text_segments(value: str, *, maximum: int = 240) -> list[str]:
 
 def _require_modal_dev() -> None:
     settings = get_settings()
-    if settings.ai_provider != "modal_dev" or settings.env not in {"local", "test"}:
+    if settings.ai_provider != "modal_dev" or settings.env not in {"local", "test", "staging"}:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "MODAL_AI_NOT_ENABLED"},
