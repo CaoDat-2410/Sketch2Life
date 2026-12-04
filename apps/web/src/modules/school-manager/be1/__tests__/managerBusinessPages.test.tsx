@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AdminBe1Error } from "../services/be1Client";
+import * as be1Client from "../services/be1Client";
 import { ClassesPage } from "../pages/ClassesPage";
 import { ParentGroupsPage } from "../pages/ParentGroupsPage";
 import { RosterConsentPage } from "../pages/RosterConsentPage";
@@ -504,7 +505,7 @@ describe("School Manager SRS-compatible business pages", () => {
       .mockRejectedValueOnce(new AdminBe1Error("Không kết nối được dịch vụ.", 0, "NETWORK_ERROR"))
       .mockResolvedValueOnce({ contract: "Be1ClassV1", class_id: "class-new", display_name: "Lớp Hoa", state: "active", assignment_revision: 1 });
     const user = { uid: "manager-one" } as never;
-    vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-qa");
+    vi.spyOn(be1Client, "adminOrganizationId").mockReturnValue("org-qa");
     vi.spyOn(authService, "getCurrentUser").mockReturnValue(user);
     vi.spyOn(authService, "observe").mockImplementation((callback) => { callback(user); return () => undefined; });
 
@@ -516,6 +517,7 @@ describe("School Manager SRS-compatible business pages", () => {
       expect(create).toHaveBeenCalledTimes(1);
       return create.mock.calls[0][1];
     });
+    await screen.findByRole("alert");
     firstView.unmount();
 
     render(<MemoryRouter><ClassesPage /></MemoryRouter>);

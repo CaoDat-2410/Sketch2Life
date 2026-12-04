@@ -193,6 +193,8 @@ def test_compatibility_app_preserves_baseline_route_surface() -> None:
         "/api/be1/v1/organizations/{organization_id}/capacity",
         # FEAT-066 M9-B: same-organization Teacher candidates for the first assignment.
         "/api/be1/v1/organizations/{organization_id}/teacher-candidates",
+        # School Manager teacher listing for active and pending memberships.
+        "/api/be1/v1/organizations/{organization_id}/teachers",
         "/api/be1/v1/device-grants/{grant_id}/join-status",
         "/api/be1/v1/organizations/{organization_id}/sessions/{session_id}/completion",
         "/api/be1/v1/organizations/{organization_id}/sessions/{session_id}/learning-stage",
