@@ -540,6 +540,7 @@ def create_app(
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=[
                 "Authorization",
+                "Cache-Control",
                 "Content-Type",
                 "Idempotency-Key",
                 "If-Match",
