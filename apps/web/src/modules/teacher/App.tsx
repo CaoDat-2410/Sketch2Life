@@ -14,6 +14,7 @@ import { T05ClassDetailPage, TeacherApiClassesPage } from "./pages/T05ClassesScr
 import { TeacherWorkbenchPage } from "./pages/TeacherWorkbenchPage";
 import { TeacherPresentationPage } from "./pages/TeacherPresentationPage";
 import { TeacherHistoryPage } from "./pages/TeacherHistoryPage";
+import { TeacherNamePopup } from "./components/TeacherNamePopup";
 import { TeacherProfilePage } from "./pages/TeacherProfilePage";
 import { TeacherActivitiesPage } from "./pages/TeacherActivitiesPage";
 import { TeacherAiLessonWorkflowPage } from "./pages/TeacherAiLessonWorkflowPage";
@@ -93,6 +94,7 @@ export function TeacherPortalApp() {
       toast={toast}
       onLogout={() => { logoutAndClearAiState(); navigate("/login?role=teacher"); }}
     >
+      <TeacherNamePopup hidden={location.pathname === "/teacher/t11-profile" || location.pathname === "/teacher/t08-settings"} />
       {renderTeacherPage(location.pathname)}
     </WebAppShell>
   );

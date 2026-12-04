@@ -35,6 +35,7 @@ SRS_V22_INCLUDED_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/lesson-library/v1/organizations/{organization_id}/activities"),
         ("get", "/api/teacher/v1/organizations/{organization_id}/history"),
         ("get", "/api/teacher/v1/me/profile"),
+        ("patch", "/api/teacher/v1/me/profile"),
         ("post", "/v1/story-runs"),
         # FEAT-081 C3b: the Parent run-history list (projected for the mobile client).
         ("get", "/v1/story-runs"),
@@ -224,6 +225,7 @@ SRS_V22_OPERATION_TAGS[(
 SRS_V22_OPERATION_TAGS[("get", "/api/teacher/v1/organizations/{organization_id}/history")] = (
     "Organization & Class Management"
 )
+SRS_V22_OPERATION_TAGS[("patch", "/api/teacher/v1/me/profile")] = "Organization & Class Management"
 SRS_V22_OPERATION_TAGS[("get", "/api/teacher/v1/me/profile")] = (
     "Organization & Class Management"
 )

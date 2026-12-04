@@ -14,6 +14,7 @@ from sketch2life.application.ports.identity import (
     IdentityAccountProfile,
     VerifiedPrincipal,
 )
+from sketch2life.infrastructure.config.settings import CoreDatabaseSettings, Settings
 from sketch2life.infrastructure.persistence.be1_models import AdultIdentityModel
 from sketch2life.interfaces.http.app import create_app
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
@@ -70,7 +71,9 @@ class _Workspace:
 
 
 @pytest.fixture
-def workspace() -> Iterator[_Workspace]:
+def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Workspace]:
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setitem(CoreDatabaseSettings.model_config, "env_file", None)
     app = create_app()
     state = _Workspace(app=app, client=None)
     app.dependency_overrides[get_verified_adult] = lambda: state.principal
@@ -119,7 +122,7 @@ def test_openapi_publishes_tch2_operations_and_read_only_profile(
     assert "200" in portfolio["responses"] and "409" in portfolio["responses"]
     assert "200" in activities["responses"]
     assert "200" in history["responses"]
-    assert set(profile) == {"get"}
+    assert set(profile) == {"get", "patch"}
     assert all(
         parameter.get("name") != "X-Request-ID"
         for parameter in profile["get"].get("parameters", [])

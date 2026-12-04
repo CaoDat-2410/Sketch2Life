@@ -14294,6 +14294,22 @@ MOUNTED_OPERATIONS[("get", "/api/teacher/v1/me/profile")] = {
     ),
 }
 
+MOUNTED_OPERATIONS[("patch", "/api/teacher/v1/me/profile")] = {
+    "purpose": "Update the active Teacher's own display name.",
+    "request_inputs": "application/json (required): TeacherProfileUpdateV1",
+    "surface": "Teacher workspace",
+    "tag": "BE1 — Organizations & Classes",
+    "handler": "teacher_workspace.py::update_teacher_profile",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "The verified subject must have an active Teacher identity; the response is private, no-store.",
+    "responses": (
+        {"status": "200", "description": "Updated profile", "media_type": "application/json", "schema_name": "TeacherProfileV1"},
+        {"status": "403", "description": "Not an active Teacher", "media_type": "application/json", "schema_name": "Be1Error"},
+        {"status": "422", "description": "Invalid name", "media_type": "application/json", "schema_name": "object"},
+        {"status": "503", "description": "Identity provider or database unavailable", "media_type": "application/json", "schema_name": "Be1Error"},
+    ),
+}
+
 # T-SHARE1: Parent-owned, invitation-based profile sharing and derived delivery history.
 _PARENT_SHARE_ERRORS: Final[tuple[ResponseMetadata, ...]] = (
     {"status": "400", "description": "Invalid request, cursor, key, or idempotency mismatch", "media_type": "application/json", "schema_name": "Be1Error"},

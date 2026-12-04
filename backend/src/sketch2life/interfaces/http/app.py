@@ -902,6 +902,12 @@ def create_app(
                     }
                 )
             return JSONResponse(status_code=422, content={"detail": detail})
+        if request.method == "PATCH" and request.url.path == "/api/teacher/v1/me/profile":
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "request contract invalid"},
+                headers={"Cache-Control": "private, no-store", "Vary": "Authorization"},
+            )
         if conv1_path(request.url.path):
             request_id = getattr(request.state, "be1_request_id", str(uuid4()))
             return JSONResponse(

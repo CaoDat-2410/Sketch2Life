@@ -562,7 +562,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
 
     assert spec["openapi"] == "3.1.0"
     assert spec["tags"] == public_tags(TAG_DESCRIPTIONS)
-    assert len(operations) == 278 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operations) == 279 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     catalog_operations = set(MOUNTED_OPERATIONS)
@@ -1298,7 +1298,7 @@ def test_runtime_openapi_operation_ids_are_non_empty_and_unique(
         for method, operation in path_item.items()
         if method.lower() in HTTP_METHODS
     ]
-    assert len(operation_ids) == 278 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operation_ids) == 279 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     assert all(isinstance(value, str) and value for value in operation_ids)

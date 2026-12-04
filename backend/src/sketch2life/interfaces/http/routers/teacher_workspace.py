@@ -16,7 +16,7 @@ from sketch2life.contracts.schemas.lesson_occurrences import (
     LessonOccurrencePageV1,
     OccurrenceStateV1,
 )
-from sketch2life.contracts.schemas.teacher_workspace import TeacherProfileV1
+from sketch2life.contracts.schemas.teacher_workspace import TeacherProfileUpdateV1, TeacherProfileV1
 from sketch2life.infrastructure.lesson_occurrences.service import LessonOccurrenceService
 from sketch2life.infrastructure.persistence.be1_models import AdultIdentityModel
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
@@ -95,10 +95,7 @@ def read_teacher_profile(
     principal: VerifiedPrincipal = Depends(get_verified_adult),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    """Read the active Teacher's own profile.
-
-    display-name edit is not in the SRS; owner dropped it (2026-11-25)
-    """
+    """Read the active Teacher's own profile."""
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Authorization"
     try:
@@ -122,3 +119,38 @@ def read_teacher_profile(
         "display_name": profile.display_name,
         "email": profile.email,
     }
+
+
+@router.patch(
+    "/me/profile",
+    response_model=TeacherProfileV1,
+    tags=["BE1 — Organizations & Classes"],
+)
+def update_teacher_profile(
+    body: TeacherProfileUpdateV1,
+    request: Request,
+    response: Response,
+    principal: VerifiedPrincipal = Depends(get_verified_adult),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Update the active Teacher's own display name."""
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization"
+    try:
+        identity = _active_teacher_identity(db, principal)
+    except SQLAlchemyError:
+        raise _database_unavailable(db) from None
+    provisioner = getattr(request.app.state, "identity_account_provisioner", None)
+    update = getattr(provisioner, "set_display_name", None)
+    read = getattr(provisioner, "get_account_profiles", None)
+    if not callable(update) or not callable(read):
+        raise _provider_unavailable()
+    try:
+        update(subject=principal.subject, display_name=body.display_name)
+        profile = read([principal.subject]).get(principal.subject)
+    except Exception:
+        raise _provider_unavailable() from None
+    if profile is None:
+        raise _provider_unavailable()
+    return {"contract": "TeacherProfileV1", "account_ref": identity.account_id,
+            "display_name": profile.display_name, "email": profile.email}

@@ -46,6 +46,15 @@ describe("Teacher workspace routes", () => {
     await expect(teacherWorkspaceApi.profile()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
+  it("patches and validates the profile response", async () => {
+    const fetcher = setup([response({ contract: "TeacherProfileV1", account_ref: "acct", display_name: "Nguyễn An", email: null })]);
+    await expect(teacherWorkspaceApi.updateProfile("Nguyễn An")).resolves.toMatchObject({ display_name: "Nguyễn An" });
+    expect(args(fetcher).init.method).toBe("PATCH");
+    expect(JSON.parse(String(args(fetcher).init.body))).toEqual({ display_name: "Nguyễn An" });
+    setup([response({ contract: "TeacherProfileV1" })]);
+    await expect(teacherWorkspaceApi.updateProfile("An")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
   it("reads portfolio pages without accepting malformed content", async () => {
     const row = { observation_id: "obs-1", session_id: "session-1", kind: "observation", content: { note: "Observed" }, created_at: "2026-11-25T00:00:00Z" };
     const fetcher = setup([response({ contract: "Be1PortfolioPageV1", child_id: "child-1", items: [row], next_cursor: null })]);

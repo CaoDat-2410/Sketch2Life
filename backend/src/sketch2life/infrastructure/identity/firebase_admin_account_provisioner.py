@@ -143,6 +143,18 @@ class FirebaseAdminAccountProvisioner:
         except Exception:
             raise IdentityAccountProvisioningUnavailable from None
 
+    def set_display_name(self, *, subject: str, display_name: str) -> None:
+        try:
+            from firebase_admin import auth
+
+            auth.update_user(
+                subject, display_name=display_name, app=get_firebase_admin_app(self._settings)
+            )
+        except (FirebaseAdminUnavailable, ImportError):
+            raise IdentityAccountProvisioningUnavailable from None
+        except Exception:
+            raise IdentityAccountProvisioningUnavailable from None
+
     def get_account_profiles(self, subjects: list[str]) -> dict[str, IdentityAccountProfile]:
         if len(subjects) > 100:
             raise IdentityAccountProvisioningUnavailable

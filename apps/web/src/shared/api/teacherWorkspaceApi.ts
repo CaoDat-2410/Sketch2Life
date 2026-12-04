@@ -105,6 +105,13 @@ export const teacherWorkspaceApi = {
     return value;
   },
 
+  updateProfile: async (displayName: string): Promise<TeacherAccountProfile> => {
+    const value = data(await request<unknown>("/api/teacher/v1/me/profile", { method: "PATCH", body: JSON.stringify({ display_name: displayName }) }));
+    if (!isProfile(value)) throw new BackendApiError("Dịch vụ trả về hồ sơ không hợp lệ.", "INVALID_RESPONSE", 502);
+    window.dispatchEvent(new CustomEvent("teacher-profile-updated", { detail: value }));
+    return value;
+  },
+
   portfolio: async (organizationId: string, classId: string, childId: string, options: { limit?: number; cursor?: string } = {}): Promise<TeacherPortfolioPage> => {
     const query = pageQuery(options.limit ?? 25, options.cursor);
     const path = `/api/be1/v1/organizations/${enc(organizationId)}/classes/${enc(classId)}/profiles/${enc(childId)}/portfolio${query}`;
