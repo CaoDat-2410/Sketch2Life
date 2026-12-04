@@ -1,9 +1,10 @@
 import { AdminSelect } from '../components/AdminSelect'
 import { useState } from "react";
-import { BookOpen, FilePlus2, Plus, X } from "lucide-react";
+import { BookOpen, FilePlus2, Plus, Sparkles, X } from "lucide-react";
 import {
   read,
   query,
+  suggestLessonPlan,
   type Lesson,
   type Catalog,
   type LessonContent,
@@ -11,7 +12,7 @@ import {
   type Page,
   type AdminSession,
 } from "../services/adminService";
-import { useAdminQuery, useAdminCommand, useAdminCursor, label } from '../components/adminHooks'
+import { useAdminQuery, useAdminCommand, useAdminCursor, label, adminError } from '../components/adminHooks'
 import { Heading, Button, Field, Form, Feedback, LoadBoundary, Empty, Refresh, CursorPager, Status } from '../components/AdminUI'
 
 const blankActivity = (): Activity => ({
@@ -36,6 +37,72 @@ const blankLesson = (): LessonContent => ({
   subject_learning_notes: "",
   activities: [blankActivity()],
 });
+const AGE_BAND_MIDPOINT: Record<string, number> = {
+  "36-71": 54,
+  "72-107": 90,
+  "108-120": 114,
+};
+function useLessonSuggestion(
+  content: LessonContent,
+  setContent: (update: (current: LessonContent) => LessonContent) => void,
+) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  async function suggest() {
+    setError("");
+    setNotice("");
+    const topic = content.topic.trim();
+    const drawingSubject = content.drawing_subject.trim();
+    const objectives = content.objectives.map((o) => o.trim()).filter(Boolean);
+    if (!topic || !drawingSubject || objectives.length < 1 || objectives.length > 4) {
+      setError("Nhập chủ đề, chủ thể vẽ và từ 1 đến 4 mục tiêu trước khi nhờ AI gợi ý.");
+      return;
+    }
+    const written =
+      content.drawing_steps_text.trim() ||
+      content.subject_learning_notes.trim() ||
+      content.activities.some((a) => a.title.trim() || a.objective.trim() || a.instructions_text.trim());
+    if (written && !window.confirm("AI sẽ thay các bước vẽ, kiến thức và hoạt động đang nhập. Tiếp tục?"))
+      return;
+    const kind = content.activities[0]?.activity_kind ?? "indoor";
+    setBusy(true);
+    try {
+      const { suggestion } = await suggestLessonPlan({
+        topic,
+        target_age_months: AGE_BAND_MIDPOINT[content.target_age_band_ref] ?? 54,
+        objectives,
+        drawing_subject: drawingSubject,
+        activity_count: Math.min(Math.max(content.activities.length, 1), 6),
+        activity_kind: kind,
+        script_following_allowed: false,
+        script_direction: null,
+      });
+      if (!suggestion?.drawing_steps_text || !suggestion.subject_learning_notes || !suggestion.activities?.length) {
+        setError("Chưa nhận được bản nháp đầy đủ từ AI. Hãy thử lại.");
+        return;
+      }
+      const { title, drawing_steps_text, subject_learning_notes, activities } = suggestion;
+      setContent((current) => ({
+        ...current,
+        title: current.title.trim() ? current.title : (title ?? ""),
+        drawing_steps_text,
+        subject_learning_notes,
+        activities: activities.map((a) => ({
+          ...blankActivity(),
+          ...a,
+          activity_kind: a.activity_kind ?? kind,
+        })),
+      }));
+      setNotice("AI đã điền bản nháp. Hãy rà soát, chỉnh sửa rồi bấm Lưu bản nháp.");
+    } catch (cause) {
+      setError(adminError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, notice, suggest };
+}
 function AgeField({
   value,
   onChange,
@@ -125,7 +192,8 @@ function LessonEditor({
   const [content, setContent] = useState<LessonContent>(
       item ? structuredClone(item.content) : blankLesson(),
     ),
-    cmd = useAdminCommand();
+    cmd = useAdminCommand(),
+    ai = useLessonSuggestion(content, setContent);
   function change<K extends keyof LessonContent>(
     key: K,
     value: LessonContent[K],
@@ -214,6 +282,13 @@ function LessonEditor({
             />
           </Field>
         </div>
+        <Feedback error={ai.error} notice={ai.notice} />
+        <div className="pa-actions">
+          <Button disabled={ai.busy || cmd.busy} onClick={() => void ai.suggest()}>
+            <Sparkles size={16} />
+            {ai.busy ? "AI đang soạn, có thể mất vài phút…" : "Gợi ý bằng AI"}
+          </Button>
+        </div>
         <h3>Hoạt động trong bài học</h3>
         {content.activities.map((a, index) => (
           <fieldset className="pa-activity" key={index}>
@@ -251,7 +326,7 @@ function LessonEditor({
             <Plus size={16} />
             Thêm hoạt động
           </Button>
-          <Button primary type="submit" disabled={cmd.busy}>
+          <Button primary type="submit" disabled={cmd.busy || ai.busy}>
             {cmd.busy ? "Đang lưu…" : "Lưu bản nháp"}
           </Button>
         </div>

@@ -258,6 +258,8 @@ PR22_UNCATALOGUED_OPERATIONS = {
         "post",
         "/api/teacher/v1/organizations/{organization_id}/ai/lesson-plan-suggestions",
     ),
+    # The Platform Admin twin of the Teacher suggestion above; same request contract.
+    ("post", "/api/platform-admin/v1/ai/lesson-plan-suggestions"),
     # FEAT-086 Teacher visual generation is mounted but has no approved catalog entry yet.
     ("post", "/api/teacher/v1/organizations/{organization_id}/ai/lesson-visuals"),
     # FEAT-099 scene pictures of a script; runtime-only until the SRS amendment is signed.

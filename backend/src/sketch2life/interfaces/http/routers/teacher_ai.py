@@ -183,6 +183,11 @@ def suggest_lesson_plan(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     require_assignment(db, principal, organization_id, roles={"teacher"})
+    return run_lesson_plan_suggestion(payload)
+
+
+def run_lesson_plan_suggestion(payload: TeacherLessonSuggestionRequestV1) -> dict[str, object]:
+    """Draft a lesson plan; the calling route has already authorized the adult."""
     _require_modal_dev()
     request_id = str(uuid4())
     age_band = age_band_for_months(payload.target_age_months)
