@@ -1003,6 +1003,7 @@ export function SettingsPage() {
         ),
       JSON.stringify([deliveryState, pagination.cursor]),
     );
+  const emailConfigured = q.data?.email_configured ?? q.data?.smtp_configured ?? false;
   return (
     <div className="pa-page">
       <Heading
@@ -1037,7 +1038,7 @@ export function SettingsPage() {
               </div>
               <div className="pa-email-environment-item">
                 <dt>Dịch vụ email</dt>
-                <dd className={q.data.smtp_configured ? "is-success" : "is-warning"}>{q.data.smtp_configured ? "Đã cấu hình" : "Chưa cấu hình"}</dd>
+                <dd className={emailConfigured ? "is-success" : "is-warning"}>{emailConfigured ? "Đã cấu hình" : "Chưa cấu hình"}</dd>
               </div>
             </dl>
           </section>
