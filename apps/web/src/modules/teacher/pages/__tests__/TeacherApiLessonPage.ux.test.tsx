@@ -342,8 +342,9 @@ describe("TeacherApiLessonPage UX restructure", () => {
     expect(within(versionsPanel).getByRole("button", { name: /Phiên bản 1/ })).toBeTruthy();
     expect(mocks.listLessonVersions).toHaveBeenCalledTimes(1);
 
-    // Selecting another lesson returns to Nội dung
+    // Selecting another lesson asks before dropping the unsaved edit, then returns to Nội dung
     fireEvent.click(screen.getByRole("button", { name: /Giáo án hai/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Bỏ bản nháp" }));
     expect(await screen.findByDisplayValue("Giáo án hai")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Nội dung" }).getAttribute("aria-selected")).toBe("true");
 

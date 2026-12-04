@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react'
 import './TeacherAiLessonWorkflowPage.css'
 import { Alert, Button, FormField, Select } from '../../../shared/ui'
 import { PageHeading } from '../../../shared/components/FeatureAvailability'
+import { useUnloadWarning } from '../../../shared/hooks/useUnsavedDraftGuard'
 import { AutoGrowTextarea } from '../components/AutoGrowTextarea'
 import { TeacherDeckPresentation } from '../components/TeacherDeckPresentation'
 import { useTeacherLessonPreview } from '../services/useTeacherLessonPreview'
@@ -387,6 +388,7 @@ export function TeacherAiLessonWorkflowPage() {
   const currentLessonContent = lessonContent()
   const currentSignature = JSON.stringify([configuredOrganizationId(), currentLessonContent])
   const savedLessonForDraft = savedLesson?.signature === currentSignature ? savedLesson : null
+  useUnloadWarning(busy === 'suggestion' || Boolean(suggestion && !savedLessonForDraft))
 
   return (
     <div className="teacher-ai-workflow mx-auto max-w-5xl space-y-5 px-6 py-7" spellCheck={false}>

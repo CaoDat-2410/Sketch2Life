@@ -19,6 +19,7 @@ import { Icon } from "../components/Icon";
 import { FormActionBar } from "../components/FormActionBar";
 import { PageHeading } from "../../../shared/components/FeatureAvailability";
 import { Button, ConfirmDialog, FormField, Select, StatusBadge, Tabs, type TabItem } from "../../../shared/ui";
+import { useUnsavedDraftGuard } from "../../../shared/hooks/useUnsavedDraftGuard";
 import { commandSignature, isStaleRevision, keyForCommand } from "../services/commandKeys";
 import { teacherStatusMeta } from "../services/teacherStatus";
 import { isTeacherAgeBand, TEACHER_AGE_BANDS } from "../services/ageBands";
@@ -137,15 +138,7 @@ export function TeacherApiLessonPage() {
     })),
   });
 
-  useEffect(() => {
-    if (!hasUnsavedContent) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedContent]);
+  const leave = useUnsavedDraftGuard(hasUnsavedContent);
 
   useEffect(() => {
     let active = true;
@@ -461,10 +454,10 @@ export function TeacherApiLessonPage() {
         description="Soạn thảo giáo án, mục tiêu học tập và các hoạt động thực hành cho lớp học."
         action={
           <div className="teacher-page-actions">
-            <button type="button" className="tw-btn is-ghost" onClick={() => navigate("/teacher/t03-document-import-review")}>
+            <button type="button" className="tw-btn is-ghost" onClick={() => leave.ask(() => navigate("/teacher/t03-document-import-review"))}>
               <Icon name="upload" size={16} /> Nhập tài liệu
             </button>
-            <button type="button" className="tw-btn is-ghost" onClick={newLesson}>
+            <button type="button" className="tw-btn is-ghost" onClick={() => leave.ask(newLesson)}>
               <Icon name="plus" size={16} /> Giáo án mới
             </button>
           </div>
@@ -493,9 +486,13 @@ export function TeacherApiLessonPage() {
                   className={`tw-item tw-row tw-between${item.lesson_id === selectedId ? " is-selected" : ""}`}
                   style={{ width: "100%", textAlign: "left" }}
                   onClick={() => {
-                    setRemixProvenance(null);
-                    setActiveTab("content");
-                    setSelectedId(item.lesson_id);
+                    const open = () => {
+                      setRemixProvenance(null);
+                      setActiveTab("content");
+                      setSelectedId(item.lesson_id);
+                    };
+                    if (item.lesson_id === selectedId) open();
+                    else leave.ask(open);
                   }}
                   aria-pressed={selectedId === item.lesson_id}
                 >
@@ -812,6 +809,7 @@ export function TeacherApiLessonPage() {
         tone="danger"
         onConfirm={() => { void confirmArchive(); }}
       />
+      {leave.dialog}
     </div>
   );
 }
