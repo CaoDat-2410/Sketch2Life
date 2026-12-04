@@ -3,8 +3,8 @@ import { data, enc, request } from "./teacherHttp";
 
 export type SvgReadiness = "STROKE_READY" | "REQUIRES_MANUAL_AUTHORING" | "STATIC_ONLY" | string;
 export type SvgAssetReviewState =
-  | "PENDING_EDUCATOR_REVIEW"
-  | "PENDING_CURATOR_REVIEW"
+  | "NOT_SUBMITTED"
+  | "PENDING_REVIEW"
   | "APPROVED"
   | "REJECTED"
   | "ARCHIVED"
@@ -43,11 +43,15 @@ export interface SvgCatalogAssetResponseV1 {
   license_uri: string;
   visibility_scope: SvgVisibilityScope;
   organization_id: string | null;
+  source_label: string;
   created_by: string;
   readiness: SvgReadiness;
   readiness_reasons: string[];
   structural_facts: Record<string, unknown>;
   review_state: SvgAssetReviewState;
+  review_reason?: string | null;
+  latest_guide_revision_id?: string | null;
+  latest_guide_sha256?: string | null;
   document: SvgDocumentV1 | null;
 }
 
@@ -64,6 +68,7 @@ export interface SvgCatalogAssetCreateRequestV1 {
 
 export interface SvgCatalogAssetListV1 {
   items: SvgCatalogAssetResponseV1[];
+  total: number;
 }
 
 export interface SketchStrokeGuidePartV3 {
@@ -115,35 +120,10 @@ export interface CreateSvgGuideRevisionRequestV1 {
   guide: SketchStrokeGuideV3;
 }
 
-export type SvgReviewDecision = "APPROVE" | "REJECT";
-
-export interface SvgSourceReviewRequestV1 {
-  contract: "SvgSourceReviewRequestV1";
-  source_sha256: string;
-  decision: SvgReviewDecision;
-  reason?: string;
-}
-
-export interface SvgGuideReviewRequestV1 {
-  contract: "SvgGuideReviewRequestV1";
-  source_sha256: string;
-  guide_sha256: string;
-  decision: SvgReviewDecision;
-  reason?: string;
-}
-
-export interface SvgReviewReceiptV1 {
-  contract: string;
-  review_id: string;
-  catalog_entry_id: string;
-  review_subject_kind: string;
-  review_kind: string;
-  decision: SvgReviewDecision;
+export interface SvgSubmissionRequestV1 {
+  contract: "SvgSubmissionRequestV1";
   source_sha256: string;
   guide_sha256: string | null;
-  grouping_allowed: boolean;
-  reviewer_ref: string;
-  created_at: string;
 }
 
 const NO_STORE = "private, no-store";
@@ -180,11 +160,12 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 
 export async function listSvgCatalogAssets(
   organizationId = configuredOrganizationId(),
-  options: { limit?: number; signal?: AbortSignal } = {},
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {},
 ): Promise<SvgCatalogAssetListV1> {
   const limit = options.limit ?? 50;
   validateLimit(limit);
-  return get(organizationPath(organizationId) + "/assets?limit=" + limit, options.signal);
+  const offset = options.offset ? "&offset=" + Math.max(0, Math.trunc(options.offset)) : "";
+  return get(organizationPath(organizationId) + "/assets?limit=" + limit + offset, options.signal);
 }
 
 export async function getSvgCatalogAsset(
@@ -222,23 +203,13 @@ export async function createSvgGuideRevision(
   return post(assetPath(organizationId, catalogEntryId) + "/guide-revisions", body, signal);
 }
 
-export async function reviewSvgCatalogSource(
+export async function submitSvgCatalogAsset(
   organizationId: string,
   catalogEntryId: string,
-  body: SvgSourceReviewRequestV1,
+  body: SvgSubmissionRequestV1,
   signal?: AbortSignal,
-): Promise<SvgReviewReceiptV1> {
-  return post(assetPath(organizationId, catalogEntryId) + "/source-reviews", body, signal);
-}
-
-export async function reviewSvgGuide(
-  organizationId: string,
-  catalogEntryId: string,
-  guideRevisionId: string,
-  body: SvgGuideReviewRequestV1,
-  signal?: AbortSignal,
-): Promise<SvgReviewReceiptV1> {
-  return post(assetPath(organizationId, catalogEntryId) + "/guide-revisions/" + enc(guideRevisionId) + "/educator-reviews", body, signal);
+): Promise<SvgCatalogAssetResponseV1> {
+  return post(assetPath(organizationId, catalogEntryId) + "/submissions", body, signal);
 }
 
 export const teacherSvgCatalogApi = {
@@ -247,6 +218,5 @@ export const teacherSvgCatalogApi = {
   createAsset: createSvgCatalogAsset,
   listGuideRevisions: listSvgGuideRevisions,
   createGuideRevision: createSvgGuideRevision,
-  reviewSource: reviewSvgCatalogSource,
-  reviewGuide: reviewSvgGuide,
+  submitAsset: submitSvgCatalogAsset,
 };

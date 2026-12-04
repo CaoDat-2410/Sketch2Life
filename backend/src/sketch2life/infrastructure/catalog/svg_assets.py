@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, NoReturn
@@ -15,14 +16,20 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sketch2life.application.ports.object_storage import ObjectStorageFailure, ObjectStoragePort
-from sketch2life.application.ports.svg_catalog import SvgSanitizationReceipt
-from sketch2life.domain.svg_engine import classify_svg_source
+from sketch2life.application.ports.svg_catalog import (
+    SvgCatalogPortError,
+    SvgPlatformSourceEntry,
+    SvgSanitizationReceipt,
+)
+from sketch2life.domain.svg_engine import classify_svg_source, source_review_kinds
+from sketch2life.infrastructure.persistence.be1_models import OrganizationModel
 from sketch2life.infrastructure.persistence.core_models import CoreAssetMetadataModel
 from sketch2life.infrastructure.persistence.svg_catalog_tables import (
     CORE_ASSET_LINEAGE,
     SVG_CATALOG_ASSETS,
     SVG_CATALOG_GUIDE_REVISIONS,
     SVG_CATALOG_REVIEWS,
+    SVG_CATALOG_SUBMISSIONS,
 )
 from sketch2life.infrastructure.svg.sanitizer import (
     SANITIZER_CODE_SHA256,
@@ -32,12 +39,144 @@ from sketch2life.infrastructure.svg.sanitizer import (
 )
 
 
-class SvgCatalogPersistenceError(RuntimeError):
-    def __init__(self, status_code: int, code: str, message: str) -> None:
-        self.status_code = status_code
-        self.code = code
-        self.message = message
-        super().__init__(code)
+class SvgCatalogPersistenceError(SvgCatalogPortError):
+    pass
+
+
+PLATFORM_SOURCE_LABEL = "Sketch2Life"
+
+
+@dataclass(frozen=True, slots=True)
+class _ReviewStatus:
+    """The effective review facts of one catalog asset, bound to its exact hashes."""
+
+    review_state: str
+    source_approved: bool
+    grouping_allowed: bool
+    guide: Any
+    guide_review_state: str
+    approved_guide: Any
+    submission: Any
+    ever_submitted: bool
+    review_reason: str | None
+
+    def visible_to_admin(self, asset: Any) -> bool:
+        if asset["catalog_state"] == "ARCHIVED":
+            return False
+        if asset["visibility_scope"] == "PLATFORM":
+            return True
+        return self.ever_submitted and self.review_state != "NOT_SUBMITTED"
+
+
+def _guide_state(review: Any) -> str:
+    if review is None:
+        return "PENDING"
+    return "APPROVED" if review["decision"] == "APPROVE" else "REJECTED"
+
+
+def _resolve_status(
+    asset: Any, reviews: list[Any], guides: list[Any], submissions: list[Any]
+) -> _ReviewStatus:
+    """`reviews` newest first, `guides` highest revision first, `submissions` newest first."""
+    scope = asset["visibility_scope"]
+    source_hash = asset["source_sha256"]
+    source_reviews = [
+        row
+        for row in reviews
+        if row["review_subject_kind"] == "SOURCE_ASSET"
+        and row["review_kind"] in source_review_kinds(scope)
+        and row["source_sha256"] == source_hash
+        and row["guide_revision_id"] is None
+    ]
+    source = source_reviews[0] if source_reviews else None
+    curator = next((row for row in source_reviews if row["review_kind"] == "CURATOR"), None)
+    own_guides = [
+        row
+        for row in guides
+        if row["visibility_scope"] == scope
+        and row["organization_id"] == asset["organization_id"]
+        and row["source_sha256"] == source_hash
+    ]
+
+    def guide_review(guide: Any) -> Any:
+        return next(
+            (
+                row
+                for row in reviews
+                if row["review_subject_kind"] == "GUIDE"
+                and row["guide_revision_id"] == guide["guide_revision_id"]
+                and row["guide_sha256"] == guide["guide_sha256"]
+                and row["source_sha256"] == guide["source_sha256"]
+            ),
+            None,
+        )
+
+    guide = own_guides[0] if own_guides else None
+    latest_guide_review = guide_review(guide) if guide is not None else None
+    approved_guide = next(
+        (row for row in own_guides if _guide_state(guide_review(row)) == "APPROVED"), None
+    )
+    own_submissions = [row for row in submissions if row["source_sha256"] == source_hash]
+    guide_id = guide["guide_revision_id"] if guide is not None else None
+    guide_hash = guide["guide_sha256"] if guide is not None else None
+    submission = next(
+        (
+            row
+            for row in own_submissions
+            if row["guide_revision_id"] == guide_id and row["guide_sha256"] == guide_hash
+        ),
+        None,
+    )
+    source_approved = source is not None and source["decision"] == "APPROVE"
+    rejection = next(
+        (
+            row
+            for row in (source, latest_guide_review)
+            if row is not None and row["decision"] == "REJECT"
+        ),
+        None,
+    )
+    if asset["catalog_state"] == "ARCHIVED":
+        state = "ARCHIVED"
+    elif asset["catalog_state"] == "REJECTED" or rejection is not None:
+        state = "REJECTED"
+    elif source_approved and (guide is None or _guide_state(latest_guide_review) == "APPROVED"):
+        state = "APPROVED"
+    elif scope == "ORGANIZATION" and submission is None:
+        state = "NOT_SUBMITTED"
+    else:
+        state = "PENDING_REVIEW"
+    return _ReviewStatus(
+        review_state=state,
+        source_approved=source_approved,
+        grouping_allowed=bool(
+            curator is not None
+            and curator["decision"] == "APPROVE"
+            and curator["grouping_allowed"] is True
+        ),
+        guide=guide,
+        guide_review_state=_guide_state(latest_guide_review),
+        approved_guide=approved_guide,
+        submission=submission,
+        ever_submitted=bool(own_submissions),
+        review_reason=rejection["reason"] if state == "REJECTED" and rejection else None,
+    )
+
+
+def _guide_receipt(row: Any, review_state: str) -> dict[str, Any]:
+    return {
+        "contract": "SvgGuideRevisionReceiptV1",
+        "guide_revision_id": row["guide_revision_id"],
+        "guide_ref": row["guide_ref"],
+        "guide_revision": row["guide_revision"],
+        "source_sha256": row["source_sha256"],
+        "guide_sha256": row["guide_sha256"],
+        "guide": row["guide_json"],
+        "authored_by": row["authored_by"],
+        "visibility_scope": row["visibility_scope"],
+        "organization_id": row["organization_id"],
+        "review_state": review_state,
+    }
 
 
 class SqlSvgSanitizer:
@@ -216,27 +355,18 @@ class SqlSvgCatalogRepository:
             stmt = stmt.where(SVG_CATALOG_ASSETS.c.topic_key == topic_key)
         rows = (
             self.db.execute(
-                stmt.order_by(SVG_CATALOG_ASSETS.c.topic_key, SVG_CATALOG_ASSETS.c.title_vi).limit(
-                    limit * 4
-                )
+                stmt.order_by(SVG_CATALOG_ASSETS.c.topic_key, SVG_CATALOG_ASSETS.c.title_vi)
             )
             .mappings()
             .all()
         )
+        statuses = self._statuses(rows)
         items: list[dict[str, Any]] = []
         for asset in rows:
-            if not self._review_approved(
-                asset, subject_kind="SOURCE_ASSET", review_kind="EDUCATOR", grouping=False
-            ):
+            status = statuses[self._asset_key(asset)]
+            guide = status.approved_guide
+            if not status.source_approved or guide is None:
                 continue
-            if not self._review_approved(
-                asset, subject_kind="SOURCE_ASSET", review_kind="CURATOR", grouping=False
-            ):
-                continue
-            guide = self._latest_approved_guide(asset)
-            if guide is None:
-                continue
-            detail = self._asset_response(asset, include_document=True)
             items.append(
                 {
                     "contract": "SvgGuideCatalogItemV1",
@@ -247,7 +377,7 @@ class SqlSvgCatalogRepository:
                     "alt_text_vi": asset["alt_text_vi"],
                     "source_sha256": asset["source_sha256"],
                     "guide_sha256": guide["guide_sha256"],
-                    "document": detail["document"],
+                    "document": self._read_canonical(asset),
                     "guide": guide["guide_json"],
                     "source_uri": asset["source_uri"],
                     "license_id": asset["license_id"],
@@ -258,28 +388,41 @@ class SqlSvgCatalogRepository:
                 break
         return {"contract": "SvgGuideCatalogPageV1", "items": items}
 
-    def list_teacher_assets(self, *, organization_id: str, limit: int) -> dict[str, Any]:
+    def list_teacher_assets(
+        self, *, organization_id: str, limit: int, offset: int = 0
+    ) -> dict[str, Any]:
+        conditions = [
+            SVG_CATALOG_ASSETS.c.catalog_state != "ARCHIVED",
+            SVG_CATALOG_ASSETS.c.catalog_state != "REJECTED",
+            (SVG_CATALOG_ASSETS.c.visibility_scope == "PLATFORM")
+            | (
+                (SVG_CATALOG_ASSETS.c.visibility_scope == "ORGANIZATION")
+                & (SVG_CATALOG_ASSETS.c.organization_id == organization_id)
+            ),
+        ]
+        total = self.db.scalar(
+            select(func.count()).select_from(SVG_CATALOG_ASSETS).where(*conditions)
+        )
         rows = (
             self.db.execute(
                 select(SVG_CATALOG_ASSETS)
-                .where(
-                    SVG_CATALOG_ASSETS.c.catalog_state != "ARCHIVED",
-                    SVG_CATALOG_ASSETS.c.catalog_state != "REJECTED",
-                    (SVG_CATALOG_ASSETS.c.visibility_scope == "PLATFORM")
-                    | (
-                        (SVG_CATALOG_ASSETS.c.visibility_scope == "ORGANIZATION")
-                        & (SVG_CATALOG_ASSETS.c.organization_id == organization_id)
-                    ),
+                .where(*conditions)
+                # The school's own drawings come before the shared platform ones.
+                .order_by(
+                    SVG_CATALOG_ASSETS.c.visibility_scope,
+                    SVG_CATALOG_ASSETS.c.created_at.desc(),
+                    SVG_CATALOG_ASSETS.c.catalog_entry_id,
                 )
-                .order_by(SVG_CATALOG_ASSETS.c.created_at.desc())
                 .limit(limit)
+                .offset(offset)
             )
             .mappings()
             .all()
         )
         return {
             "contract": "SvgCatalogPageV1",
-            "items": [self._asset_response(row, include_document=True) for row in rows],
+            "items": self._asset_responses(rows),
+            "total": int(total or 0),
         }
 
     def get_asset_for_teacher(
@@ -312,6 +455,84 @@ class SqlSvgCatalogRepository:
     def get_asset_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]:
         row = self._load_asset_for_platform(catalog_entry_id=catalog_entry_id)
         return self._asset_response(row, include_document=True)
+
+    def get_asset_for_admin(self, *, catalog_entry_id: str) -> dict[str, Any]:
+        """Platform drawings, plus organization drawings a teacher submitted for review."""
+        row = self._load_asset(catalog_entry_id)
+        status = self._status(row)
+        if not status.visible_to_admin(row):
+            self._not_found()
+        return self._asset_response(row, include_document=True, status=status)
+
+    def list_platform_assets(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        query: str | None,
+        review_state: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        conditions = [SVG_CATALOG_ASSETS.c.catalog_state != "ARCHIVED"]
+        if source:
+            conditions.append(SVG_CATALOG_ASSETS.c.visibility_scope == source)
+        if query:
+            conditions.append(
+                SVG_CATALOG_ASSETS.c.title_vi.icontains(query, autoescape=True)
+                | SVG_CATALOG_ASSETS.c.topic_key.icontains(query, autoescape=True)
+            )
+        rows = (
+            self.db.execute(
+                select(SVG_CATALOG_ASSETS)
+                .where(*conditions)
+                .order_by(
+                    SVG_CATALOG_ASSETS.c.topic_key,
+                    SVG_CATALOG_ASSETS.c.created_at.desc(),
+                    SVG_CATALOG_ASSETS.c.catalog_entry_id,
+                )
+            )
+            .mappings()
+            .all()
+        )
+        # The review state is derived from the append-only rows, so it is filtered here.
+        statuses = self._statuses(rows)
+        matching = [
+            row
+            for row in rows
+            if statuses[self._asset_key(row)].visible_to_admin(row)
+            and review_state in (None, statuses[self._asset_key(row)].review_state)
+        ]
+        return {
+            "contract": "SvgPlatformCatalogPageV1",
+            "items": self._asset_responses(matching[offset : offset + limit], statuses),
+            "total": len(matching),
+        }
+
+    def platform_source_index(self) -> dict[tuple[str, str], SvgPlatformSourceEntry]:
+        guided = {
+            (row.asset_ref, row.asset_version)
+            for row in self.db.execute(
+                select(
+                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_ref,
+                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_version,
+                ).where(SVG_CATALOG_GUIDE_REVISIONS.c.visibility_scope == "PLATFORM")
+            )
+        }
+        index: dict[tuple[str, str], SvgPlatformSourceEntry] = {}
+        for row in self.db.execute(
+            select(SVG_CATALOG_ASSETS)
+            .where(SVG_CATALOG_ASSETS.c.visibility_scope == "PLATFORM")
+            .order_by(SVG_CATALOG_ASSETS.c.created_at, SVG_CATALOG_ASSETS.c.catalog_entry_id)
+        ).mappings():
+            key = (row["topic_key"], row["source_sha256"])
+            entry = SvgPlatformSourceEntry(
+                catalog_entry_id=row["catalog_entry_id"],
+                catalog_state=row["catalog_state"],
+                has_guide=(row["asset_ref"], row["asset_version"]) in guided,
+            )
+            if key not in index or (entry.has_guide and not index[key].has_guide):
+                index[key] = entry
+        return index
 
     def get_asset_record_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]:
         return dict(self._load_asset_for_platform(catalog_entry_id=catalog_entry_id))
@@ -383,22 +604,7 @@ class SqlSvgCatalogRepository:
         )
         review = self._latest_guide_review(asset, existing) if existing is not None else None
         if existing is not None and (review is None or review["decision"] != "REJECT"):
-            return {
-                "guide_revision_id": existing["guide_revision_id"],
-                "guide_ref": existing["guide_ref"],
-                "guide_revision": existing["guide_revision"],
-                "source_sha256": existing["source_sha256"],
-                "guide_sha256": existing["guide_sha256"],
-                "guide": existing["guide_json"],
-                "authored_by": existing["authored_by"],
-                "visibility_scope": existing["visibility_scope"],
-                "organization_id": existing["organization_id"],
-                "review_state": "PENDING"
-                if review is None
-                else review["decision"]
-                .replace("APPROVE", "APPROVED")
-                .replace("REJECT", "REJECTED"),
-            }
+            return _guide_receipt(existing, _guide_state(review))
         current = self.db.scalar(
             select(func.max(SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision)).where(
                 SVG_CATALOG_GUIDE_REVISIONS.c.guide_ref == guide_ref
@@ -494,152 +700,252 @@ class SqlSvgCatalogRepository:
             .mappings()
             .all()
         )
-        items = []
-        for row in rows:
-            review = self._latest_guide_review(asset, row)
-            items.append(
-                {
-                    "contract": "SvgGuideRevisionReceiptV1",
-                    "guide_revision_id": row["guide_revision_id"],
-                    "guide_ref": row["guide_ref"],
-                    "guide_revision": row["guide_revision"],
-                    "source_sha256": row["source_sha256"],
-                    "guide_sha256": row["guide_sha256"],
-                    "guide": row["guide_json"],
-                    "authored_by": row["authored_by"],
-                    "visibility_scope": row["visibility_scope"],
-                    "organization_id": row["organization_id"],
-                    "review_state": "PENDING"
-                    if review is None
-                    else review["decision"]
-                    .replace("APPROVE", "APPROVED")
-                    .replace("REJECT", "REJECTED"),
-                }
-            )
+        items = [
+            _guide_receipt(row, _guide_state(self._latest_guide_review(asset, row)))
+            for row in rows
+        ]
         return {"contract": "SvgGuideRevisionPageV1", "items": items}
 
-    def record_review(
+    def record_decision(
         self,
         *,
-        asset: dict[str, Any],
-        actor: str,
-        review_subject_kind: str,
-        review_kind: str,
+        catalog_entry_id: str,
+        reviewer: str,
         source_sha256: str,
+        guide_sha256: str | None,
         decision: str,
         reason: str | None,
-        grouping_allowed: bool = False,
-        guide_revision: dict[str, Any] | None = None,
-        guide_sha256: str | None = None,
-    ) -> dict[str, Any]:
-        if source_sha256 != asset["source_sha256"]:
-            raise SvgCatalogPersistenceError(
-                409, "SVG_REVIEW_SOURCE_STALE", "Review targets a different source revision"
-            )
-        if review_subject_kind == "GUIDE":
-            if (
-                guide_revision is None
-                or guide_revision["source_sha256"] != source_sha256
-                or guide_revision["guide_sha256"] != guide_sha256
+        pending_only: bool = False,
+    ) -> None:
+        """One content-admin decision over the source drawing and its latest guide."""
+        try:
+            asset = self._load_asset(catalog_entry_id)
+            status = self._status(asset)
+            organization_item = asset["visibility_scope"] == "ORGANIZATION"
+            if not status.visible_to_admin(asset) or (
+                organization_item and status.submission is None
             ):
+                self._not_found()
+            if source_sha256 != asset["source_sha256"]:
+                raise SvgCatalogPersistenceError(
+                    409, "SVG_REVIEW_SOURCE_STALE", "Review targets a different source revision"
+                )
+            guide = status.guide
+            if guide_sha256 != (guide["guide_sha256"] if guide is not None else None):
                 raise SvgCatalogPersistenceError(
                     409, "SVG_REVIEW_GUIDE_STALE", "Review targets a different guide revision"
                 )
-        elif guide_revision is not None or guide_sha256 is not None:
-            raise SvgCatalogPersistenceError(
-                422, "SVG_REVIEW_SUBJECT_INVALID", "Source review cannot include guide fields"
-            )
-        review_id = str(uuid4())
-        try:
+            authors = {asset["created_by"]}
+            if guide is not None:
+                authors.add(guide["authored_by"])
+            if status.submission is not None:
+                authors.add(status.submission["submitted_by"])
+            if reviewer in authors:
+                raise SvgCatalogPersistenceError(
+                    403, "INDEPENDENT_REVIEW_REQUIRED", "The author cannot approve their own item"
+                )
+            if pending_only and status.review_state != "PENDING_REVIEW":
+                code = (
+                    "SVG_ALREADY_APPROVED"
+                    if status.review_state == "APPROVED"
+                    else "SVG_NOT_PENDING_REVIEW"
+                )
+                raise SvgCatalogPersistenceError(409, code, "This item is not waiting for review")
+            now = datetime.now(UTC)
+            subjects: list[tuple[str, Any]] = [("SOURCE_ASSET", None)]
+            if guide is not None:
+                subjects.append(("GUIDE", guide))
+            for subject, subject_guide in subjects:
+                self.db.execute(
+                    insert(SVG_CATALOG_REVIEWS).values(
+                        review_id=str(uuid4()),
+                        asset_ref=asset["asset_ref"],
+                        asset_version=asset["asset_version"],
+                        guide_revision_id=subject_guide["guide_revision_id"]
+                        if subject_guide is not None
+                        else None,
+                        review_subject_kind=subject,
+                        review_kind="CURATOR",
+                        source_sha256=source_sha256,
+                        guide_sha256=subject_guide["guide_sha256"]
+                        if subject_guide is not None
+                        else None,
+                        reviewer_ref=reviewer,
+                        decision=decision,
+                        grouping_allowed=decision == "APPROVE" and subject == "SOURCE_ASSET",
+                        reason=reason,
+                        created_at=now,
+                    )
+                )
             self.db.execute(
-                insert(SVG_CATALOG_REVIEWS).values(
-                    review_id=review_id,
-                    asset_ref=asset["asset_ref"],
-                    asset_version=asset["asset_version"],
-                    guide_revision_id=guide_revision["guide_revision_id"]
-                    if guide_revision
-                    else None,
-                    review_subject_kind=review_subject_kind,
-                    review_kind=review_kind,
-                    source_sha256=source_sha256,
-                    guide_sha256=guide_sha256,
-                    reviewer_ref=actor,
-                    decision=decision,
-                    grouping_allowed=grouping_allowed,
-                    reason=reason,
-                    created_at=datetime.now(UTC),
+                update(SVG_CATALOG_ASSETS)
+                .where(
+                    SVG_CATALOG_ASSETS.c.asset_ref == asset["asset_ref"],
+                    SVG_CATALOG_ASSETS.c.asset_version == asset["asset_version"],
                 )
+                .values(catalog_state="ACTIVE" if decision == "APPROVE" else "REJECTED")
             )
-            if decision == "REJECT" and review_subject_kind == "SOURCE_ASSET":
-                self.db.execute(
-                    update(SVG_CATALOG_ASSETS)
-                    .where(
-                        SVG_CATALOG_ASSETS.c.asset_ref == asset["asset_ref"],
-                        SVG_CATALOG_ASSETS.c.asset_version == asset["asset_version"],
-                    )
-                    .values(catalog_state="REJECTED")
-                )
-            elif review_kind == "CURATOR" and decision == "APPROVE":
-                self.db.execute(
-                    update(SVG_CATALOG_ASSETS)
-                    .where(
-                        SVG_CATALOG_ASSETS.c.asset_ref == asset["asset_ref"],
-                        SVG_CATALOG_ASSETS.c.asset_version == asset["asset_version"],
-                    )
-                    .values(catalog_state="ACTIVE")
-                )
             self.db.commit()
         except SQLAlchemyError:
             self.db.rollback()
             raise SvgCatalogPersistenceError(
                 409, "SVG_REVIEW_CONFLICT", "Review decision could not be saved"
             ) from None
-        return {
-            "review_id": review_id,
-            "catalog_entry_id": asset["catalog_entry_id"],
-            "review_subject_kind": review_subject_kind,
-            "review_kind": review_kind,
-            "decision": decision,
-            "source_sha256": source_sha256,
-            "guide_sha256": guide_sha256,
-            "grouping_allowed": grouping_allowed,
-            "reviewer_ref": actor,
-            "created_at": datetime.now(UTC),
-        }
+        except SvgCatalogPersistenceError:
+            self.db.rollback()
+            raise
 
-    def _asset_response(self, row: Any, *, include_document: bool) -> dict[str, Any]:
-        source_review = self._review_approved(
-            row, subject_kind="SOURCE_ASSET", review_kind="EDUCATOR", grouping=False
+    def submit_asset(
+        self,
+        *,
+        organization_id: str,
+        catalog_entry_id: str,
+        actor: str,
+        source_sha256: str,
+        guide_sha256: str | None,
+    ) -> dict[str, Any]:
+        asset = self._load_asset_for_teacher(
+            organization_id=organization_id, catalog_entry_id=catalog_entry_id
         )
-        curator_approval = self._review_approved(
-            row, subject_kind="SOURCE_ASSET", review_kind="CURATOR", grouping=False
-        )
-        curator_grouping_allowed = self._review_approved(
-            row, subject_kind="SOURCE_ASSET", review_kind="CURATOR", grouping=True
-        )
-        if row["catalog_state"] == "REJECTED":
-            review_state = "REJECTED"
-        elif source_review and (row["visibility_scope"] == "ORGANIZATION" or curator_approval):
-            review_state = "APPROVED"
-        elif source_review:
-            review_state = "PENDING_CURATOR_REVIEW"
-        else:
-            review_state = "PENDING_EDUCATOR_REVIEW"
-        document = self._read_canonical(row) if include_document else None
-        readiness = (
-            classify_svg_source(
-                drawable_path_ids=[path["path_id"] for path in (document or {}).get("paths", [])],
-                filled_shape_count=int(row["structural_facts"].get("filled_shape_count", 0)),
-                educator_approved=source_review,
-                curator_grouping_allowed=curator_grouping_allowed,
+        if asset["visibility_scope"] != "ORGANIZATION":
+            raise SvgCatalogPersistenceError(
+                409, "SVG_SUBMISSION_NOT_ALLOWED", "Only the school's own drawings can be submitted"
             )
-            if document is not None
-            else {
-                "classification": row["readiness_class"],
-                "reason_codes": [],
-                "facts": dict(row["structural_facts"]),
-            }
+        status = self._status(asset)
+        guide = status.guide
+        if source_sha256 != asset["source_sha256"]:
+            raise SvgCatalogPersistenceError(
+                409, "SVG_REVIEW_SOURCE_STALE", "Submission targets a different source revision"
+            )
+        if guide_sha256 != (guide["guide_sha256"] if guide is not None else None):
+            raise SvgCatalogPersistenceError(
+                409, "SVG_REVIEW_GUIDE_STALE", "Submission targets a different guide revision"
+            )
+        if status.review_state == "APPROVED":
+            raise SvgCatalogPersistenceError(
+                409, "SVG_ALREADY_APPROVED", "This drawing is already approved"
+            )
+        if status.review_state == "REJECTED":
+            raise SvgCatalogPersistenceError(
+                409, "SVG_REVIEW_REJECTED", "Save a new guide revision before submitting again"
+            )
+        if status.review_state == "NOT_SUBMITTED":
+            try:
+                self.db.execute(
+                    insert(SVG_CATALOG_SUBMISSIONS).values(
+                        submission_id=str(uuid4()),
+                        asset_ref=asset["asset_ref"],
+                        asset_version=asset["asset_version"],
+                        organization_id=organization_id,
+                        source_sha256=source_sha256,
+                        guide_revision_id=guide["guide_revision_id"] if guide is not None else None,
+                        guide_sha256=guide_sha256,
+                        submitted_by=actor,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                self.db.commit()
+            except SQLAlchemyError:
+                self.db.rollback()
+                raise SvgCatalogPersistenceError(
+                    409, "SVG_SUBMISSION_CONFLICT", "The submission could not be saved"
+                ) from None
+        return self._asset_response(asset, include_document=True)
+
+    @staticmethod
+    def _asset_key(asset: Any) -> tuple[str, int]:
+        return asset["asset_ref"], asset["asset_version"]
+
+    def _statuses(self, assets: Any) -> dict[tuple[str, int], _ReviewStatus]:
+        """Review facts for many assets with a fixed number of queries and no storage reads."""
+        if not assets:
+            return {}
+        refs = sorted({row["asset_ref"] for row in assets})
+
+        def grouped(table: Any, *order: Any) -> dict[tuple[str, int], list[Any]]:
+            found: dict[tuple[str, int], list[Any]] = {}
+            for row in self.db.execute(
+                select(table).where(table.c.asset_ref.in_(refs)).order_by(*order)
+            ).mappings():
+                found.setdefault(self._asset_key(row), []).append(row)
+            return found
+
+        reviews = grouped(
+            SVG_CATALOG_REVIEWS,
+            SVG_CATALOG_REVIEWS.c.created_at.desc(),
+            SVG_CATALOG_REVIEWS.c.review_id.desc(),
         )
+        guides = grouped(
+            SVG_CATALOG_GUIDE_REVISIONS, SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc()
+        )
+        submissions = (
+            grouped(SVG_CATALOG_SUBMISSIONS, SVG_CATALOG_SUBMISSIONS.c.created_at.desc())
+            if any(row["visibility_scope"] == "ORGANIZATION" for row in assets)
+            else {}
+        )
+        result = {}
+        for asset in assets:
+            key = self._asset_key(asset)
+            result[key] = _resolve_status(
+                asset, reviews.get(key, []), guides.get(key, []), submissions.get(key, [])
+            )
+        return result
+
+    def _status(self, asset: Any) -> _ReviewStatus:
+        return self._statuses([asset])[self._asset_key(asset)]
+
+    def _source_labels(self, assets: Any) -> dict[str | None, str]:
+        ids = sorted({row["organization_id"] for row in assets if row["organization_id"]})
+        names: dict[str | None, str] = {None: PLATFORM_SOURCE_LABEL}
+        if ids:
+            names.update({value: value for value in ids})
+            for row in self.db.execute(
+                select(OrganizationModel.organization_id, OrganizationModel.display_name).where(
+                    OrganizationModel.organization_id.in_(ids)
+                )
+            ):
+                names[row.organization_id] = row.display_name
+        return names
+
+    def _asset_responses(
+        self, rows: Any, statuses: dict[tuple[str, int], _ReviewStatus] | None = None
+    ) -> list[dict[str, Any]]:
+        resolved = statuses if statuses is not None else self._statuses(rows)
+        labels = self._source_labels(rows)
+        return [
+            self._asset_response(
+                row, include_document=False, status=resolved[self._asset_key(row)], labels=labels
+            )
+            for row in rows
+        ]
+
+    def _asset_response(
+        self,
+        row: Any,
+        *,
+        include_document: bool,
+        status: _ReviewStatus | None = None,
+        labels: dict[str | None, str] | None = None,
+    ) -> dict[str, Any]:
+        status = status if status is not None else self._status(row)
+        labels = labels if labels is not None else self._source_labels([row])
+        document = self._read_canonical(row) if include_document else None
+        # Without the stored document the recorded path count is enough to classify.
+        path_ids = (
+            [path["path_id"] for path in document.get("paths", [])]
+            if document is not None
+            else [
+                f"path-{number}"
+                for number in range(int(row["structural_facts"].get("drawable_stroke_count", 0)))
+            ]
+        )
+        readiness = classify_svg_source(
+            drawable_path_ids=path_ids,
+            filled_shape_count=int(row["structural_facts"].get("filled_shape_count", 0)),
+            educator_approved=status.source_approved,
+            curator_grouping_allowed=status.grouping_allowed,
+        )
+        guide = status.guide
         return {
             "contract": "SvgCatalogAssetResponseV1",
             "catalog_entry_id": row["catalog_entry_id"],
@@ -657,11 +963,19 @@ class SqlSvgCatalogRepository:
             "license_uri": row["license_uri"],
             "visibility_scope": row["visibility_scope"],
             "organization_id": row["organization_id"],
+            "source_label": labels[row["organization_id"]],
             "created_by": row["created_by"],
             "readiness": readiness["classification"],
             "readiness_reasons": readiness["reason_codes"],
             "structural_facts": dict(row["structural_facts"]),
-            "review_state": review_state,
+            "review_state": status.review_state,
+            "review_reason": status.review_reason,
+            "latest_guide_revision_id": guide["guide_revision_id"] if guide is not None else None,
+            "latest_guide_sha256": guide["guide_sha256"] if guide is not None else None,
+            # The guide body is only sent with a single item, never in a list.
+            "latest_guide": _guide_receipt(guide, status.guide_review_state)
+            if include_document and guide is not None
+            else None,
             "document": document,
         }
 
@@ -715,92 +1029,6 @@ class SqlSvgCatalogRepository:
             self._not_found()
         return row
 
-    def _latest_guide(
-        self, *, asset_ref: str, visibility_scope: str, organization_id: str | None
-    ) -> Any:
-        stmt = select(SVG_CATALOG_GUIDE_REVISIONS).where(
-            SVG_CATALOG_GUIDE_REVISIONS.c.asset_ref == asset_ref,
-            SVG_CATALOG_GUIDE_REVISIONS.c.visibility_scope == visibility_scope,
-        )
-        if organization_id is None:
-            stmt = stmt.where(SVG_CATALOG_GUIDE_REVISIONS.c.organization_id.is_(None))
-        else:
-            stmt = stmt.where(SVG_CATALOG_GUIDE_REVISIONS.c.organization_id == organization_id)
-        return (
-            self.db.execute(
-                stmt.order_by(SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc()).limit(1)
-            )
-            .mappings()
-            .one_or_none()
-        )
-
-    def _latest_approved_guide(self, asset: Any) -> Any:
-        rows = (
-            self.db.execute(
-                select(SVG_CATALOG_GUIDE_REVISIONS)
-                .where(
-                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_ref == asset["asset_ref"],
-                    SVG_CATALOG_GUIDE_REVISIONS.c.asset_version == asset["asset_version"],
-                    SVG_CATALOG_GUIDE_REVISIONS.c.visibility_scope == "PLATFORM",
-                    SVG_CATALOG_GUIDE_REVISIONS.c.organization_id.is_(None),
-                    SVG_CATALOG_GUIDE_REVISIONS.c.source_sha256 == asset["source_sha256"],
-                )
-                .order_by(SVG_CATALOG_GUIDE_REVISIONS.c.guide_revision.desc())
-            )
-            .mappings()
-            .all()
-        )
-        for guide in rows:
-            if self._review_approved(
-                asset,
-                subject_kind="GUIDE",
-                review_kind="EDUCATOR",
-                grouping=False,
-                guide_revision_id=guide["guide_revision_id"],
-                guide_sha256=guide["guide_sha256"],
-            ):
-                return guide
-        return None
-
-    def _review_approved(
-        self,
-        asset: Any,
-        *,
-        subject_kind: str,
-        review_kind: str,
-        grouping: bool,
-        guide_revision_id: str | None = None,
-        guide_sha256: str | None = None,
-    ) -> bool:
-        stmt = select(SVG_CATALOG_REVIEWS).where(
-            SVG_CATALOG_REVIEWS.c.asset_ref == asset["asset_ref"],
-            SVG_CATALOG_REVIEWS.c.asset_version == asset["asset_version"],
-            SVG_CATALOG_REVIEWS.c.review_subject_kind == subject_kind,
-            SVG_CATALOG_REVIEWS.c.review_kind == review_kind,
-            SVG_CATALOG_REVIEWS.c.source_sha256 == asset["source_sha256"],
-        )
-        if guide_revision_id is None:
-            stmt = stmt.where(SVG_CATALOG_REVIEWS.c.guide_revision_id.is_(None))
-        else:
-            stmt = stmt.where(
-                SVG_CATALOG_REVIEWS.c.guide_revision_id == guide_revision_id,
-                SVG_CATALOG_REVIEWS.c.guide_sha256 == guide_sha256,
-            )
-        row = (
-            self.db.execute(
-                stmt.order_by(
-                    SVG_CATALOG_REVIEWS.c.created_at.desc(), SVG_CATALOG_REVIEWS.c.review_id.desc()
-                ).limit(1)
-            )
-            .mappings()
-            .one_or_none()
-        )
-        return bool(
-            row
-            and row["decision"] == "APPROVE"
-            and (not grouping or row["grouping_allowed"] is True)
-        )
-
     def _latest_guide_review(self, asset: Any, guide: Any) -> Any:
         return (
             self.db.execute(
@@ -810,7 +1038,6 @@ class SqlSvgCatalogRepository:
                     SVG_CATALOG_REVIEWS.c.asset_version == asset["asset_version"],
                     SVG_CATALOG_REVIEWS.c.guide_revision_id == guide["guide_revision_id"],
                     SVG_CATALOG_REVIEWS.c.review_subject_kind == "GUIDE",
-                    SVG_CATALOG_REVIEWS.c.review_kind == "EDUCATOR",
                     SVG_CATALOG_REVIEWS.c.source_sha256 == guide["source_sha256"],
                     SVG_CATALOG_REVIEWS.c.guide_sha256 == guide["guide_sha256"],
                 )

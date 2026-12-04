@@ -1,312 +1,376 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import { SvgThumbnail } from "../../../shared/components/SvgDrawing";
+import { ConfirmDialog } from "../../../shared/ui";
 import { AdminSelect } from "../components/AdminSelect";
-import { Button, Field, Heading } from "../components/AdminUI";
+import { SvgCreatePanel, SvgItemWorkspace, SvgReadinessState, SvgState } from "../components/AdminSvgPanels";
+import { Button, CursorPager, Feedback, Heading, LoadBoundary, SearchForm, Table } from "../components/AdminUI";
+import { adminError, useAdminQuery } from "../components/adminHooks";
+import { read, type AdminSession } from "../services/adminService";
 import {
-  createSvgCatalogAsset,
-  createSvgGuideRevision,
-  curateSvgCatalogAsset,
+  bulkApproveSvgCatalogAssets,
+  getSvgCatalogAsset,
+  importSvgSampleAssets,
+  listSvgCatalogAssets,
+  SVG_BULK_APPROVAL_LIMIT,
   svgCatalogAdminErrorMessage,
-  validateSvgGuideRequest,
-  type CreateSvgGuideRevisionRequestV1,
-  type SvgCatalogAssetCreateRequestV1,
+  type SvgBulkApprovalReceiptV1,
   type SvgCatalogAssetResponseV1,
-  type SvgCurationDecision,
-  type SvgCurationRequestV1,
-  type SvgDocumentV1,
-  type SvgGuideRevisionReceiptV1,
-  type SvgReviewReceiptV1,
-  type SketchStrokeGuideV3,
+  type SvgReviewStateFilter,
+  type SvgSampleImportFailureV1,
+  type SvgVisibilityScope,
 } from "../services/svgCatalogAdminService";
 import "../styles/admin-svg-catalog.css";
 
-const emptyAsset: SvgCatalogAssetCreateRequestV1 = {
-  contract: "SvgCatalogAssetCreateRequestV1",
-  title_vi: "",
-  topic_key: "",
-  alt_text_vi: "",
-  source_uri: "",
-  license_id: "",
-  license_uri: "",
-  source_svg: "",
-};
+/** Matches the page size that the shared cursor pager assumes. */
+const PAGE_SIZE = 25;
+const IMPORT_BATCH_SIZE = 10;
 
-function errorMessage(error: unknown) {
-  if (error instanceof Error && !("code" in error)) return error.message;
-  return svgCatalogAdminErrorMessage(error);
-}
+type Filters = { reviewState: SvgReviewStateFilter | ""; source: SvgVisibilityScope | "" };
 
-function stateLabel(value: string) {
-  const labels: Record<string, string> = {
-    STROKE_READY: "Sẵn sàng tạo hướng dẫn",
-    REQUIRES_MANUAL_AUTHORING: "Cần biên tập thủ công",
-    STATIC_ONLY: "Chỉ dùng hình tĩnh",
-    PENDING_EDUCATOR_REVIEW: "Chờ giáo viên duyệt",
-    PENDING_CURATOR_REVIEW: "Chờ quản trị viên duyệt",
-    PENDING: "Chờ duyệt",
-    APPROVED: "Đã chấp thuận",
-    REJECTED: "Đã từ chối",
-    ARCHIVED: "Đã lưu trữ",
-  };
-  return labels[value] ?? "Trạng thái khác";
-}
-
-function SvgState({ value }: { value: string }) {
-  return <span className="pa-svg-chip">{stateLabel(value)}</span>;
-}
-
-function safeViewBox(value: string) {
-  const number = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?";
-  return new RegExp(`^\\s*${number}[\\s,]+${number}[\\s,]+${number}[\\s,]+${number}\\s*$`).test(value)
-    ? value
-    : "0 0 100 100";
-}
-
-function safePaint(value: string | null) {
-  if (!value) return undefined;
-  return /^(?:none|currentColor|#[\da-fA-F]{3,8}|[a-zA-Z]{1,30})$/.test(value) ? value : undefined;
-}
-
-function SvgPreview({ document }: { document: SvgDocumentV1 | null }) {
-  if (!document) return <p className="pa-muted">Chưa có bản xem trước cho mục này.</p>;
-  return (
-    <div className="pa-svg-preview" aria-label="Bản xem trước SVG">
-      <svg viewBox={safeViewBox(document.view_box)} role="img" aria-label="Hình SVG đã chuẩn hóa">
-        {(Array.isArray(document.paths) ? document.paths : []).map((path, index) => (
-          <path
-            key={`${path.path_id}-${index}`}
-            d={typeof path.d === "string" ? path.d : ""}
-            fill={safePaint(path.fill) ?? "none"}
-            stroke={safePaint(path.stroke) ?? "currentColor"}
-            strokeWidth={typeof path.stroke_width === "number" && Number.isFinite(path.stroke_width) ? Math.max(0, Math.min(path.stroke_width, 1000)) : 1.5}
-          />
-        ))}
-      </svg>
-    </div>
-  );
-}
-
-function Receipt({ title, value }: { title: string; value: ReactNode }) {
-  return (
-    <div className="pa-svg-receipt" role="status">
-      <strong>{title}</strong>
-      {value}
-    </div>
-  );
-}
+type View = { name: "list" } | { name: "create" } | { name: "detail"; catalogEntryId: string };
 
 export function AdminSvgCatalogPage() {
-  const [activeTab, setActiveTab] = useState(0);
-  const assetSubmitLock = useRef(false);
-  const [assetForm, setAssetForm] = useState(emptyAsset);
-  const [assetBusy, setAssetBusy] = useState(false);
-  const [assetError, setAssetError] = useState("");
-  const [assetReceipt, setAssetReceipt] = useState<SvgCatalogAssetResponseV1 | null>(null);
-  const [catalogEntryId, setCatalogEntryId] = useState("");
+  const [view, setView] = useState<View>({ name: "list" });
+  // The create form stays mounted once opened, so going back keeps the typed source and the submit lock.
+  const [createOpened, setCreateOpened] = useState(false);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const [filters, setFilters] = useState<Filters>({ reviewState: "", source: "" });
+  const session = useAdminQuery(() => read<AdminSession>("/session"), "svg-catalog-session");
+  const canReview = session.data?.items.some((grant) => grant.permission === "content_admin" && grant.effective) ?? false;
+  const [listVersion, setListVersion] = useState(0);
+  const [confirmImport, setConfirmImport] = useState(false);
+  const sampleImport = useSampleImport(() => setListVersion((value) => value + 1));
 
-  const guideSubmitLock = useRef(false);
-  const [guideJson, setGuideJson] = useState("");
-  const [guideBusy, setGuideBusy] = useState(false);
-  const [guideError, setGuideError] = useState("");
-  const [guideReceipt, setGuideReceipt] = useState<SvgGuideRevisionReceiptV1 | null>(null);
-
-  const curationSubmitLock = useRef(false);
-  const [sourceSha256, setSourceSha256] = useState("");
-  const [decision, setDecision] = useState<SvgCurationDecision>("APPROVE");
-  const [groupingAllowed, setGroupingAllowed] = useState(false);
-  const [reason, setReason] = useState("");
-  const [curationBusy, setCurationBusy] = useState(false);
-  const [curationError, setCurationError] = useState("");
-  const [curationReceipt, setCurationReceipt] = useState<SvgReviewReceiptV1 | null>(null);
-
-  async function submitAsset(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (assetSubmitLock.current) return;
-    assetSubmitLock.current = true;
-    setAssetBusy(true);
-    setAssetError("");
-    setAssetReceipt(null);
-    try {
-      const result = await createSvgCatalogAsset(assetForm);
-      setAssetReceipt(result);
-      setCatalogEntryId(result.catalog_entry_id);
-      setSourceSha256(result.source_sha256);
-    } catch (error) {
-      setAssetError(errorMessage(error));
-    } finally {
-      assetSubmitLock.current = false;
-      setAssetBusy(false);
-    }
-  }
-
-  async function submitGuide(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (guideSubmitLock.current) return;
-    guideSubmitLock.current = true;
-    setGuideBusy(true);
-    setGuideError("");
-    setGuideReceipt(null);
-    try {
-      const guide = JSON.parse(guideJson) as SketchStrokeGuideV3;
-      const body: CreateSvgGuideRevisionRequestV1 = { contract: "CreateSvgGuideRevisionRequestV1", guide };
-      validateSvgGuideRequest(body);
-      if (assetReceipt && catalogEntryId.trim() === assetReceipt.catalog_entry_id && (
-        guide.source_asset_ref !== assetReceipt.source_asset_ref
-        || guide.source_asset_version !== assetReceipt.source_asset_version
-        || guide.source_sha256 !== assetReceipt.source_sha256
-      )) {
-        setGuideError(svgCatalogAdminErrorMessage({ code: "SVG_GUIDE_SOURCE_MISMATCH" }));
-        return;
-      }
-      const result = await createSvgGuideRevision(catalogEntryId.trim(), body);
-      setGuideReceipt(result);
-    } catch (error) {
-      setGuideError(error instanceof SyntaxError ? "Nội dung hướng dẫn cần là JSON hợp lệ." : errorMessage(error));
-    } finally {
-      guideSubmitLock.current = false;
-      setGuideBusy(false);
-    }
-  }
-
-  async function submitCuration(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (curationSubmitLock.current) return;
-    curationSubmitLock.current = true;
-    setCurationBusy(true);
-    setCurationError("");
-    setCurationReceipt(null);
-    const body: SvgCurationRequestV1 = {
-      contract: "SvgCurationRequestV1",
-      source_sha256: sourceSha256.trim(),
-      decision,
-      grouping_allowed: groupingAllowed,
-      ...(reason.trim() ? { reason: reason.trim() } : {}),
-    };
-    try {
-      const result = await curateSvgCatalogAsset(catalogEntryId.trim(), body);
-      setCurationReceipt(result);
-    } catch (error) {
-      setCurationError(errorMessage(error));
-    } finally {
-      curationSubmitLock.current = false;
-      setCurationBusy(false);
-    }
-  }
+  const showList = () => setView({ name: "list" });
+  const showDetail = (catalogEntryId: string) => setView({ name: "detail", catalogEntryId });
 
   return (
     <div className="pa-page pa-svg-catalog">
-      <Heading title="Danh mục SVG" description="Tạo tài sản SVG, hướng dẫn nét vẽ và ghi nhận quyết định của quản trị viên nền tảng." />
+      <Heading title="Danh mục SVG" description="Xem hình SVG của Sketch2Life và hình do trường gửi duyệt, tạo mục mới, thêm hướng dẫn nét vẽ và duyệt.">
+        {view.name === "list" && (
+          <>
+            <Button primary onClick={() => { setCreateOpened(true); setView({ name: "create" }); }}>Tạo SVG mới</Button>
+            <Button disabled={sampleImport.busy} onClick={() => setConfirmImport(true)}>{sampleImport.busy ? "Đang nạp…" : "Nạp SVG mẫu"}</Button>
+          </>
+        )}
+      </Heading>
 
       <aside className="pa-panel pa-padded pa-svg-catalog-note">
         <strong>Phạm vi quản trị</strong>
-        <p>Quản trị viên chỉ có thể tạo mục SVG, tạo phiên bản hướng dẫn và duyệt mục bằng mã mục đang có. Màn hình không có danh sách tra cứu SVG. Giáo viên thực hiện các lượt duyệt của nhà giáo dục.</p>
+        <p>Quản trị viên có quyền duyệt nội dung duyệt một lần cho mỗi mục và không tự duyệt mục của mình. Hình của trường chỉ dùng trong trường đó. Nạp SVG mẫu không tự duyệt nội dung.</p>
       </aside>
 
-      <div className="pa-panel pa-padded pa-svg-workspace">
-        <div className="pa-svg-tabs" role="tablist" aria-label="SVG">
-          {["T\u1ea1o m\u1ee5c", "Phi\u00ean b\u1ea3n h\u01b0\u1edbng d\u1eabn", "Duy\u1ec7t"].map((label, index) => (
-            <button key={label} type="button" role="tab" id={`pa-svg-tab-${index}`} aria-controls={`pa-svg-panel-${index}`} aria-selected={activeTab === index} tabIndex={activeTab === index ? 0 : -1} onClick={() => setActiveTab(index)} onKeyDown={(event) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-              event.preventDefault();
-              const next = event.key === "Home" ? 0 : event.key === "End" ? 2 : (index + (event.key === "ArrowRight" ? 1 : 2)) % 3;
-              setActiveTab(next);
-              document.getElementById(`pa-svg-tab-${next}`)?.focus();
-            }}>{label}</button>
-          ))}
-        </div>
-      <section className="pa-svg-tab-panel grid gap-4" role="tabpanel" id="pa-svg-panel-0" aria-labelledby="pa-svg-tab-0" hidden={activeTab !== 0}>
-        <div>
-          <h2 id="pa-svg-create-title" className="m-0">Tạo mục SVG</h2>
-          <p className="pa-muted mt-1">Nhập nguồn và thông tin giấy phép. Nội dung được gửi dưới dạng dữ liệu SVG.</p>
-        </div>
-        <form className="pa-form grid gap-4" onSubmit={submitAsset}>
-          <div className="pa-form-grid">
-            <Field label="Tiêu đề tiếng Việt"><input required minLength={1} maxLength={300} value={assetForm.title_vi} onChange={(event) => setAssetForm({ ...assetForm, title_vi: event.target.value })} /></Field>
-            <Field label="Mã chủ đề"><input required minLength={1} maxLength={120} pattern="[a-z0-9\-]+" value={assetForm.topic_key} onChange={(event) => setAssetForm({ ...assetForm, topic_key: event.target.value })} /></Field>
-            <Field label="Văn bản thay thế"><input required minLength={1} maxLength={500} value={assetForm.alt_text_vi} onChange={(event) => setAssetForm({ ...assetForm, alt_text_vi: event.target.value })} /></Field>
-            <Field label="Mã giấy phép"><input required minLength={1} maxLength={120} value={assetForm.license_id} onChange={(event) => setAssetForm({ ...assetForm, license_id: event.target.value })} /></Field>
-            <Field label="Đường dẫn nguồn HTTPS"><input required type="url" maxLength={2048} value={assetForm.source_uri} onChange={(event) => setAssetForm({ ...assetForm, source_uri: event.target.value })} /></Field>
-            <Field label="Đường dẫn giấy phép HTTPS"><input required type="url" maxLength={2048} value={assetForm.license_uri} onChange={(event) => setAssetForm({ ...assetForm, license_uri: event.target.value })} /></Field>
-          </div>
-          <Field label="Mã SVG nguồn" hint="Tối đa 1.000.000 ký tự.">
-            <textarea required minLength={1} maxLength={1_000_000} rows={6} spellCheck={false} value={assetForm.source_svg} onChange={(event) => setAssetForm({ ...assetForm, source_svg: event.target.value })} />
-          </Field>
-          {assetError && <p className="pa-svg-error" role="alert">{assetError}</p>}
-          <Button primary type="submit" disabled={assetBusy}>{assetBusy ? "Đang tạo…" : "Tạo mục SVG"}</Button>
-        </form>
-        {assetReceipt && <AssetResult asset={assetReceipt} />}
-      </section>
+      <SampleImportStatus state={sampleImport} />
 
-      <section className="pa-svg-tab-panel grid gap-4" role="tabpanel" id="pa-svg-panel-1" aria-labelledby="pa-svg-tab-1" hidden={activeTab !== 1}>
-        <div>
-          <h2 id="pa-svg-guide-title" className="m-0">Tạo phiên bản hướng dẫn</h2>
-          <p className="pa-muted mt-1">Dán mã mục từ kết quả vừa tạo hoặc nhập mã mục đã được cung cấp. Mã nguồn, phiên bản và mã băm trong hướng dẫn phải khớp chính xác tài sản.</p>
+      {view.name === "list" && (
+        <SvgCatalogList
+          key={listVersion}
+          query={query}
+          page={page}
+          filters={filters}
+          canReview={canReview}
+          onFilters={(value) => { setFilters(value); setPage(0); }}
+          onSearch={(value) => { setQuery(value); setPage(0); setListVersion((version) => version + 1); }}
+          onPage={setPage}
+          onOpen={showDetail}
+        />
+      )}
+      {createOpened && (
+        <div hidden={view.name !== "create"}>
+          <SvgCreatePanel onBack={showList} onOpen={showDetail} />
         </div>
-        <form className="pa-form grid gap-4" onSubmit={submitGuide}>
-          <Field label="Mã mục SVG"><input required value={catalogEntryId} onChange={(event) => setCatalogEntryId(event.target.value)} /></Field>
-          <Field label="Nội dung hướng dẫn JSON" hint="Từ 1 đến 64 phần và từ 4 đến 8 bước.">
-            <textarea required rows={6} spellCheck={false} value={guideJson} onChange={(event) => setGuideJson(event.target.value)} />
-          </Field>
-          {guideError && <p className="pa-svg-error" role="alert">{guideError}</p>}
-          <Button primary type="submit" disabled={guideBusy || !catalogEntryId.trim()}>{guideBusy ? "Đang lưu…" : "Tạo phiên bản hướng dẫn"}</Button>
-        </form>
-        {guideReceipt && (
-          <Receipt title="Đã tạo phiên bản hướng dẫn" value={<dl><dt>Mã hướng dẫn</dt><dd>{guideReceipt.guide_revision_id}</dd><dt>Phiên bản</dt><dd>{guideReceipt.guide_revision}</dd><dt>Trạng thái</dt><dd><SvgState value={guideReceipt.review_state} /></dd><dt>Mã băm hướng dẫn</dt><dd className="pa-svg-hash">{guideReceipt.guide_sha256}</dd></dl>} />
-        )}
-      </section>
+      )}
+      {view.name === "detail" && <SvgCatalogDetail key={view.catalogEntryId} catalogEntryId={view.catalogEntryId} canReview={canReview} onBack={showList} />}
 
-      <section className="pa-svg-tab-panel grid gap-4" role="tabpanel" id="pa-svg-panel-2" aria-labelledby="pa-svg-tab-2" hidden={activeTab !== 2}>
-        <div>
-          <h2 id="pa-svg-curation-title" className="m-0">Duyệt mục SVG</h2>
-          <p className="pa-muted mt-1">Chỉ người không tạo ra mục SVG mới có thể ghi nhận quyết định duyệt.</p>
-        </div>
-        <form className="pa-form grid gap-4" onSubmit={submitCuration}>
-          <div className="pa-form-grid">
-            <Field label="Mã mục SVG"><input required value={catalogEntryId} onChange={(event) => setCatalogEntryId(event.target.value)} /></Field>
-            <Field label="Mã băm nguồn SHA-256"><input required pattern="[a-fA-F0-9]{64}" maxLength={64} value={sourceSha256} onChange={(event) => setSourceSha256(event.target.value)} /></Field>
-            <Field label="Quyết định">
-              <AdminSelect
-                value={decision}
-                onChange={(event) => { const value = event.target.value as SvgCurationDecision; setDecision(value); if (value === "REJECT") setGroupingAllowed(false); }}
-              >
-                <option value="APPROVE">Chấp thuận</option>
-                <option value="REJECT">Từ chối</option>
-              </AdminSelect>
-            </Field>
-            <Field label="Quyền nhóm nét">
-              <label className="pa-svg-checkbox"><input type="checkbox" checked={groupingAllowed} disabled={decision !== "APPROVE"} onChange={(event) => setGroupingAllowed(event.target.checked)} /> Cho phép nhóm nét tự động</label>
-            </Field>
-          </div>
-          <Field label="Lý do từ chối" hint="Bắt buộc khi từ chối; tối đa 1000 ký tự.">
-            <textarea maxLength={1000} required={decision === "REJECT"} rows={6} value={reason} onChange={(event) => setReason(event.target.value)} />
-          </Field>
-          {curationError && <p className="pa-svg-error" role="alert">{curationError}</p>}
-          <Button primary type="submit" disabled={curationBusy || !catalogEntryId.trim()}>{curationBusy ? "Đang ghi nhận…" : "Ghi nhận quyết định"}</Button>
-        </form>
-        {curationReceipt && (
-          <Receipt title="Đã ghi nhận quyết định duyệt" value={<dl><dt>Mã biên nhận</dt><dd>{curationReceipt.review_id}</dd><dt>Quyết định</dt><dd>{curationReceipt.decision === "APPROVE" ? "Chấp thuận" : "Từ chối"}</dd><dt>Người duyệt</dt><dd>{curationReceipt.reviewer_ref}</dd><dt>Thời điểm</dt><dd>{curationReceipt.created_at}</dd><dt>Cho phép nhóm nét</dt><dd>{curationReceipt.grouping_allowed ? "Có" : "Không"}</dd></dl>} />
-        )}
-      </section>
-      </div>
+      <ConfirmDialog
+        open={confirmImport}
+        onOpenChange={setConfirmImport}
+        title="Nạp SVG mẫu?"
+        description="Các bản vẽ mẫu của dự án chưa có trong danh mục sẽ được lưu vào cơ sở dữ liệu và kho tệp. Các mục mới vẫn cần được duyệt."
+        confirmLabel="Bắt đầu nạp"
+        onConfirm={sampleImport.start}
+      />
     </div>
   );
 }
 
-function AssetResult({ asset }: { asset: SvgCatalogAssetResponseV1 }) {
+function SvgCatalogList({ query, page, filters, canReview, onFilters, onSearch, onPage, onOpen }: {
+  query: string;
+  page: number;
+  filters: Filters;
+  canReview: boolean;
+  onFilters: (value: Filters) => void;
+  onSearch: (value: string) => void;
+  onPage: (page: number) => void;
+  onOpen: (catalogEntryId: string) => void;
+}) {
+  const identity = `svg-catalog:${page}:${filters.reviewState}:${filters.source}:${query}`;
+  const list = useAdminQuery(
+    () => listSvgCatalogAssets({ limit: PAGE_SIZE, offset: page * PAGE_SIZE, query, ...filters }),
+    identity,
+  );
+  const items = list.data?.items ?? [];
+  const total = list.data?.total ?? 0;
+  const bulk = useBulkApproval(list.reload);
+  const [selection, setSelection] = useState<{ identity: string; ids: string[] }>({ identity, ids: [] });
+  const pending = items.filter((item) => item.review_state === "PENDING_REVIEW").slice(0, SVG_BULK_APPROVAL_LIMIT);
+  // Only items that are still waiting on the visible page can stay selected.
+  const selected = pending.filter((item) => selection.identity === identity && selection.ids.includes(item.catalog_entry_id));
+  const select = (ids: string[]) => setSelection({ identity, ids });
+  const toggle = (id: string, checked: boolean) => {
+    const ids = selected.map((item) => item.catalog_entry_id).filter((value) => value !== id);
+    select(checked ? [...ids, id] : ids);
+  };
+
+  const columns = [
+    ...(canReview ? [{
+      title: "Chọn",
+      render: (item: SvgCatalogAssetResponseV1) => (
+        <input
+          type="checkbox"
+          className="pa-svg-select"
+          aria-label={`Chọn ${item.title_vi}`}
+          disabled={item.review_state !== "PENDING_REVIEW" || bulk.busy}
+          checked={selected.some((value) => value.catalog_entry_id === item.catalog_entry_id)}
+          onChange={(event) => toggle(item.catalog_entry_id, event.target.checked)}
+        />
+      ),
+    }] : []),
+    { title: "Hình", render: (item: SvgCatalogAssetResponseV1) => <SvgThumbnail cacheKey={`${item.catalog_entry_id}:${item.source_sha256}`} title={item.title_vi} load={() => getSvgCatalogAsset(item.catalog_entry_id)} /> },
+    { title: "Tiêu đề", render: (item: SvgCatalogAssetResponseV1) => <button type="button" className="pa-svg-link" onClick={() => onOpen(item.catalog_entry_id)}>{item.title_vi}</button> },
+    { title: "Chủ đề", render: (item: SvgCatalogAssetResponseV1) => <code>{item.topic_key}</code> },
+    { title: "Nguồn", render: (item: SvgCatalogAssetResponseV1) => item.source_label },
+    { title: "Khả năng hướng dẫn", render: (item: SvgCatalogAssetResponseV1) => <SvgReadinessState asset={item} /> },
+    { title: "Trạng thái duyệt", render: (item: SvgCatalogAssetResponseV1) => <SvgState value={item.review_state} /> },
+  ];
+  const filtered = Boolean(query || filters.reviewState || filters.source);
+
   return (
-    <article className="pa-svg-asset-result">
-      <div className="pa-svg-result-heading">
-        <div><h3>{asset.title_vi}</h3><code>{asset.catalog_entry_id}</code></div>
-        <div className="pa-svg-chips"><SvgState value={asset.readiness} /><SvgState value={asset.review_state} /></div>
+    <section className="pa-panel pa-padded pa-svg-list" aria-label="Danh sách mục SVG">
+      <SearchForm placeholder="Tìm theo tiêu đề hoặc mã chủ đề" initialValue={query} onSearch={onSearch} />
+      <div className="pa-svg-filters">
+        <label>Trạng thái duyệt
+          <AdminSelect aria-label="Lọc theo trạng thái duyệt" value={filters.reviewState} onChange={(event) => onFilters({ ...filters, reviewState: event.target.value as Filters["reviewState"] })}>
+            <option value="">Tất cả trạng thái</option>
+            <option value="PENDING_REVIEW">Chờ duyệt</option>
+            <option value="APPROVED">Đã duyệt</option>
+            <option value="REJECTED">Đã từ chối</option>
+          </AdminSelect>
+        </label>
+        <label>Nguồn
+          <AdminSelect aria-label="Lọc theo nguồn" value={filters.source} onChange={(event) => onFilters({ ...filters, source: event.target.value as Filters["source"] })}>
+            <option value="">Tất cả nguồn</option>
+            <option value="PLATFORM">Sketch2Life</option>
+            <option value="ORGANIZATION">Trường học</option>
+          </AdminSelect>
+        </label>
       </div>
-      <p>{asset.alt_text_vi}</p>
-      <dl className="pa-svg-result-data">
-        <dt>Mã nguồn</dt><dd>{asset.source_asset_ref} · phiên bản {asset.source_asset_version}</dd>
-        <dt>Mã băm nguồn</dt><dd className="pa-svg-hash">{asset.source_sha256}</dd>
-        <dt>Phạm vi hiển thị</dt><dd>{asset.visibility_scope === "PLATFORM" ? "Toàn nền tảng" : "Trong tổ chức"}</dd>
-        <dt>Số nét</dt><dd>{asset.document?.paths.length ?? 0}</dd>
-      </dl>
-      {asset.readiness_reasons.length > 0 && <p className="pa-muted">Có {asset.readiness_reasons.length} lưu ý về khả năng tạo hướng dẫn.</p>}
-      <SvgPreview document={asset.document} />
-    </article>
+      <LoadBoundary loading={list.loading} error={list.error} reload={list.reload}>
+        <p className="pa-muted m-0">Tổng số: {total} mục</p>
+        {canReview && (
+          <div className="pa-svg-actions">
+            <Button disabled={pending.length === 0 || bulk.busy} onClick={() => select(pending.map((item) => item.catalog_entry_id))}>Chọn mục chờ duyệt trên trang</Button>
+            <Button primary disabled={selected.length === 0 || bulk.busy} onClick={() => bulk.ask(selected)}>{bulk.busy ? "Đang duyệt…" : `Duyệt ${selected.length} mục đã chọn`}</Button>
+          </div>
+        )}
+        <Table<SvgCatalogAssetResponseV1>
+          caption="Danh mục SVG"
+          items={items}
+          rowKey={(item) => item.catalog_entry_id}
+          emptyText={filtered ? "Không tìm thấy mục SVG phù hợp" : "Chưa có mục SVG"}
+          emptyDetail={filtered ? "Thử từ khóa hoặc bộ lọc khác." : "Chọn \"Tạo SVG mới\" hoặc \"Nạp SVG mẫu\" để thêm mục."}
+          columns={columns}
+        />
+        <CursorPager
+          page={page}
+          count={items.length}
+          total={total}
+          nextCursor={page * PAGE_SIZE + items.length < total ? String(page + 1) : null}
+          onNext={() => onPage(page + 1)}
+          onPrevious={() => onPage(Math.max(0, page - 1))}
+        />
+      </LoadBoundary>
+      <BulkResult state={bulk} />
+      <ConfirmDialog
+        open={bulk.pending.length > 0}
+        onOpenChange={(open) => { if (!open) bulk.cancel(); }}
+        title={`Duyệt ${bulk.pending.length} mục SVG?`}
+        description="Mỗi mục được duyệt cùng hướng dẫn mới nhất và quyền nhóm nét. Hình dùng toàn nền tảng sẽ hiển thị cho phụ huynh."
+        confirmLabel="Duyệt các mục này"
+        onConfirm={bulk.confirm}
+      />
+    </section>
+  );
+}
+
+type BulkState = {
+  busy: boolean;
+  error: string;
+  receipt: SvgBulkApprovalReceiptV1 | null;
+  titles: Record<string, string>;
+};
+
+const idleBulk: BulkState = { busy: false, error: "", receipt: null, titles: {} };
+
+function useBulkApproval(onFinished: () => void) {
+  const [state, setState] = useState(idleBulk);
+  const [pending, setPending] = useState<SvgCatalogAssetResponseV1[]>([]);
+  const chosen = useRef<SvgCatalogAssetResponseV1[]>([]);
+  const locked = useRef(false);
+
+  async function confirm() {
+    const items = chosen.current;
+    if (locked.current || items.length === 0) return;
+    locked.current = true;
+    setPending([]);
+    const titles = Object.fromEntries(items.map((item) => [item.catalog_entry_id, item.title_vi]));
+    setState({ ...idleBulk, busy: true });
+    try {
+      const receipt = await bulkApproveSvgCatalogAssets(items.map((item) => ({
+        catalog_entry_id: item.catalog_entry_id,
+        source_sha256: item.source_sha256,
+        guide_sha256: item.latest_guide_sha256 ?? null,
+      })));
+      setState({ busy: false, error: "", receipt, titles });
+    } catch (cause) {
+      setState({ ...idleBulk, error: cause instanceof Error ? cause.message : adminError(cause) });
+    } finally {
+      locked.current = false;
+      onFinished();
+    }
+  }
+
+  return {
+    ...state,
+    pending,
+    ask: (items: SvgCatalogAssetResponseV1[]) => { chosen.current = items; setPending(items); },
+    cancel: () => setPending([]),
+    confirm,
+  };
+}
+
+function BulkResult({ state }: { state: BulkState }) {
+  if (state.error) return <Feedback error={state.error} />;
+  if (!state.receipt) return null;
+  const failed = state.receipt.results.filter((result) => result.outcome === "FAILED");
+  return (
+    <div className="pa-svg-receipt" role="status">
+      <strong>Đã duyệt {state.receipt.approved} mục, {state.receipt.failed} mục chưa duyệt được.</strong>
+      {failed.length > 0 && (
+        <ul className="pa-svg-failures">
+          {failed.map((result) => <li key={result.catalog_entry_id}>{state.titles[result.catalog_entry_id] ?? result.catalog_entry_id}: {svgCatalogAdminErrorMessage({ code: result.code })}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SvgCatalogDetail({ catalogEntryId, canReview, onBack }: { catalogEntryId: string; canReview: boolean; onBack: () => void }) {
+  const [asset, setAsset] = useState<SvgCatalogAssetResponseV1 | null>(null);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let active = true;
+    getSvgCatalogAsset(catalogEntryId)
+      .then((value) => { if (active) { setAsset(value); setError(""); } })
+      .catch((cause) => { if (active) setError(adminError(cause)); });
+    return () => { active = false; };
+  }, [catalogEntryId, version]);
+  const reload = () => { setError(""); setVersion((value) => value + 1); };
+
+  // A reload after a decision keeps the current item on screen, so its receipt stays visible.
+  if (asset) {
+    return (
+      <>
+        <Feedback error={error} />
+        <SvgItemWorkspace asset={asset} canReview={canReview} onBack={onBack} onChanged={reload} />
+      </>
+    );
+  }
+  return (
+    <>
+      <div><Button onClick={onBack}>Quay lại danh sách</Button></div>
+      <LoadBoundary loading={!error} error={error} reload={reload}>{null}</LoadBoundary>
+    </>
+  );
+}
+
+type SampleImportState = {
+  busy: boolean;
+  progress: { done: number; total: number } | null;
+  failures: SvgSampleImportFailureV1[];
+  error: string;
+  notice: string;
+};
+
+const idleImport: SampleImportState = { busy: false, progress: null, failures: [], error: "", notice: "" };
+
+/** Imports bounded batches until nothing is left or a batch adds nothing. */
+function useSampleImport(onFinished: () => void) {
+  const [state, setState] = useState(idleImport);
+  const locked = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  async function start() {
+    if (locked.current) return;
+    locked.current = true;
+    setState({ ...idleImport, busy: true });
+    const failures = new Map<string, SvgSampleImportFailureV1>();
+    try {
+      let remaining = Number.POSITIVE_INFINITY;
+      let finished = false;
+      while (!finished && mounted.current) {
+        const receipt = await importSvgSampleAssets(IMPORT_BATCH_SIZE);
+        if (!mounted.current) return;
+        receipt.failures.forEach((failure) => failures.set(failure.file_name, failure));
+        finished = receipt.remaining === 0 || receipt.imported === 0 || receipt.remaining >= remaining;
+        remaining = receipt.remaining;
+        setState({
+          busy: !finished,
+          progress: { done: receipt.already_present + receipt.imported, total: receipt.total_recipes },
+          failures: [...failures.values()],
+          error: "",
+          notice: !finished ? "" : remaining === 0 ? "Đã nạp đủ SVG mẫu." : `Đã dừng, còn ${remaining} bản vẽ mẫu chưa nạp được.`,
+        });
+      }
+    } catch (cause) {
+      if (mounted.current) {
+        setState((current) => ({ ...current, busy: false, error: cause instanceof Error ? cause.message : adminError(cause) }));
+      }
+    } finally {
+      locked.current = false;
+      if (mounted.current) onFinished();
+    }
+  }
+
+  return { ...state, start };
+}
+
+function SampleImportStatus({ state }: { state: SampleImportState }) {
+  if (!state.busy && !state.progress && !state.error) return null;
+  const headline = state.progress ? `Đã nạp ${state.progress.done}/${state.progress.total}` : state.busy ? "Đang nạp SVG mẫu…" : "Chưa nạp được SVG mẫu.";
+  return (
+    <section className="pa-panel pa-padded pa-svg-import" aria-label="Tiến độ nạp SVG mẫu">
+      <div role="status">
+        <strong>{headline}</strong>
+        {state.busy && state.progress && <span> · đang nạp tiếp…</span>}
+        {state.notice && <span> · {state.notice}</span>}
+      </div>
+      {state.progress && <progress aria-label="Tiến độ nạp" value={state.progress.done} max={Math.max(1, state.progress.total)} />}
+      <Feedback error={state.error} />
+      {state.failures.length > 0 && (
+        <details open>
+          <summary>{state.failures.length} bản vẽ mẫu bị lỗi</summary>
+          <ul className="pa-svg-failures">
+            {state.failures.map((failure) => <li key={failure.file_name}><code>{failure.file_name}</code>: {failure.code}</li>)}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }

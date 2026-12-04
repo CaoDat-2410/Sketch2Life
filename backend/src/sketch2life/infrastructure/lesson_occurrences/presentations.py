@@ -37,6 +37,7 @@ from sketch2life.domain.lesson_occurrences.presentation import (
 from sketch2life.domain.lesson_occurrences.presentation import (
     etag as presentation_etag,
 )
+from sketch2life.domain.svg_engine import source_review_kinds
 from sketch2life.infrastructure.lesson_occurrences.scope import (
     LessonOccurrenceError,
     OccurrenceAccess,
@@ -910,16 +911,16 @@ class LessonPresentationService:
             raise LessonOccurrenceError(404, "SVG_CATALOG_NOT_AVAILABLE")
         return row
 
-    def _latest_catalog_source_review(
-        self, entry: _Row, review_kind: str
-    ) -> str | None:
+    def _latest_catalog_source_review(self, entry: _Row) -> str | None:
         return self.db.execute(
             select(SVG_CATALOG_REVIEWS.c.decision)
             .where(
                 SVG_CATALOG_REVIEWS.c.asset_ref == entry["asset_ref"],
                 SVG_CATALOG_REVIEWS.c.asset_version == entry["asset_version"],
                 SVG_CATALOG_REVIEWS.c.review_subject_kind == "SOURCE_ASSET",
-                SVG_CATALOG_REVIEWS.c.review_kind == review_kind,
+                SVG_CATALOG_REVIEWS.c.review_kind.in_(
+                    source_review_kinds(str(entry["visibility_scope"]))
+                ),
                 SVG_CATALOG_REVIEWS.c.source_sha256 == entry["source_sha256"],
                 SVG_CATALOG_REVIEWS.c.guide_revision_id.is_(None),
             )
@@ -948,17 +949,11 @@ class LessonPresentationService:
         if not isinstance(pinned_hash, str) or pinned_hash.lower() != current_hash.lower():
             raise LessonOccurrenceError(409, "SVG_CATALOG_HASH_MISMATCH")
 
-        educator_decision = self._latest_catalog_source_review(entry, "EDUCATOR")
-        if educator_decision == "REJECT":
+        decision = self._latest_catalog_source_review(entry)
+        if decision == "REJECT":
             raise LessonOccurrenceError(409, "SVG_CATALOG_REJECTED")
-        if educator_decision != "APPROVE":
+        if decision != "APPROVE":
             raise LessonOccurrenceError(409, "SVG_CATALOG_NOT_APPROVED")
-        if entry["visibility_scope"] == "PLATFORM":
-            curator_decision = self._latest_catalog_source_review(entry, "CURATOR")
-            if curator_decision == "REJECT":
-                raise LessonOccurrenceError(409, "SVG_CATALOG_REJECTED")
-            if curator_decision != "APPROVE":
-                raise LessonOccurrenceError(409, "SVG_CATALOG_NOT_APPROVED")
 
     def _validate_catalog_slides(
         self, slides: Sequence[_Row], organization_id: str

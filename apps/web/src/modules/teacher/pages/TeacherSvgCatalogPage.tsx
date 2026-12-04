@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createSvgCatalogAsset,
   createSvgGuideRevision,
+  getSvgCatalogAsset,
   listSvgCatalogAssets,
   listSvgGuideRevisions,
-  reviewSvgCatalogSource,
-  reviewSvgGuide,
+  submitSvgCatalogAsset,
   type CreateSvgGuideRevisionRequestV1,
   type SvgCatalogAssetCreateRequestV1,
   type SvgCatalogAssetResponseV1,
@@ -13,12 +13,11 @@ import {
 } from "../../../shared/api/teacherSvgCatalogApi";
 import { configuredOrganizationId } from "../../../shared/api/backendApi";
 import { PageHeading } from "../../../shared/components/FeatureAvailability";
+import { SvgDrawing } from "../../../shared/components/SvgDrawing";
 import { Button, StatusBadge } from "../../../shared/ui";
-import { authService } from "../../school-manager/be1/services/authService";
-import { SvgAssetList } from "../components/SvgAssetList";
+import { SvgAssetList, svgReadinessMeta } from "../components/SvgAssetList";
 import { SvgGuideAuthoring } from "../components/SvgGuideAuthoring";
 import { SvgGuidePlayer } from "../components/SvgGuidePlayer";
-import { SvgGuideReviewPanel } from "../components/SvgGuideReviewPanel";
 import { teacherStatusMeta } from "../services/teacherStatus";
 
 interface UiError {
@@ -36,6 +35,8 @@ function safeError(cause: unknown): UiError {
   return { status: 0, message: "Không thể tải danh mục SVG lúc này. Hãy thử lại." };
 }
 
+const PAGE_SIZE = 20;
+
 function scopeLabel(scope: string): string {
   if (scope === "ORGANIZATION") return "Tổ chức";
   if (scope === "PLATFORM") return "Nền tảng";
@@ -44,8 +45,8 @@ function scopeLabel(scope: string): string {
 
 const READINESS_REASON_COPY: Record<string, string> = {
   PATH_COUNT_BELOW_MIN: "Hình vẽ chưa có đủ nét độc lập để biên soạn hướng dẫn.",
-  EDUCATOR_REVIEW_REQUIRED: "Hình vẽ cần được giáo viên duyệt.",
-  CURATOR_GROUPING_NOT_ENABLED: "Hình vẽ chưa được cho phép nhóm nét.",
+  EDUCATOR_REVIEW_REQUIRED: "Hình vẽ đang chờ được duyệt.",
+  CURATOR_GROUPING_NOT_ENABLED: "Quyền nhóm nét sẽ được bật khi hình được duyệt.",
 };
 
 function readinessReasonCopy(reasons: string[]): string {
@@ -61,20 +62,29 @@ function readinessReasonCopy(reasons: string[]): string {
 export function TeacherSvgCatalogPage() {
   const organizationId = configuredOrganizationId();
   const [assets, setAssets] = useState<SvgCatalogAssetResponseV1[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<SvgCatalogAssetResponseV1 | null>(null);
+  const [detailError, setDetailError] = useState<UiError | null>(null);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<{ assetId: string; message: string } | null>(null);
   const [revisions, setRevisions] = useState<SvgGuideRevisionReceiptV1[]>([]);
   const [revisionsAssetId, setRevisionsAssetId] = useState<string | null>(null);
   const [loadingAssets, setLoadingAssets] = useState(true);
   const [loadingGuides, setLoadingGuides] = useState(false);
   const [assetError, setAssetError] = useState<UiError | null>(null);
   const [guideError, setGuideError] = useState<UiError | null>(null);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [playingRevisionId, setPlayingRevisionId] = useState<string | null>(null);
 
-  const selectedAsset = useMemo(
+  const listedAsset = useMemo(
     () => assets.find((asset) => asset.catalog_entry_id === selectedAssetId) ?? null,
     [assets, selectedAssetId],
   );
+  const selectedDetail = detail?.catalog_entry_id === selectedAssetId ? detail : null;
+  // The detail read carries the drawing and is at least as fresh as the list row.
+  const selectedAsset = selectedDetail ?? listedAsset;
   const currentRevisions = revisionsAssetId === selectedAssetId ? revisions : [];
   const playingRevision = currentRevisions.find((revision) => revision.guide_revision_id === playingRevisionId && revision.review_state === "APPROVED") ?? null;
 
@@ -82,8 +92,9 @@ export function TeacherSvgCatalogPage() {
     if (showLoading) setLoadingAssets(true);
     setAssetError(null);
     try {
-      const result = await listSvgCatalogAssets(organizationId, { limit: 50 });
+      const result = await listSvgCatalogAssets(organizationId, { limit: PAGE_SIZE, offset: page * PAGE_SIZE });
       setAssets(result.items);
+      setTotal(result.total);
       setSelectedAssetId((current) => result.items.some((asset) => asset.catalog_entry_id === current)
         ? current
         : result.items[0]?.catalog_entry_id ?? null);
@@ -92,7 +103,9 @@ export function TeacherSvgCatalogPage() {
     } finally {
       if (showLoading) setLoadingAssets(false);
     }
-  }, [organizationId]);
+  }, [organizationId, page]);
+
+  const loadAsset = useCallback((assetId: string) => getSvgCatalogAsset(organizationId, assetId), [organizationId]);
 
   const refreshGuides = useCallback(async (assetId: string, showLoading = false, signal?: AbortSignal) => {
     if (!assetId) {
@@ -121,9 +134,19 @@ export function TeacherSvgCatalogPage() {
   }, [refreshAssets]);
 
   useEffect(() => {
-    const unsubscribe = authService.observe((user) => setCurrentUserId(user?.uid ?? null));
-    return () => unsubscribe();
-  }, []);
+    if (!selectedAssetId) return undefined;
+    let active = true;
+    setDetailError(null);
+    getSvgCatalogAsset(organizationId, selectedAssetId)
+      .then((value) => { if (active) setDetail(value); })
+      .catch((cause) => { if (active) setDetailError(safeError(cause)); });
+    return () => { active = false; };
+  }, [organizationId, selectedAssetId, detailVersion]);
+
+  function applyAsset(value: SvgCatalogAssetResponseV1) {
+    setDetail(value);
+    setAssets((current) => current.map((asset) => asset.catalog_entry_id === value.catalog_entry_id ? { ...value, document: null } : asset));
+  }
 
   useEffect(() => {
     if (!selectedAssetId) {
@@ -141,6 +164,8 @@ export function TeacherSvgCatalogPage() {
   async function handleCreateAsset(body: SvgCatalogAssetCreateRequestV1) {
     const created = await createSvgCatalogAsset(organizationId, body);
     setAssets((current) => [created, ...current.filter((asset) => asset.catalog_entry_id !== created.catalog_entry_id)]);
+    setTotal((current) => current + 1);
+    setDetail(created);
     setPlayingRevisionId(null);
     setRevisions([]);
     setRevisionsAssetId(null);
@@ -155,20 +180,27 @@ export function TeacherSvgCatalogPage() {
   async function handleGuideCreated(receipt: SvgGuideRevisionReceiptV1) {
     setRevisions((current) => [receipt, ...current.filter((item) => item.guide_revision_id !== receipt.guide_revision_id)]);
     setRevisionsAssetId(selectedAsset?.catalog_entry_id ?? null);
-  }
-
-  async function handleSourceReview(body: Parameters<typeof reviewSvgCatalogSource>[2]) {
-    if (!selectedAsset) throw new Error("Chưa chọn SVG để đánh giá.");
-    const receipt = await reviewSvgCatalogSource(organizationId, selectedAsset.catalog_entry_id, body);
+    // A new revision changes the review state of the drawing.
+    setDetailVersion((value) => value + 1);
     await refreshAssets();
-    return receipt;
   }
 
-  async function handleGuideReview(guideRevisionId: string, body: Parameters<typeof reviewSvgGuide>[3]) {
-    if (!selectedAsset) throw new Error("Chưa chọn SVG để đánh giá.");
-    const receipt = await reviewSvgGuide(organizationId, selectedAsset.catalog_entry_id, guideRevisionId, body);
-    await refreshGuides(selectedAsset.catalog_entry_id);
-    return receipt;
+  async function handleSubmit(asset: SvgCatalogAssetResponseV1) {
+    if (submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      applyAsset(await submitSvgCatalogAsset(organizationId, asset.catalog_entry_id, {
+        contract: "SvgSubmissionRequestV1",
+        source_sha256: asset.source_sha256,
+        guide_sha256: asset.latest_guide_sha256 ?? null,
+      }));
+    } catch (cause) {
+      setSubmitError({ assetId: asset.catalog_entry_id, message: safeError(cause).message });
+      setDetailVersion((value) => value + 1);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -176,7 +208,7 @@ export function TeacherSvgCatalogPage() {
       <PageHeading
         eyebrow="Giáo viên · Học liệu"
         title="Danh mục SVG"
-        description="Xem hình vẽ SVG của tổ chức, biên soạn hướng dẫn vẽ theo phiên bản và cùng giáo viên khác duyệt trước khi trình chiếu."
+        description="Xem hình vẽ SVG của tổ chức và của Sketch2Life, biên soạn hướng dẫn vẽ theo phiên bản rồi gửi quản trị viên nội dung duyệt trước khi trình chiếu."
       />
       <p style={{ margin: 0 }}><StatusBadge tone="neutral">Bản nháp AI chưa khả dụng.</StatusBadge></p>
 
@@ -190,15 +222,25 @@ export function TeacherSvgCatalogPage() {
       )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))", gap: 24, alignItems: "start" }}>
-        <SvgAssetList
-          assets={assets}
-          selectedAssetId={selectedAssetId}
-          onSelect={(asset) => {
-            setPlayingRevisionId(null);
-            setSelectedAssetId(asset.catalog_entry_id);
-          }}
-          onCreate={handleCreateAsset}
-        />
+        <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
+          <SvgAssetList
+            assets={assets}
+            selectedAssetId={selectedAssetId}
+            onSelect={(asset) => {
+              setPlayingRevisionId(null);
+              setSelectedAssetId(asset.catalog_entry_id);
+            }}
+            onCreate={handleCreateAsset}
+            loadAsset={loadAsset}
+          />
+          {total > PAGE_SIZE && (
+            <nav aria-label="Phân trang SVG" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <Button type="button" variant="secondary" size="sm" disabled={page === 0 || loadingAssets} onClick={() => { setPlayingRevisionId(null); setPage(page - 1); }}>Trang trước</Button>
+              <span>Trang {page + 1}/{Math.ceil(total / PAGE_SIZE)} · {total} hình</span>
+              <Button type="button" variant="secondary" size="sm" disabled={(page + 1) * PAGE_SIZE >= total || loadingAssets} onClick={() => { setPlayingRevisionId(null); setPage(page + 1); }}>Trang sau</Button>
+            </nav>
+          )}
+        </div>
 
         <section aria-labelledby="svg-asset-detail-heading" style={{ display: "grid", gap: 18, minWidth: 0 }}>
           {!selectedAsset && !loadingAssets && !assetError && (
@@ -210,7 +252,8 @@ export function TeacherSvgCatalogPage() {
 
           {selectedAsset && (() => {
             const assetReview = teacherStatusMeta(selectedAsset.review_state);
-            const assetReadiness = teacherStatusMeta(selectedAsset.readiness);
+            const assetReadiness = svgReadinessMeta(selectedAsset);
+            const ownDrawing = selectedAsset.visibility_scope === "ORGANIZATION";
             return (
               <>
                 <article style={detailCardStyle}>
@@ -223,13 +266,34 @@ export function TeacherSvgCatalogPage() {
                   <p style={{ margin: 0, color: "var(--s2l-ui-ink-soft)", lineHeight: 1.55 }}>{selectedAsset.alt_text_vi}</p>
                   <dl style={metadataStyle}>
                     <div><dt>Chủ đề</dt><dd>{selectedAsset.topic_key}</dd></div>
+                    <div><dt>Đơn vị</dt><dd>{selectedAsset.source_label}</dd></div>
                     <div><dt>Mức độ sẵn sàng</dt><dd><StatusBadge tone={assetReadiness.tone}>{assetReadiness.label}</StatusBadge></dd></div>
                     <div><dt>Nguồn</dt><dd><a href={selectedAsset.source_uri} target="_blank" rel="noreferrer">Mở nguồn SVG</a></dd></div>
                     <div><dt>Giấy phép</dt><dd><a href={selectedAsset.license_uri} target="_blank" rel="noreferrer">{selectedAsset.license_id}</a></dd></div>
                     <div><dt>Phạm vi</dt><dd>{scopeLabel(selectedAsset.visibility_scope)}</dd></div>
                   </dl>
                   {selectedAsset.readiness_reasons.length > 0 && <p style={{ margin: 0, color: "var(--s2l-ui-ink-soft)" }}>Ghi chú kiểm tra: {readinessReasonCopy(selectedAsset.readiness_reasons)}</p>}
+                  {selectedDetail?.document && (
+                    <div style={drawingStyle}><SvgDrawing document={selectedDetail.document} label={"Bản xem trước: " + selectedAsset.title_vi} /></div>
+                  )}
+                  {selectedAsset.review_reason && <p style={{ margin: 0 }}>Lý do từ chối: {selectedAsset.review_reason}</p>}
+                  {ownDrawing && selectedAsset.review_state === "NOT_SUBMITTED" && (
+                    <div style={{ display: "grid", gap: 6, justifyItems: "start" }}>
+                      <Button type="button" variant="primary" size="sm" disabled={submitting} onClick={() => void handleSubmit(selectedAsset)}>{submitting ? "Đang gửi…" : "Gửi duyệt"}</Button>
+                      <small>Quản trị viên nội dung sẽ duyệt hình và hướng dẫn mới nhất. Hình vẫn chỉ dùng trong trường.</small>
+                    </div>
+                  )}
+                  {ownDrawing && selectedAsset.review_state === "PENDING_REVIEW" && <p role="status" style={{ margin: 0 }}>Đã gửi, đang chờ quản trị viên nội dung duyệt.</p>}
+                  {submitError?.assetId === selectedAsset.catalog_entry_id && <p role="alert" style={{ margin: 0, color: "#8a3530" }}>{submitError.message}</p>}
                 </article>
+
+                {detailError && (
+                  <div role="alert" style={{ ...noticeStyle, borderColor: "#e7c3bd", color: "#8a3530" }}>
+                    <strong>Chưa thể tải hình vẽ.</strong>
+                    <span>{detailError.message}</span>
+                    <div><Button type="button" variant="secondary" size="sm" onClick={() => setDetailVersion((value) => value + 1)}>Thử lại</Button></div>
+                  </div>
+                )}
 
                 {loadingGuides && <p role="status" style={noticeStyle}>Đang tải các phiên bản hướng dẫn…</p>}
                 {guideError && (
@@ -246,7 +310,7 @@ export function TeacherSvgCatalogPage() {
                       <h3 id="svg-revisions-heading" style={{ margin: 0, fontSize: 20 }}>Các phiên bản hướng dẫn</h3>
                     </div>
                     {currentRevisions.length === 0 ? (
-                      <p style={{ ...noticeStyle, margin: 0 }}>Chưa có phiên bản hướng dẫn. Biên soạn hướng dẫn mới bên dưới.</p>
+                      <p style={{ ...noticeStyle, margin: 0 }}>{ownDrawing ? "Chưa có phiên bản hướng dẫn. Biên soạn hướng dẫn mới bên dưới." : "Chưa có phiên bản hướng dẫn."}</p>
                     ) : currentRevisions.map((revision) => {
                       const revStatus = teacherStatusMeta(revision.review_state);
                       return (
@@ -258,7 +322,7 @@ export function TeacherSvgCatalogPage() {
                             </div>
                             <StatusBadge tone={revStatus.tone}>{revStatus.label}</StatusBadge>
                           </div>
-                          {revision.review_state === "APPROVED" && selectedAsset.document && (
+                          {revision.review_state === "APPROVED" && selectedDetail?.document && (
                             <div><Button type="button" variant="secondary" size="sm" onClick={() => setPlayingRevisionId(revision.guide_revision_id)}>Trình chiếu hướng dẫn</Button></div>
                           )}
                         </article>
@@ -267,27 +331,18 @@ export function TeacherSvgCatalogPage() {
                   </section>
                 )}
 
-                <SvgGuideReviewPanel
-                  key={"review-" + selectedAsset.catalog_entry_id}
-                  asset={selectedAsset}
-                  revisions={currentRevisions}
-                  currentUserId={currentUserId}
-                  onReviewSource={handleSourceReview}
-                  onReviewGuide={handleGuideReview}
-                />
-
-                <SvgGuideAuthoring key={"authoring-" + selectedAsset.catalog_entry_id} asset={selectedAsset} onCreate={handleCreateGuide} onCreated={handleGuideCreated} />
+                {ownDrawing && selectedDetail && <SvgGuideAuthoring key={"authoring-" + selectedDetail.catalog_entry_id} asset={selectedDetail} onCreate={handleCreateGuide} onCreated={handleGuideCreated} />}
               </>
             );
           })()}
         </section>
       </div>
 
-      {playingRevision && selectedAsset?.document && (
+      {playingRevision && selectedDetail?.document && (
         <SvgGuidePlayer
           key={playingRevision.guide_revision_id}
           guide={playingRevision.guide}
-          document={selectedAsset.document}
+          document={selectedDetail.document}
           onClose={() => setPlayingRevisionId(null)}
           onSkip={() => setPlayingRevisionId(null)}
         />
@@ -315,6 +370,18 @@ const detailCardStyle = {
   borderRadius: 18,
   background: "var(--s2l-ui-paper)",
   color: "var(--s2l-ui-ink)",
+};
+
+const drawingStyle = {
+  display: "grid",
+  placeItems: "center",
+  height: 220,
+  padding: 12,
+  border: "1px solid #e6dcc6",
+  borderRadius: 14,
+  background: "#fffaf0",
+  color: "#203228",
+  overflow: "hidden",
 };
 
 const metadataStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, margin: 0 };

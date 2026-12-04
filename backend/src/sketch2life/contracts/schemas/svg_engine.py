@@ -411,6 +411,56 @@ class SvgCurationRequestV1(StrictSvgModel):
         return self
 
 
+class SvgReviewDecisionRequestV1(StrictSvgModel):
+    contract: Literal["SvgReviewDecisionRequestV1"] = "SvgReviewDecisionRequestV1"
+    source_sha256: Sha256Hex
+    guide_sha256: Sha256Hex | None = None
+    decision: Literal["APPROVE", "REJECT"]
+    reason: Annotated[str, Field(max_length=1000)] | None = None
+
+    @model_validator(mode="after")
+    def reject_needs_reason(self) -> SvgReviewDecisionRequestV1:
+        if self.decision == "REJECT" and not (self.reason or "").strip():
+            raise ValueError("reason is required for a rejected catalog item")
+        return self
+
+
+class SvgBulkApprovalItemV1(StrictSvgModel):
+    catalog_entry_id: SvgId
+    source_sha256: Sha256Hex
+    guide_sha256: Sha256Hex | None = None
+
+
+class SvgBulkApprovalRequestV1(StrictSvgModel):
+    contract: Literal["SvgBulkApprovalRequestV1"] = "SvgBulkApprovalRequestV1"
+    items: list[SvgBulkApprovalItemV1] = Field(min_length=1, max_length=25)
+
+    @model_validator(mode="after")
+    def items_are_distinct(self) -> SvgBulkApprovalRequestV1:
+        if len({item.catalog_entry_id for item in self.items}) != len(self.items):
+            raise ValueError("each catalog item can be selected only once")
+        return self
+
+
+class SvgBulkApprovalResultV1(StrictSvgModel):
+    catalog_entry_id: SvgId
+    outcome: Literal["APPROVED", "FAILED"]
+    code: Annotated[str, StringConstraints(min_length=1, max_length=120)] | None = None
+
+
+class SvgBulkApprovalReceiptV1(StrictSvgModel):
+    contract: Literal["SvgBulkApprovalReceiptV1"] = "SvgBulkApprovalReceiptV1"
+    approved: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    results: list[SvgBulkApprovalResultV1]
+
+
+class SvgSubmissionRequestV1(StrictSvgModel):
+    contract: Literal["SvgSubmissionRequestV1"] = "SvgSubmissionRequestV1"
+    source_sha256: Sha256Hex
+    guide_sha256: Sha256Hex | None = None
+
+
 class SvgCatalogAssetResponseV1(StrictSvgModel):
     contract: Literal["SvgCatalogAssetResponseV1"] = "SvgCatalogAssetResponseV1"
     catalog_entry_id: SvgId
@@ -428,13 +478,18 @@ class SvgCatalogAssetResponseV1(StrictSvgModel):
     license_uri: HttpsUrl
     visibility_scope: Literal["PLATFORM", "ORGANIZATION"]
     organization_id: SvgId | None = None
+    source_label: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     created_by: SvgId
     readiness: Literal["STROKE_READY", "REQUIRES_MANUAL_AUTHORING", "STATIC_ONLY"]
     readiness_reasons: list[str]
     structural_facts: dict[str, int | float]
     review_state: Literal[
-        "PENDING_EDUCATOR_REVIEW", "PENDING_CURATOR_REVIEW", "APPROVED", "REJECTED", "ARCHIVED"
+        "NOT_SUBMITTED", "PENDING_REVIEW", "APPROVED", "REJECTED", "ARCHIVED"
     ]
+    review_reason: str | None = None
+    latest_guide_revision_id: SvgId | None = None
+    latest_guide_sha256: Sha256Hex | None = None
+    latest_guide: SvgGuideRevisionListItemV1 | None = None
     document: SvgDocumentV1 | None = None
 
 
@@ -457,6 +512,32 @@ class SvgGuideCatalogItemV1(StrictSvgModel):
 class SvgCatalogPageV1(StrictSvgModel):
     contract: Literal["SvgCatalogPageV1"] = "SvgCatalogPageV1"
     items: list[SvgCatalogAssetResponseV1]
+    total: int = Field(ge=0)
+
+
+class SvgPlatformCatalogPageV1(StrictSvgModel):
+    contract: Literal["SvgPlatformCatalogPageV1"] = "SvgPlatformCatalogPageV1"
+    items: list[SvgCatalogAssetResponseV1]
+    total: int = Field(ge=0)
+
+
+class SvgSampleImportRequestV1(StrictSvgModel):
+    contract: Literal["SvgSampleImportRequestV1"] = "SvgSampleImportRequestV1"
+    limit: int = Field(default=10, ge=1, le=25)
+
+
+class SvgSampleImportFailureV1(StrictSvgModel):
+    file_name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    code: Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+
+class SvgSampleImportReceiptV1(StrictSvgModel):
+    contract: Literal["SvgSampleImportReceiptV1"] = "SvgSampleImportReceiptV1"
+    total_recipes: int = Field(ge=0)
+    imported: int = Field(ge=0)
+    already_present: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    failures: list[SvgSampleImportFailureV1]
 
 
 class SvgGuideCatalogPageV1(StrictSvgModel):
@@ -482,6 +563,12 @@ __all__ = [
     "SvgConstructionStrokeV1",
     "SvgTopicStrokeGuideStageV1",
     "SvgTopicStrokeGuideV1",
+    "SvgBulkApprovalItemV1",
+    "SvgBulkApprovalReceiptV1",
+    "SvgBulkApprovalRequestV1",
+    "SvgBulkApprovalResultV1",
+    "SvgReviewDecisionRequestV1",
+    "SvgSubmissionRequestV1",
     "SvgCatalogAssetCreateRequestV1",
     "SvgCatalogAssetResponseV1",
     "SvgCatalogPageV1",
@@ -490,6 +577,10 @@ __all__ = [
     "SvgDocumentV1",
     "SvgGuideCatalogItemV1",
     "SvgGuideCatalogPageV1",
+    "SvgPlatformCatalogPageV1",
+    "SvgSampleImportFailureV1",
+    "SvgSampleImportReceiptV1",
+    "SvgSampleImportRequestV1",
     "SvgGuideRevisionReceiptV1",
     "SvgGuideRevisionListItemV1",
     "SvgGuideRevisionPageV1",

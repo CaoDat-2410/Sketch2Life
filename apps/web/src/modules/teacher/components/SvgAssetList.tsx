@@ -2,8 +2,8 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import {
   type SvgCatalogAssetCreateRequestV1,
   type SvgCatalogAssetResponseV1,
-  type SvgDocumentV1,
 } from "../../../shared/api/teacherSvgCatalogApi";
+import { SvgThumbnail } from "../../../shared/components/SvgDrawing";
 import { Button, FormField, StatusBadge } from "../../../shared/ui";
 import { FormActionBar } from "./FormActionBar";
 import { teacherStatusMeta } from "../services/teacherStatus";
@@ -42,26 +42,12 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-function AssetPreview({ document, title }: { document: SvgDocumentV1 | null; title: string }) {
-  if (!document || !document.view_box || document.paths.length === 0) {
-    return <div style={{ ...cardStyle, border: 0, minHeight: 96, display: "grid", placeItems: "center", color: "var(--s2l-ui-ink-soft)", background: "var(--s2l-ui-paper-muted)" }}>Chưa có bản xem trước nét SVG.</div>;
-  }
-  return (
-    <div style={{ ...cardStyle, border: 0, display: "grid", placeItems: "center", minHeight: 112, padding: 12, background: "var(--s2l-ui-paper-muted)" }}>
-      <svg viewBox={document.view_box} role="img" aria-label={"Bản xem trước: " + title} style={{ width: "100%", maxWidth: 250, height: 120 }}>
-        {document.paths.map((path) => (
-          <path
-            key={path.path_id}
-            d={path.d}
-            fill={path.fill ?? "none"}
-            stroke={path.stroke ?? "currentColor"}
-            strokeWidth={path.stroke_width ?? 1}
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
-      </svg>
-    </div>
-  );
+/** A drawing that only waits for approval is not a drawing that needs more work. */
+export function svgReadinessMeta(asset: Pick<SvgCatalogAssetResponseV1, "readiness" | "review_state" | "readiness_reasons">) {
+  const waiting = asset.readiness === "REQUIRES_MANUAL_AUTHORING"
+    && asset.review_state !== "APPROVED"
+    && asset.readiness_reasons.every((reason) => reason === "EDUCATOR_REVIEW_REQUIRED" || reason === "CURATOR_GROUPING_NOT_ENABLED");
+  return waiting ? { label: "Sẵn sàng sau khi duyệt", tone: "neutral" as const } : teacherStatusMeta(asset.readiness);
 }
 
 interface AssetForm {
@@ -89,10 +75,12 @@ export interface SvgAssetListProps {
   selectedAssetId: string | null;
   onSelect: (asset: SvgCatalogAssetResponseV1) => void;
   onCreate: (body: SvgCatalogAssetCreateRequestV1) => Promise<void>;
+  /** Reads one item with its drawing; the list itself carries no drawing. */
+  loadAsset: (catalogEntryId: string) => Promise<SvgCatalogAssetResponseV1>;
   creating?: boolean;
 }
 
-export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, creating = false }: SvgAssetListProps) {
+export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, loadAsset, creating = false }: SvgAssetListProps) {
   const [form, setForm] = useState<AssetForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,7 +148,7 @@ export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, crea
       ) : (
         <div style={{ display: "grid", gap: 12 }}>
           {assets.map((asset) => {
-            const readinessMeta = teacherStatusMeta(asset.readiness);
+            const readinessMeta = svgReadinessMeta(asset);
             const selected = asset.catalog_entry_id === selectedAssetId;
             return (
               <article
@@ -179,16 +167,17 @@ export function SvgAssetList({ assets, selectedAssetId, onSelect, onCreate, crea
                   onClick={() => onSelect(asset)}
                   style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "start", width: "100%", padding: 0, border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}
                 >
-                  <span>
+                  <SvgThumbnail cacheKey={`${asset.catalog_entry_id}:${asset.source_sha256}`} title={asset.title_vi} load={() => loadAsset(asset.catalog_entry_id)} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
                     <strong style={{ display: "block", fontSize: 17 }}>{asset.title_vi}</strong>
                     <small style={{ display: "block", marginTop: 3, color: "var(--s2l-ui-ink-soft)" }}>Chủ đề: {asset.topic_key}</small>
+                    <small style={{ display: "block", marginTop: 3, color: "var(--s2l-ui-ink-soft)" }}>Nguồn: {asset.source_label}</small>
                   </span>
                   <span aria-hidden="true" style={{ color: "var(--s2l-ui-ink-soft)" }}>›</span>
                 </button>
                 <span style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
                   <StatusBadge tone={readinessMeta.tone}>{readinessMeta.label}</StatusBadge>
                 </span>
-                <AssetPreview document={asset.document} title={asset.title_vi} />
               </article>
             );
           })}

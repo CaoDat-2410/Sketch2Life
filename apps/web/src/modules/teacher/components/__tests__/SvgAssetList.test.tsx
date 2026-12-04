@@ -22,6 +22,7 @@ const asset: SvgCatalogAssetResponseV1 = {
   license_uri: "https://example.test/license",
   visibility_scope: "ORGANIZATION",
   organization_id: "org-1",
+  source_label: "Trường Mầm Non A",
   created_by: "teacher-1",
   readiness: "FUTURE_READINESS",
   readiness_reasons: [],
@@ -35,13 +36,16 @@ const asset: SvgCatalogAssetResponseV1 = {
 };
 
 describe("SvgAssetList", () => {
-  it("renders server-sanitized document paths and keeps unknown chips neutral", () => {
+  it("shows the source and a thumbnail read per item, and keeps unknown chips neutral", async () => {
+    const loadAsset = vi.fn(async () => asset);
     const { container } = render(
-      <SvgAssetList assets={[asset]} selectedAssetId="asset-1" onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} />,
+      <SvgAssetList assets={[{ ...asset, document: null }]} selectedAssetId="asset-1" onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} loadAsset={loadAsset} />,
     );
     expect(screen.getAllByText("Đang xử lý")).toHaveLength(1);
     expect(container.querySelector("details")?.open).toBe(false);
-    const preview = screen.getByRole("img", { name: "Bản xem trước: Con mèo" });
+    expect(screen.getByText("Nguồn: Trường Mầm Non A")).toBeTruthy();
+    const preview = await screen.findByRole("img", { name: "Hình thu nhỏ: Con mèo" });
+    expect(loadAsset).toHaveBeenCalledWith("asset-1");
     expect(preview.getAttribute("viewBox")).toBe("0 0 100 100");
     expect(preview.querySelector("path")?.getAttribute("d")).toBe("M 1 1 L 90 90");
     expect(container.querySelector("[onload]")).toBeNull();
@@ -65,7 +69,7 @@ describe("SvgAssetList", () => {
   });
 
   it("uses a valid topic pattern that accepts a hyphen", () => {
-    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} />);
+    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={vi.fn(async () => undefined)} loadAsset={vi.fn()} />);
     const topicInput = screen.getByLabelText("Mã chủ đề") as HTMLInputElement;
     expect(topicInput.pattern).toBe("[a-z0-9\\-]+");
     topicInput.value = "valid-topic";
@@ -76,7 +80,7 @@ describe("SvgAssetList", () => {
 
   it("trims text fields before validation and sending the asset", async () => {
     const onCreate = vi.fn(async () => undefined);
-    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={onCreate} />);
+    render(<SvgAssetList assets={[]} selectedAssetId={null} onSelect={vi.fn()} onCreate={onCreate} loadAsset={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Tên tiếng Việt"), { target: { value: "  Con mèo  " } });
     fireEvent.change(screen.getByLabelText("Mã chủ đề"), { target: { value: " animals " } });
     fireEvent.change(screen.getByLabelText("Mô tả thay thế"), { target: { value: "  Một con mèo  " } });

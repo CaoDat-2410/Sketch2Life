@@ -8,8 +8,14 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from sketch2life.application.ports.svg_catalog import SvgCatalogPort, SvgSanitizerPort
+from sketch2life.application.ports.svg_catalog import (
+    SvgCatalogPort,
+    SvgCatalogPortError,
+    SvgSanitizerPort,
+)
 from sketch2life.domain.svg_engine import SvgRuleError, validate_guide_v3
+
+MAX_BULK_APPROVALS = 25
 
 
 class SvgCatalogError(RuntimeError):
@@ -60,10 +66,14 @@ class SvgCatalogApplicationService:
             raise SvgCatalogError(422, "INVALID_REQUEST", "limit must be between 1 and 100")
         return self.catalog.list_parent_guides(topic_key=topic_key, limit=limit)
 
-    def list_teacher_assets(self, *, organization_id: str, limit: int) -> dict[str, Any]:
-        if not 1 <= limit <= 100:
-            raise SvgCatalogError(422, "INVALID_REQUEST", "limit must be between 1 and 100")
-        return self.catalog.list_teacher_assets(organization_id=organization_id, limit=limit)
+    def list_teacher_assets(
+        self, *, organization_id: str, limit: int, offset: int = 0
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 100 or offset < 0:
+            raise SvgCatalogError(422, "INVALID_REQUEST", "limit or offset is out of range")
+        return self.catalog.list_teacher_assets(
+            organization_id=organization_id, limit=limit, offset=offset
+        )
 
     def get_asset_for_teacher(
         self, *, organization_id: str, catalog_entry_id: str
@@ -72,6 +82,27 @@ class SvgCatalogApplicationService:
             organization_id=organization_id,
             catalog_entry_id=catalog_entry_id,
         )
+
+    def list_platform_assets(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        query: str | None,
+        review_state: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 100 or offset < 0:
+            raise SvgCatalogError(422, "INVALID_REQUEST", "limit or offset is out of range")
+        return self.catalog.list_platform_assets(
+            limit=limit, offset=offset, query=query, review_state=review_state, source=source
+        )
+
+    def get_asset_for_platform(self, *, catalog_entry_id: str) -> dict[str, Any]:
+        return self.catalog.get_asset_for_platform(catalog_entry_id=catalog_entry_id)
+
+    def get_asset_for_admin(self, *, catalog_entry_id: str) -> dict[str, Any]:
+        return self.catalog.get_asset_for_admin(catalog_entry_id=catalog_entry_id)
 
     def create_guide_revision(
         self,
@@ -117,8 +148,76 @@ class SvgCatalogApplicationService:
             guide_sha256=hashlib.sha256(guide_bytes).hexdigest(),
         )
 
-    def record_review(self, **values: Any) -> dict[str, Any]:
-        return self.catalog.record_review(**values)
+    def decide(
+        self,
+        *,
+        catalog_entry_id: str,
+        reviewer: str,
+        source_sha256: str,
+        guide_sha256: str | None,
+        decision: str,
+        reason: str | None,
+    ) -> dict[str, Any]:
+        self.catalog.record_decision(
+            catalog_entry_id=catalog_entry_id,
+            reviewer=reviewer,
+            source_sha256=source_sha256,
+            guide_sha256=guide_sha256,
+            decision=decision,
+            reason=(reason or "").strip() or None,
+        )
+        return self.catalog.get_asset_for_admin(catalog_entry_id=catalog_entry_id)
+
+    def bulk_approve(self, *, reviewer: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Approves each item on its own; every requested item gets a result."""
+        if not 1 <= len(items) <= MAX_BULK_APPROVALS:
+            raise SvgCatalogError(422, "INVALID_REQUEST", "select between 1 and 25 items")
+        results: list[dict[str, Any]] = []
+        for item in items:
+            code = None
+            try:
+                self.catalog.record_decision(
+                    catalog_entry_id=item["catalog_entry_id"],
+                    reviewer=reviewer,
+                    source_sha256=item["source_sha256"],
+                    guide_sha256=item.get("guide_sha256"),
+                    decision="APPROVE",
+                    reason=None,
+                    pending_only=True,
+                )
+            except SvgCatalogPortError as exc:
+                code = exc.code
+            results.append(
+                {
+                    "catalog_entry_id": item["catalog_entry_id"],
+                    "outcome": "APPROVED" if code is None else "FAILED",
+                    "code": code,
+                }
+            )
+        approved = sum(result["outcome"] == "APPROVED" for result in results)
+        return {
+            "contract": "SvgBulkApprovalReceiptV1",
+            "approved": approved,
+            "failed": len(results) - approved,
+            "results": results,
+        }
+
+    def submit_asset(
+        self,
+        *,
+        organization_id: str,
+        catalog_entry_id: str,
+        actor: str,
+        source_sha256: str,
+        guide_sha256: str | None,
+    ) -> dict[str, Any]:
+        return self.catalog.submit_asset(
+            organization_id=organization_id,
+            catalog_entry_id=catalog_entry_id,
+            actor=actor,
+            source_sha256=source_sha256,
+            guide_sha256=guide_sha256,
+        )
 
     def get_guide_revision(
         self, *, catalog_entry_id: str, guide_revision_id: str

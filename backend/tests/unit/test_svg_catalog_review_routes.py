@@ -1,4 +1,4 @@
-"""SVG review routes persist approved decisions through an isolated SQLite catalog."""
+"""One content-admin decision reviews SVG drawings through an isolated SQLite catalog."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any, BinaryIO
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, insert, update
+from sqlalchemy import create_engine, insert, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
@@ -24,10 +24,13 @@ from sketch2life.infrastructure.persistence.be1_models import (
     OrganizationAssignmentModel,
     OrganizationModel,
 )
+from sketch2life.infrastructure.persistence.platform_models import PermissionGrantModel
 from sketch2life.infrastructure.persistence.svg_catalog_tables import (
     CORE_ASSET_LINEAGE,
     SVG_CATALOG_ASSETS,
     SVG_CATALOG_GUIDE_REVISIONS,
+    SVG_CATALOG_REVIEWS,
+    SVG_CATALOG_SUBMISSIONS,
 )
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
 from sketch2life.interfaces.http.routers.svg_catalog import router
@@ -37,6 +40,9 @@ OTHER_ORG_ID = "other-org"
 TEACHER = "teacher-reviewer"
 AUTHOR = "teacher-author"
 ADMIN = "platform-admin"
+VIEWER_ADMIN = "viewer-admin"
+CONTENT_ADMIN = "content-admin"
+PARENT = "parent-user"
 ISSUER = "test-issuer"
 SOURCE_HASH = "a" * 64
 GUIDE_HASH = "b" * 64
@@ -172,6 +178,7 @@ def _create_svg_sqlite_tables(engine: Any) -> None:
         for statement in statements:
             connection.exec_driver_sql(statement)
     CORE_ASSET_LINEAGE.create(engine)
+    SVG_CATALOG_SUBMISSIONS.create(engine)
 
 
 def _asset_values(
@@ -208,7 +215,12 @@ def svg_review_api():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     _create_svg_sqlite_tables(engine)
-    for model in (OrganizationModel, AdultIdentityModel, OrganizationAssignmentModel):
+    for model in (
+        OrganizationModel,
+        AdultIdentityModel,
+        OrganizationAssignmentModel,
+        PermissionGrantModel,
+    ):
         model.__table__.create(engine)
 
     with Session(engine) as db:
@@ -236,6 +248,34 @@ def svg_review_api():
                     issuer=ISSUER,
                     state="active",
                     account_role="platform_admin",
+                ),
+                *(
+                    AdultIdentityModel(
+                        subject=subject,
+                        account_id=f"{subject}-account",
+                        issuer=ISSUER,
+                        state="active",
+                        account_role=role,
+                    )
+                    for subject, role in (
+                        (VIEWER_ADMIN, "platform_admin"),
+                        (CONTENT_ADMIN, "platform_admin"),
+                        (PARENT, "parent"),
+                    )
+                ),
+                *(
+                    PermissionGrantModel(
+                        subject=subject,
+                        permission="content_admin",
+                        active=active,
+                        revision=1,
+                        granted_by="system",
+                    )
+                    for subject, active in (
+                        (ADMIN, True),
+                        (CONTENT_ADMIN, True),
+                        (VIEWER_ADMIN, False),
+                    )
                 ),
                 OrganizationAssignmentModel(
                     assignment_id="reviewer-assignment",
@@ -342,91 +382,32 @@ def svg_review_api():
     engine.dispose()
 
 
-@pytest.mark.parametrize("scope", ["ORGANIZATION", "PLATFORM"])
-def test_guide_revision_lifecycle_uses_real_repository(
-    svg_review_api: Any, scope: str
-) -> None:
-    client, _engine, current_principal = svg_review_api
-    author = AUTHOR if scope == "ORGANIZATION" else ADMIN
-    current_principal["value"] = VerifiedPrincipal(author, ISSUER, frozenset())
-    source_svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-        '<path id="path-a" d="M0 0 L10 10"/>'
-        '<path id="path-b" d="M10 0 L20 10"/>'
-        '<path id="path-c" d="M20 0 L30 10"/>'
-        '<path id="path-d" d="M30 0 L40 10"/>'
-        "</svg>"
-    )
-    asset_request = {
-        "contract": "SvgCatalogAssetCreateRequestV1",
-        "title_vi": "Four paths",
-        "topic_key": "shapes",
-        "alt_text_vi": "Four independent paths",
-        "source_uri": "https://example.test/source.svg",
-        "license_id": "CC0",
-        "license_uri": "https://example.test/license",
-        "source_svg": source_svg,
-    }
-    create_asset_path = (
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets"
-        if scope == "ORGANIZATION"
-        else "/api/svg-catalog/v1/platform/assets"
-    )
-    created_asset = client.post(create_asset_path, json=asset_request)
-    assert created_asset.status_code == 201, created_asset.text
-    asset = created_asset.json()
-    catalog_entry_id = asset["catalog_entry_id"]
+BASE = "/api/svg-catalog/v1"
+FOUR_PATHS = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    '<path id="path-a" d="M0 0 L10 10"/>'
+    '<path id="path-b" d="M10 0 L20 10"/>'
+    '<path id="path-c" d="M20 0 L30 10"/>'
+    '<path id="path-d" d="M30 0 L40 10"/>'
+    "</svg>"
+)
 
-    current_principal["value"] = VerifiedPrincipal(TEACHER, ISSUER, frozenset())
-    detail_path = f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/{catalog_entry_id}"
-    detail = client.get(detail_path)
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["catalog_entry_id"] == catalog_entry_id
-    assert detail.json()["document"] == asset["document"]
-    assert detail.json()["review_state"] == "PENDING_EDUCATOR_REVIEW"
-    if scope == "ORGANIZATION":
-        outside_org = client.get(
-            f"/api/svg-catalog/v1/organizations/{OTHER_ORG_ID}/assets/{catalog_entry_id}"
-        )
-        missing = client.get(
-            f"/api/svg-catalog/v1/organizations/{OTHER_ORG_ID}/assets/not-an-entry"
-        )
-        assert outside_org.status_code == missing.status_code == 404
-        assert outside_org.json()["detail"]["code"] == missing.json()["detail"]["code"]
 
-    source_review_path = (
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/{catalog_entry_id}/source-reviews"
-        if scope == "ORGANIZATION"
-        else f"/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/source-reviews"
-    )
-    source_review = client.post(
-        source_review_path,
-        json={
-            "contract": "SvgSourceReviewRequestV1",
-            "source_sha256": asset["source_sha256"],
-            "decision": "APPROVE",
-        },
-    )
-    assert source_review.status_code == 200, source_review.text
-    assert source_review.json()["reviewer_ref"] == TEACHER
+def _as(principal: dict[str, Any], subject: str) -> None:
+    principal["value"] = VerifiedPrincipal(subject, ISSUER, frozenset())
 
+
+def _guide(asset: dict[str, Any], title: str = "Draw four paths") -> dict[str, Any]:
     path_ids = [path["path_id"] for path in asset["document"]["paths"]]
-    assert path_ids == ["path-a", "path-b", "path-c", "path-d"]
-    assert asset["source_sha256"] != asset["canonical_sha256"]
-    guide = {
+    return {
         "schema_version": "SketchStrokeGuideV3",
-        "guide_id": f"{scope.lower()}-guide",
-        "title_vi": "Draw four paths",
+        "guide_id": "four-paths",
+        "title_vi": title,
         "source_asset_ref": asset["source_asset_ref"],
         "source_asset_version": asset["source_asset_version"],
         "source_sha256": asset["source_sha256"],
         "parts": [
-            {
-                "part_id": "main-part",
-                "label_vi": "Net ve",
-                "path_ids": path_ids,
-                "depends_on": [],
-            }
+            {"part_id": "main-part", "label_vi": "Net ve", "path_ids": path_ids, "depends_on": []}
         ],
         "stages": [
             {
@@ -439,129 +420,395 @@ def test_guide_revision_lifecycle_uses_real_repository(
             for index, path_id in enumerate(path_ids, start=1)
         ],
     }
-    current_principal["value"] = VerifiedPrincipal(author, ISSUER, frozenset())
-    create_guide_path = (
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/{catalog_entry_id}/guide-revisions"
-        if scope == "ORGANIZATION"
-        else f"/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions"
-    )
-    created_guide = client.post(
-        create_guide_path,
-        json={"contract": "CreateSvgGuideRevisionRequestV1", "guide": guide},
-    )
-    assert created_guide.status_code == 201, created_guide.text
-    guide_receipt = created_guide.json()
-    assert guide_receipt["source_sha256"] == asset["source_sha256"]
-    assert guide_receipt["guide"]["source_sha256"] == asset["source_sha256"]
 
-    current_principal["value"] = VerifiedPrincipal(TEACHER, ISSUER, frozenset())
-    list_path = (
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/{catalog_entry_id}/guide-revisions"
-    )
-    listed = client.get(list_path)
-    assert listed.status_code == 200, listed.text
-    assert [item["guide_revision_id"] for item in listed.json()["items"]] == [
-        guide_receipt["guide_revision_id"]
-    ]
-    assert listed.json()["items"][0]["review_state"] == "PENDING"
 
-    review_path = (
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/{catalog_entry_id}/guide-revisions/"
-        f"{guide_receipt['guide_revision_id']}/educator-reviews"
-        if scope == "ORGANIZATION"
-        else f"/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions/"
-        f"{guide_receipt['guide_revision_id']}/educator-reviews"
-    )
-    reviewed = client.post(
-        review_path,
+def _scope_path(scope: str) -> str:
+    return f"{BASE}/organizations/{ORG_ID}" if scope == "ORGANIZATION" else f"{BASE}/platform"
+
+
+def _create(
+    client: TestClient, principal: dict[str, Any], scope: str, *, guide: bool = True
+) -> dict[str, Any]:
+    _as(principal, AUTHOR if scope == "ORGANIZATION" else ADMIN)
+    created = client.post(
+        f"{_scope_path(scope)}/assets",
         json={
-            "contract": "SvgGuideReviewRequestV1",
-            "source_sha256": asset["source_sha256"],
-            "guide_sha256": guide_receipt["guide_sha256"],
-            "decision": "APPROVE",
+            "title_vi": "Four paths",
+            "topic_key": "shapes",
+            "alt_text_vi": "Four independent paths",
+            "source_uri": "https://example.test/source.svg",
+            "license_id": "CC0",
+            "license_uri": "https://example.test/license",
+            "source_svg": FOUR_PATHS,
         },
     )
-    assert reviewed.status_code == 200, reviewed.text
-    assert reviewed.json()["reviewer_ref"] == TEACHER
-
-    approved = client.get(list_path)
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["items"][0]["review_state"] == "APPROVED"
-    if scope == "ORGANIZATION":
-        with Session(_engine) as db:
-            db.execute(
-                update(SVG_CATALOG_ASSETS)
-                .where(SVG_CATALOG_ASSETS.c.catalog_entry_id == catalog_entry_id)
-                .values(catalog_state="REJECTED")
-            )
-            db.commit()
-        rejected = client.get(detail_path)
-        assert rejected.status_code == 404
-        assert rejected.json()["detail"]["code"] == outside_org.json()["detail"]["code"]
+    assert created.status_code == 201, created.text
+    asset = created.json()
+    if guide:
+        asset = _add_guide(client, principal, scope, asset)
+    return asset
 
 
-def test_all_svg_review_routes_persist_with_raw_asset_rows(svg_review_api: Any) -> None:
-    client, engine, current_principal = svg_review_api
-    source_review = {"source_sha256": SOURCE_HASH, "decision": "APPROVE"}
-    guide_review = {
-        "source_sha256": SOURCE_HASH,
-        "guide_sha256": GUIDE_HASH,
-        "decision": "APPROVE",
-    }
-
-    responses = (
-        client.post(
-            f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/org-source-entry/source-reviews",
-            json=source_review,
-        ),
-        client.post(
-            "/api/svg-catalog/v1/platform/assets/platform-source-entry/source-reviews",
-            json=source_review,
-        ),
-        client.post(
-            f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/org-guide-entry/"
-            "guide-revisions/org-guide-revision/educator-reviews",
-            json=guide_review,
-        ),
-        client.post(
-            "/api/svg-catalog/v1/platform/assets/platform-guide-entry/"
-            "guide-revisions/platform-guide-revision/educator-reviews",
-            json=guide_review,
-        ),
+def _add_guide(
+    client: TestClient,
+    principal: dict[str, Any],
+    scope: str,
+    asset: dict[str, Any],
+    title: str = "Draw four paths",
+) -> dict[str, Any]:
+    _as(principal, AUTHOR if scope == "ORGANIZATION" else ADMIN)
+    entry = asset["catalog_entry_id"]
+    saved = client.post(
+        f"{_scope_path(scope)}/assets/{entry}/guide-revisions",
+        json={"guide": _guide(asset, title)},
     )
-    assert [response.status_code for response in responses] == [200, 200, 200, 200]
-    assert all(response.json()["decision"] == "APPROVE" for response in responses)
+    assert saved.status_code == 201, saved.text
+    return client.get(f"{_scope_path(scope)}/assets/{entry}").json()
 
-    current_principal["value"] = VerifiedPrincipal(ADMIN, ISSUER, frozenset())
-    curation = client.post(
-        "/api/svg-catalog/v1/platform/assets/curation-entry/curation",
-        json={"source_sha256": SOURCE_HASH, "decision": "APPROVE", "grouping_allowed": True},
+
+def _hashes(asset: dict[str, Any]) -> dict[str, Any]:
+    return {"source_sha256": asset["source_sha256"], "guide_sha256": asset["latest_guide_sha256"]}
+
+
+def _decide(
+    client: TestClient, asset: dict[str, Any], decision: str = "APPROVE", **extra: Any
+):
+    return client.post(
+        f"{BASE}/platform/assets/{asset['catalog_entry_id']}/decision",
+        json={**_hashes(asset), "decision": decision, **extra},
     )
-    assert curation.status_code == 200
-    assert curation.json()["review_kind"] == "CURATOR"
 
+
+def _submit(client: TestClient, principal: dict[str, Any], asset: dict[str, Any]):
+    _as(principal, AUTHOR)
+    return client.post(
+        f"{BASE}/organizations/{ORG_ID}/assets/{asset['catalog_entry_id']}/submissions",
+        json=_hashes(asset),
+    )
+
+
+def _parent_ids(client: TestClient, principal: dict[str, Any]) -> list[str]:
+    _as(principal, PARENT)
+    response = client.get(f"{BASE}/parent/guides")
+    assert response.status_code == 200, response.text
+    return [item["catalog_entry_id"] for item in response.json()["items"]]
+
+
+def _admin_entries(client: TestClient, principal: dict[str, Any], **params: str) -> dict[str, Any]:
+    _as(principal, CONTENT_ADMIN)
+    response = client.get(f"{BASE}/platform/assets", params={"limit": 100, **params})
+    assert response.status_code == 200, response.text
+    return {item["catalog_entry_id"]: item for item in response.json()["items"]}
+
+
+def _review_rows(engine: Any, asset: dict[str, Any]) -> list[Any]:
     with Session(engine) as db:
-        repository = SqlSvgCatalogRepository(db, storage=object())
-        source_asset = dict(repository._load_asset("org-source-entry"))
-        source_asset["structural_facts"] = {"filled_shape_count": 0}
-        assert repository._asset_response(source_asset, include_document=False)["review_state"] == (
-            "APPROVED"
+        return list(
+            db.execute(
+                select(SVG_CATALOG_REVIEWS).where(
+                    SVG_CATALOG_REVIEWS.c.asset_ref == asset["source_asset_ref"]
+                )
+            ).mappings()
         )
 
 
-def test_svg_review_routes_keep_scope_and_independent_review_guards(svg_review_api: Any) -> None:
-    client, _engine, current_principal = svg_review_api
-    body = {"source_sha256": SOURCE_HASH, "decision": "APPROVE"}
-    outside_org = client.post(
-        f"/api/svg-catalog/v1/organizations/{OTHER_ORG_ID}/assets/org-source-entry/source-reviews",
-        json=body,
-    )
-    assert outside_org.status_code == 404
+def test_one_approval_covers_source_and_guide_and_serves_parents(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    assert asset["review_state"] == "PENDING_REVIEW"
+    assert asset["source_label"] == "Sketch2Life"
+    assert asset["latest_guide"]["review_state"] == "PENDING"
+    assert _parent_ids(client, principal) == []
 
-    current_principal["value"] = VerifiedPrincipal(AUTHOR, ISSUER, frozenset())
-    author_review = client.post(
-        f"/api/svg-catalog/v1/organizations/{ORG_ID}/assets/org-source-entry/source-reviews",
-        json=body,
+    _as(principal, CONTENT_ADMIN)
+    decided = _decide(client, asset)
+
+    assert decided.status_code == 200, decided.text
+    body = decided.json()
+    assert (body["review_state"], body["readiness"]) == ("APPROVED", "STROKE_READY")
+    assert body["latest_guide"]["review_state"] == "APPROVED"
+    rows = _review_rows(engine, asset)
+    assert sorted((r["review_subject_kind"], r["review_kind"]) for r in rows) == [
+        ("GUIDE", "CURATOR"),
+        ("SOURCE_ASSET", "CURATOR"),
+    ]
+    assert {r["reviewer_ref"] for r in rows} == {CONTENT_ADMIN}
+    assert {r["source_sha256"] for r in rows} == {asset["source_sha256"]}
+    assert {r["guide_sha256"] for r in rows} == {None, asset["latest_guide_sha256"]}
+    assert _parent_ids(client, principal) == [asset["catalog_entry_id"]]
+
+
+def test_rejection_needs_a_reason_and_hides_the_drawing(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    _as(principal, CONTENT_ADMIN)
+    assert _decide(client, asset).status_code == 200
+    assert _decide(client, asset, "REJECT").status_code == 422
+    assert _decide(client, asset, "REJECT", reason="   ").status_code == 422
+
+    rejected = _decide(client, asset, "REJECT", reason="Net ve sai")
+
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["review_state"] == "REJECTED"
+    assert rejected.json()["review_reason"] == "Net ve sai"
+    assert _parent_ids(client, principal) == []
+    assert list(_admin_entries(client, principal, review_state="REJECTED")) == [
+        asset["catalog_entry_id"]
+    ]
+    _as(principal, TEACHER)
+    path = f"{BASE}/organizations/{ORG_ID}/assets/{asset['catalog_entry_id']}"
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("subject", [VIEWER_ADMIN, TEACHER, PARENT])
+def test_only_an_admin_with_content_permission_decides(
+    svg_review_api: Any, subject: str
+) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    _as(principal, subject)
+
+    single = _decide(client, asset)
+    bulk = client.post(
+        f"{BASE}/platform/bulk-approvals",
+        json={"items": [{"catalog_entry_id": asset["catalog_entry_id"], **_hashes(asset)}]},
     )
-    assert author_review.status_code == 403
-    assert author_review.json()["detail"]["code"] == "INDEPENDENT_REVIEW_REQUIRED"
+
+    assert single.status_code == bulk.status_code == 403
+    assert _review_rows(engine, asset) == []
+
+
+def test_an_admin_without_content_permission_can_still_browse(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    _as(principal, VIEWER_ADMIN)
+    assert client.get(f"{BASE}/platform/assets").status_code == 200
+    assert client.get(f"{BASE}/platform/assets/{asset['catalog_entry_id']}").status_code == 200
+    refused = _decide(client, asset)
+    assert refused.json()["detail"]["code"] == "CONTENT_PERMISSION_REQUIRED"
+
+
+def test_the_author_never_approves_their_own_drawing(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    _as(principal, ADMIN)
+
+    refused = _decide(client, asset)
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "INDEPENDENT_REVIEW_REQUIRED"
+    assert _review_rows(engine, asset) == []
+
+
+def test_a_decision_is_bound_to_the_hashes_the_admin_saw(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    first = _create(client, principal, "PLATFORM")
+    second = _add_guide(client, principal, "PLATFORM", first, "Another guide")
+    _as(principal, CONTENT_ADMIN)
+
+    stale = _decide(client, first)
+
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "SVG_REVIEW_GUIDE_STALE"
+    assert _review_rows(engine, second) == []
+    assert _decide(client, second).status_code == 200
+
+
+def test_a_new_guide_waits_while_parents_keep_the_approved_one(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    _as(principal, CONTENT_ADMIN)
+    assert _decide(client, asset).status_code == 200
+
+    changed = _add_guide(client, principal, "PLATFORM", asset, "Another guide")
+
+    assert changed["review_state"] == "PENDING_REVIEW"
+    assert _parent_ids(client, principal) == [asset["catalog_entry_id"]]
+
+
+def test_bulk_approval_reports_every_item(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    good = _create(client, principal, "PLATFORM")
+    done = _create(client, principal, "PLATFORM")
+    _as(principal, CONTENT_ADMIN)
+    assert _decide(client, done).status_code == 200
+    stale = {"catalog_entry_id": "platform-source-entry", "source_sha256": "c" * 64}
+    missing = {"catalog_entry_id": "no-such-entry", "source_sha256": SOURCE_HASH}
+
+    response = client.post(
+        f"{BASE}/platform/bulk-approvals",
+        json={
+            "items": [
+                {"catalog_entry_id": good["catalog_entry_id"], **_hashes(good)},
+                {"catalog_entry_id": done["catalog_entry_id"], **_hashes(done)},
+                stale,
+                missing,
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["approved"], body["failed"]) == (1, 3)
+    assert [(item["outcome"], item["code"]) for item in body["results"]] == [
+        ("APPROVED", None),
+        ("FAILED", "SVG_ALREADY_APPROVED"),
+        ("FAILED", "SVG_REVIEW_SOURCE_STALE"),
+        ("FAILED", "SVG_CATALOG_ITEM_NOT_FOUND"),
+    ]
+
+
+@pytest.mark.parametrize("count", [0, 26])
+def test_bulk_approval_is_bounded(svg_review_api: Any, count: int) -> None:
+    client, _engine, principal = svg_review_api
+    _as(principal, CONTENT_ADMIN)
+    items = [
+        {"catalog_entry_id": f"entry-{number}", "source_sha256": SOURCE_HASH}
+        for number in range(count)
+    ]
+    response = client.post(f"{BASE}/platform/bulk-approvals", json={"items": items})
+    assert response.status_code == 422
+
+
+def test_only_submitted_school_drawings_reach_the_admin_queue(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "ORGANIZATION")
+    entry = asset["catalog_entry_id"]
+    assert asset["review_state"] == "NOT_SUBMITTED"
+    assert asset["source_label"] == "Review School"
+    assert entry not in _admin_entries(client, principal)
+    _as(principal, CONTENT_ADMIN)
+    assert client.get(f"{BASE}/platform/assets/{entry}").status_code == 404
+    assert _decide(client, asset).status_code == 404
+
+    submitted = _submit(client, principal, asset)
+    again = _submit(client, principal, asset)
+
+    assert submitted.status_code == again.status_code == 200, submitted.text
+    assert submitted.json()["review_state"] == "PENDING_REVIEW"
+    with Session(engine) as db:
+        assert len(db.execute(select(SVG_CATALOG_SUBMISSIONS)).all()) == 1
+    queue = _admin_entries(client, principal, review_state="PENDING_REVIEW", source="ORGANIZATION")
+    assert list(queue) == [entry]
+    assert queue[entry]["source_label"] == "Review School"
+    assert queue[entry]["document"] is None and queue[entry]["latest_guide"] is None
+    assert entry not in _admin_entries(client, principal, source="PLATFORM")
+
+    _as(principal, CONTENT_ADMIN)
+    approved = _decide(client, asset)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["review_state"] == "APPROVED"
+    assert approved.json()["visibility_scope"] == "ORGANIZATION"
+    assert _parent_ids(client, principal) == []
+    assert _submit(client, principal, asset).json()["detail"]["code"] == "SVG_ALREADY_APPROVED"
+
+    changed = _add_guide(client, principal, "ORGANIZATION", asset, "Another guide")
+    assert changed["review_state"] == "NOT_SUBMITTED"
+    assert entry not in _admin_entries(client, principal)
+
+
+def test_submission_stays_inside_the_teachers_organization(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "ORGANIZATION")
+    platform = _create(client, principal, "PLATFORM")
+    _as(principal, TEACHER)
+    outside = client.post(
+        f"{BASE}/organizations/{OTHER_ORG_ID}/assets/{asset['catalog_entry_id']}/submissions",
+        json=_hashes(asset),
+    )
+    shared = client.post(
+        f"{BASE}/organizations/{ORG_ID}/assets/{platform['catalog_entry_id']}/submissions",
+        json=_hashes(platform),
+    )
+    _as(principal, AUTHOR)
+    unassigned = client.post(
+        f"{BASE}/organizations/{OTHER_ORG_ID}/assets/{asset['catalog_entry_id']}/submissions",
+        json=_hashes(asset),
+    )
+
+    assert outside.status_code == 404
+    assert shared.json()["detail"]["code"] == "SVG_SUBMISSION_NOT_ALLOWED"
+    assert unassigned.status_code in (403, 404)
+    with Session(engine) as db:
+        assert db.execute(select(SVG_CATALOG_SUBMISSIONS)).all() == []
+
+
+def test_teacher_list_pages_without_reading_drawings(svg_review_api: Any) -> None:
+    client, _engine, principal = svg_review_api
+    asset = _create(client, principal, "ORGANIZATION", guide=False)
+    _as(principal, TEACHER)
+    client.app.state.lesson_library_storage.objects.clear()
+
+    page = client.get(f"{BASE}/organizations/{ORG_ID}/assets", params={"limit": 2})
+    rest = client.get(f"{BASE}/organizations/{ORG_ID}/assets", params={"limit": 100, "offset": 2})
+
+    assert page.status_code == rest.status_code == 200, page.text
+    assert len(page.json()["items"]) == 2
+    assert page.json()["total"] == 2 + len(rest.json()["items"])
+    assert all(item["document"] is None for item in page.json()["items"])
+    assert asset["catalog_entry_id"] in [
+        item["catalog_entry_id"] for item in page.json()["items"] + rest.json()["items"]
+    ]
+    assert all(
+        item["visibility_scope"] == "ORGANIZATION" for item in page.json()["items"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"organizations/{ORG_ID}/assets/org-source-entry/source-reviews",
+        "platform/assets/platform-source-entry/source-reviews",
+        f"organizations/{ORG_ID}/assets/org-guide-entry/guide-revisions/"
+        "org-guide-revision/educator-reviews",
+        "platform/assets/platform-guide-entry/guide-revisions/"
+        "platform-guide-revision/educator-reviews",
+        "platform/assets/curation-entry/curation",
+    ],
+)
+def test_retired_review_routes_record_nothing(svg_review_api: Any, path: str) -> None:
+    client, engine, principal = svg_review_api
+    _as(principal, ADMIN)
+    body: dict[str, Any] = {"source_sha256": SOURCE_HASH, "decision": "APPROVE"}
+    if path.endswith("educator-reviews"):
+        body["guide_sha256"] = GUIDE_HASH
+
+    response = client.post(f"{BASE}/{path}", json=body)
+
+    assert response.status_code == 410, response.text
+    assert response.json()["detail"]["code"] == "SVG_REVIEW_FLOW_RETIRED"
+    with Session(engine) as db:
+        assert db.execute(select(SVG_CATALOG_REVIEWS)).all() == []
+
+
+def test_earlier_two_step_approvals_still_count(svg_review_api: Any) -> None:
+    client, engine, principal = svg_review_api
+    asset = _create(client, principal, "PLATFORM")
+    with Session(engine) as db:
+        for number, (subject, kind) in enumerate(
+            (("SOURCE_ASSET", "EDUCATOR"), ("SOURCE_ASSET", "CURATOR"), ("GUIDE", "EDUCATOR"))
+        ):
+            guide = subject == "GUIDE"
+            db.execute(
+                insert(SVG_CATALOG_REVIEWS).values(
+                    review_id=f"legacy-{number}",
+                    asset_ref=asset["source_asset_ref"],
+                    asset_version=asset["source_asset_version"],
+                    guide_revision_id=asset["latest_guide_revision_id"] if guide else None,
+                    review_subject_kind=subject,
+                    review_kind=kind,
+                    source_sha256=asset["source_sha256"],
+                    guide_sha256=asset["latest_guide_sha256"] if guide else None,
+                    reviewer_ref="earlier-reviewer",
+                    decision="APPROVE",
+                    grouping_allowed=kind == "CURATOR",
+                    reason=None,
+                    created_at=datetime.now(UTC),
+                )
+            )
+        db.commit()
+    with Session(engine) as db:
+        repository = SqlSvgCatalogRepository(db, client.app.state.lesson_library_storage)
+        found = repository.get_asset_for_platform(catalog_entry_id=asset["catalog_entry_id"])
+    assert (found["review_state"], found["readiness"]) == ("APPROVED", "STROKE_READY")
+    assert _parent_ids(client, principal) == [asset["catalog_entry_id"]]

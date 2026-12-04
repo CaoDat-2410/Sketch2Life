@@ -264,6 +264,16 @@ PR22_UNCATALOGUED_OPERATIONS = {
     ("post", "/api/teacher/v1/organizations/{organization_id}/ai/lesson-visuals"),
     # FEAT-099 scene pictures of a script; runtime-only until the SRS amendment is signed.
     ("get", "/api/parent/v1/ai/story-runs/{run_id}/scene-stills"),
+    # Platform Admin SVG catalog browsing and bundled drawing import; runtime-only.
+    ("get", "/api/svg-catalog/v1/platform/assets"),
+    ("get", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}"),
+    ("post", "/api/svg-catalog/v1/platform/sample-assets/import"),
+    ("post", "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/decision"),
+    ("post", "/api/svg-catalog/v1/platform/bulk-approvals"),
+    (
+        "post",
+        "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/submissions",
+    ),
 }
 SHARED_PROFILE_READ_KEY = (
     "get",
@@ -552,7 +562,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
 
     assert spec["openapi"] == "3.1.0"
     assert spec["tags"] == public_tags(TAG_DESCRIPTIONS)
-    assert len(operations) == 272 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operations) == 278 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     catalog_operations = set(MOUNTED_OPERATIONS)
@@ -663,7 +673,7 @@ def test_runtime_openapi_matches_all_mounted_rev37_operations_and_records_unmoun
     ]
     assert "x-contract-surface" not in profile_lookup
     assert len(PILOT_ONLY_OPERATIONS) == 5
-    assert len(PR22_UNCATALOGUED_OPERATIONS) == 17
+    assert len(PR22_UNCATALOGUED_OPERATIONS) == 23
 
     activity_operations = {
         "/api/parent/v1/ai/story-runs/{run_id}/activity-suggestions": (
@@ -1288,7 +1298,7 @@ def test_runtime_openapi_operation_ids_are_non_empty_and_unique(
         for method, operation in path_item.items()
         if method.lower() in HTTP_METHODS
     ]
-    assert len(operation_ids) == 272 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
+    assert len(operation_ids) == 278 + len(ADMIN_OPERATIONS - PR22_UNCATALOGUED_OPERATIONS) + len(
         QUOTA_OPERATIONS
     )
     assert all(isinstance(value, str) and value for value in operation_ids)

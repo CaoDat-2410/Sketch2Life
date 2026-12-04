@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   SvgCatalogAssetResponseV1,
@@ -11,20 +11,11 @@ const api = vi.hoisted(() => ({
   createSvgCatalogAsset: vi.fn(),
   listSvgGuideRevisions: vi.fn(),
   createSvgGuideRevision: vi.fn(),
-  reviewSvgCatalogSource: vi.fn(),
-  reviewSvgGuide: vi.fn(),
+  getSvgCatalogAsset: vi.fn(),
+  submitSvgCatalogAsset: vi.fn(),
 }));
 
 vi.mock("../../../../shared/api/teacherSvgCatalogApi", () => api);
-vi.mock("../../../school-manager/be1/services/authService", () => ({
-  authService: {
-    observe: (callback: (user: { uid: string } | null) => void) => {
-      callback({ uid: "teacher-reviewer" });
-      return () => undefined;
-    },
-  },
-}));
-
 const asset: SvgCatalogAssetResponseV1 = {
   contract: "SvgCatalogAssetResponseV1",
   catalog_entry_id: "asset-1",
@@ -42,6 +33,7 @@ const asset: SvgCatalogAssetResponseV1 = {
   license_uri: "https://example.test/license",
   visibility_scope: "ORGANIZATION",
   organization_id: "org-1",
+  source_label: "Trường Mầm Non A",
   created_by: "teacher-author",
   readiness: "STROKE_READY",
   readiness_reasons: [],
@@ -85,12 +77,12 @@ const guideRevision: SvgGuideRevisionReceiptV1 = {
 
 beforeEach(() => {
   window.sketch2lifeConfig = { apiBaseUrl: "https://api.example.test", organizationId: "org-1" };
-  api.listSvgCatalogAssets.mockResolvedValue({ items: [asset] });
+  api.listSvgCatalogAssets.mockResolvedValue({ items: [{ ...asset, document: null }], total: 1 });
+  api.getSvgCatalogAsset.mockResolvedValue(asset);
+  api.submitSvgCatalogAsset.mockReset();
   api.listSvgGuideRevisions.mockResolvedValue({ items: [guideRevision] });
   api.createSvgCatalogAsset.mockReset();
   api.createSvgGuideRevision.mockReset();
-  api.reviewSvgCatalogSource.mockReset();
-  api.reviewSvgGuide.mockReset();
 });
 
 afterEach(() => {
@@ -112,12 +104,13 @@ describe("TeacherSvgCatalogPage", () => {
     expect(screen.getByRole("heading", { name: "1. Nội dung" }).parentElement?.className).toContain("tp-form-section-intro");
     expect(await screen.findByText("Phiên bản 1 · 4 bước")).toBeTruthy();
     expect(screen.getByText("Bản nháp AI chưa khả dụng.")).toBeTruthy();
-    expect(api.listSvgCatalogAssets).toHaveBeenCalledWith("org-1", { limit: 50 });
+    expect(api.listSvgCatalogAssets).toHaveBeenCalledWith("org-1", { limit: 20, offset: 0 });
     expect(api.listSvgGuideRevisions).toHaveBeenCalledWith("org-1", "asset-1", expect.objectContaining({ limit: 50 }));
     expect(api.createSvgGuideRevision).not.toHaveBeenCalled();
-    expect(api.reviewSvgGuide).not.toHaveBeenCalled();
+    expect(api.submitSvgCatalogAsset).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^(Duyệt|Từ chối)/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Trình chiếu hướng dẫn" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Trình chiếu hướng dẫn" }));
     const player = await screen.findByRole("dialog");
     expect(player.textContent).toContain("Bước 1");
     fireEvent.click(screen.getByRole("button", { name: "Bỏ qua hướng dẫn" }));
@@ -133,9 +126,9 @@ describe("TeacherSvgCatalogPage", () => {
   });
 
   it("shows Vietnamese readiness reasons and replaces unknown codes with a generic note", async () => {
-    api.listSvgCatalogAssets.mockResolvedValue({
-      items: [{ ...asset, readiness_reasons: ["PATH_COUNT_BELOW_MIN", "UNKNOWN_READINESS_CODE"] }],
-    });
+    const flagged = { ...asset, readiness_reasons: ["PATH_COUNT_BELOW_MIN", "UNKNOWN_READINESS_CODE"] };
+    api.listSvgCatalogAssets.mockResolvedValue({ items: [flagged], total: 1 });
+    api.getSvgCatalogAsset.mockResolvedValue(flagged);
     render(<TeacherSvgCatalogPage />);
     const reasonNote = await screen.findByText(/Ghi chú kiểm tra:/);
     expect(reasonNote.textContent).toContain("Hình vẽ chưa có đủ nét độc lập để biên soạn hướng dẫn.");
@@ -144,11 +137,45 @@ describe("TeacherSvgCatalogPage", () => {
   });
 
   it("shows the asset review state on the detail card only", async () => {
-    api.listSvgCatalogAssets.mockResolvedValue({ items: [{ ...asset, review_state: "PENDING_EDUCATOR_REVIEW" }] });
+    const waiting = { ...asset, review_state: "PENDING_REVIEW", readiness: "REQUIRES_MANUAL_AUTHORING", readiness_reasons: ["EDUCATOR_REVIEW_REQUIRED"] };
+    api.listSvgCatalogAssets.mockResolvedValue({ items: [waiting], total: 1 });
+    api.getSvgCatalogAsset.mockResolvedValue(waiting);
     render(<TeacherSvgCatalogPage />);
-    const reviewLabels = await screen.findAllByText("Chờ giáo viên duyệt");
+    const reviewLabels = await screen.findAllByText("Chờ duyệt");
     expect(reviewLabels.some((label) => Boolean(label.closest("article")?.querySelector("h2#svg-asset-detail-heading")))).toBe(true);
     const assetRow = screen.getByRole("button", { name: /Con mèo/ }).closest("article");
-    expect(assetRow?.textContent).not.toContain("Chờ giáo viên duyệt");
+    expect(assetRow?.textContent).not.toContain("Chờ duyệt");
+    expect(assetRow?.textContent).toContain("Sẵn sàng sau khi duyệt");
+    expect(screen.getByText("Đã gửi, đang chờ quản trị viên nội dung duyệt.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gửi duyệt" })).toBeNull();
+  });
+
+  it("submits the school's own drawing for review with its exact hashes", async () => {
+    const draft = { ...asset, review_state: "NOT_SUBMITTED", latest_guide_sha256: guideRevision.guide_sha256 };
+    api.listSvgCatalogAssets.mockResolvedValue({ items: [{ ...draft, document: null }], total: 1 });
+    api.getSvgCatalogAsset.mockResolvedValue(draft);
+    api.submitSvgCatalogAsset.mockResolvedValue({ ...draft, review_state: "PENDING_REVIEW" });
+    render(<TeacherSvgCatalogPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gửi duyệt" }));
+    expect(await screen.findByText("Đã gửi, đang chờ quản trị viên nội dung duyệt.")).toBeTruthy();
+    expect(api.submitSvgCatalogAsset).toHaveBeenCalledWith("org-1", "asset-1", {
+      contract: "SvgSubmissionRequestV1",
+      source_sha256: asset.source_sha256,
+      guide_sha256: guideRevision.guide_sha256,
+    });
+  });
+
+  it("labels a platform drawing as Sketch2Life without submit or authoring controls", async () => {
+    const shared = { ...asset, visibility_scope: "PLATFORM" as const, organization_id: null, source_label: "Sketch2Life" };
+    api.listSvgCatalogAssets.mockResolvedValue({ items: [{ ...shared, document: null }], total: 45 });
+    api.getSvgCatalogAsset.mockResolvedValue(shared);
+    render(<TeacherSvgCatalogPage />);
+    expect(await screen.findByText("Nguồn: Sketch2Life")).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "Bản xem trước: Con mèo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gửi duyệt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lưu phiên bản hướng dẫn" })).toBeNull();
+    expect(screen.getByText("Trang 1/3 · 45 hình")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Trang sau" }));
+    await waitFor(() => expect(api.listSvgCatalogAssets).toHaveBeenLastCalledWith("org-1", { limit: 20, offset: 20 }));
   });
 });

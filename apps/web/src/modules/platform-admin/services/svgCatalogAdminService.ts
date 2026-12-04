@@ -1,15 +1,19 @@
 import { backendRequest } from "../../../shared/api/backendApi";
 
 const ASSETS_PATH = "/api/svg-catalog/v1/platform/assets";
+const SAMPLE_IMPORT_PATH = "/api/svg-catalog/v1/platform/sample-assets/import";
+const BULK_APPROVALS_PATH = "/api/svg-catalog/v1/platform/bulk-approvals";
+const SAMPLE_IMPORT_TIMEOUT_MS = 600_000;
 const HASH_PATTERN = /^[a-fA-F0-9]{64}$/;
 
 export type SvgReadiness = "STROKE_READY" | "REQUIRES_MANUAL_AUTHORING" | "STATIC_ONLY";
 export type SvgAssetReviewState =
-  | "PENDING_EDUCATOR_REVIEW"
-  | "PENDING_CURATOR_REVIEW"
+  | "NOT_SUBMITTED"
+  | "PENDING_REVIEW"
   | "APPROVED"
   | "REJECTED"
   | "ARCHIVED";
+export type SvgReviewStateFilter = "PENDING_REVIEW" | "APPROVED" | "REJECTED";
 export type SvgGuideReviewState = "PENDING" | "APPROVED" | "REJECTED";
 export type SvgVisibilityScope = "PLATFORM" | "ORGANIZATION";
 
@@ -55,11 +59,16 @@ export interface SvgCatalogAssetResponseV1 {
   license_uri: string;
   visibility_scope: SvgVisibilityScope;
   organization_id: string | null;
+  source_label: string;
   created_by: string;
   readiness: SvgReadiness;
   readiness_reasons: string[];
   structural_facts: Record<string, unknown>;
   review_state: SvgAssetReviewState;
+  review_reason?: string | null;
+  latest_guide_revision_id?: string | null;
+  latest_guide_sha256?: string | null;
+  latest_guide?: SvgGuideRevisionReceiptV1 | null;
   document: SvgDocumentV1 | null;
 }
 
@@ -108,31 +117,59 @@ export interface SvgGuideRevisionReceiptV1 {
   review_state: SvgGuideReviewState;
 }
 
-export type SvgCurationDecision = "APPROVE" | "REJECT";
-export interface SvgCurationRequestV1 {
-  contract: "SvgCurationRequestV1";
+export type SvgReviewDecision = "APPROVE" | "REJECT";
+export interface SvgReviewDecisionRequestV1 {
+  contract: "SvgReviewDecisionRequestV1";
   source_sha256: string;
-  decision: SvgCurationDecision;
-  grouping_allowed: boolean;
+  guide_sha256: string | null;
+  decision: SvgReviewDecision;
   reason?: string;
 }
 
-export interface SvgReviewReceiptV1 {
-  contract?: string;
-  review_id: string;
+export const SVG_BULK_APPROVAL_LIMIT = 25;
+export interface SvgBulkApprovalItemV1 {
   catalog_entry_id: string;
-  review_subject_kind: string;
-  review_kind: "CURATOR";
-  decision: SvgCurationDecision;
   source_sha256: string;
   guide_sha256: string | null;
-  grouping_allowed: boolean;
-  reviewer_ref: string;
-  created_at: string;
+}
+export interface SvgBulkApprovalResultV1 {
+  catalog_entry_id: string;
+  outcome: "APPROVED" | "FAILED";
+  code: string | null;
+}
+export interface SvgBulkApprovalReceiptV1 {
+  contract: "SvgBulkApprovalReceiptV1";
+  approved: number;
+  failed: number;
+  results: SvgBulkApprovalResultV1[];
+}
+
+export interface SvgPlatformCatalogPageV1 {
+  contract: "SvgPlatformCatalogPageV1";
+  items: SvgCatalogAssetResponseV1[];
+  total: number;
+}
+
+export interface SvgSampleImportFailureV1 {
+  file_name: string;
+  code: string;
+}
+
+export interface SvgSampleImportReceiptV1 {
+  contract: "SvgSampleImportReceiptV1";
+  total_recipes: number;
+  imported: number;
+  already_present: number;
+  remaining: number;
+  failures: SvgSampleImportFailureV1[];
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
   FORBIDDEN: "Tài khoản hiện tại không có quyền quản trị nền tảng.",
+  CONTENT_PERMISSION_REQUIRED: "Tài khoản hiện tại chưa có quyền duyệt nội dung.",
+  INDEPENDENT_REVIEW_REQUIRED: "Người tạo hoặc người gửi không thể tự duyệt mục của mình.",
+  SVG_ALREADY_APPROVED: "Mục này đã được duyệt.",
+  SVG_NOT_PENDING_REVIEW: "Mục này không ở trạng thái chờ duyệt.",
   DEPENDENCY_UNAVAILABLE: "Dịch vụ lưu trữ chưa sẵn sàng. Vui lòng thử lại sau.",
   OBJECT_STORAGE_UNAVAILABLE: "Kho lưu trữ tệp chưa được cấu hình. Vui lòng liên hệ quản trị hệ thống.",
   SVG_PROVENANCE_URL_INVALID: "Đường dẫn nguồn phải là địa chỉ HTTPS hợp lệ.",
@@ -140,9 +177,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   SVG_SOURCE_INVALID: "Tệp SVG không hợp lệ hoặc không được hỗ trợ.",
   SVG_METADATA_INVALID: "Thông tin bản quyền hoặc mô tả SVG chưa hợp lệ.",
   SVG_GUIDE_SOURCE_MISMATCH: "Hướng dẫn phải dùng đúng phiên bản và mã nguồn của SVG đã chọn.",
-  INDEPENDENT_CURATION_REQUIRED: "Người tạo SVG không thể tự duyệt nội dung này.",
   SVG_CATALOG_ITEM_NOT_FOUND: "Không tìm thấy mục SVG. Hãy kiểm tra mã mục đã nhập.",
-  SVG_REVIEW_CONFLICT: "Mục SVG đã được duyệt hoặc từ chối trước đó.",
+  SVG_REVIEW_CONFLICT: "Chưa lưu được quyết định duyệt. Hãy tải lại rồi thử lại.",
   SVG_REVIEW_SOURCE_STALE: "Nguồn SVG đã thay đổi. Hãy tải lại mã băm mới trước khi duyệt.",
   SVG_REVIEW_GUIDE_STALE: "Hướng dẫn SVG đã thay đổi. Hãy dùng phiên bản mới nhất.",
   SVG_GUIDE_REVISION_CONFLICT: "Phiên bản hướng dẫn đã thay đổi. Hãy gửi lại nội dung mới nhất.",
@@ -225,14 +261,13 @@ export function validateSvgGuideRequest(body: CreateSvgGuideRevisionRequestV1): 
   }
 }
 
-export function validateSvgCurationRequest(body: SvgCurationRequestV1): void {
-  if (!isRecord(body) || body.contract !== "SvgCurationRequestV1") fail("Loại yêu cầu duyệt SVG không hợp lệ.");
+export function validateSvgReviewDecision(body: SvgReviewDecisionRequestV1): void {
+  if (!isRecord(body) || body.contract !== "SvgReviewDecisionRequestV1") fail("Loại yêu cầu duyệt SVG không hợp lệ.");
   hash(body.source_sha256, "Mã băm nguồn");
+  if (body.guide_sha256 !== null) hash(body.guide_sha256, "Mã băm hướng dẫn");
   if (body.decision !== "APPROVE" && body.decision !== "REJECT") fail("Quyết định duyệt không hợp lệ.");
-  if (typeof body.grouping_allowed !== "boolean") fail("Cần chọn quyền nhóm nét.");
   if (body.decision === "REJECT" && (typeof body.reason !== "string" || !body.reason.trim())) fail("Cần nêu lý do khi từ chối.");
   if (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)) fail("Lý do không được vượt quá 1000 ký tự.");
-  if (body.decision === "REJECT" && body.grouping_allowed) fail("Chỉ được bật nhóm nét khi chấp thuận.");
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -248,9 +283,10 @@ export function svgCatalogAdminErrorMessage(error: unknown): string {
   return "Không thể hoàn tất thao tác SVG. Vui lòng kiểm tra thông tin và thử lại.";
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+async function post<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
+  const init = { method: "POST", body: JSON.stringify(body) };
   try {
-    return await backendRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
+    return await (timeoutMs ? backendRequest<T>(path, init, { timeoutMs }) : backendRequest<T>(path, init));
   } catch (error) {
     throw new Error(svgCatalogAdminErrorMessage(error));
   }
@@ -270,11 +306,40 @@ export async function createSvgGuideRevision(
   return post<SvgGuideRevisionReceiptV1>(`${ASSETS_PATH}/${encodeURIComponent(catalogEntryId)}/guide-revisions`, body);
 }
 
-export async function curateSvgCatalogAsset(
+export async function decideSvgCatalogAsset(
   catalogEntryId: string,
-  body: SvgCurationRequestV1,
-): Promise<SvgReviewReceiptV1> {
+  body: SvgReviewDecisionRequestV1,
+): Promise<SvgCatalogAssetResponseV1> {
   requiredText(catalogEntryId, "Mã mục SVG", 1, Number.MAX_SAFE_INTEGER);
-  validateSvgCurationRequest(body);
-  return post<SvgReviewReceiptV1>(`${ASSETS_PATH}/${encodeURIComponent(catalogEntryId)}/curation`, body);
+  validateSvgReviewDecision(body);
+  return post<SvgCatalogAssetResponseV1>(`${ASSETS_PATH}/${encodeURIComponent(catalogEntryId)}/decision`, body);
+}
+
+export async function bulkApproveSvgCatalogAssets(items: SvgBulkApprovalItemV1[]): Promise<SvgBulkApprovalReceiptV1> {
+  if (items.length < 1 || items.length > SVG_BULK_APPROVAL_LIMIT) fail(`Chỉ duyệt được từ 1 đến ${SVG_BULK_APPROVAL_LIMIT} mục mỗi lần.`);
+  return post<SvgBulkApprovalReceiptV1>(BULK_APPROVALS_PATH, { contract: "SvgBulkApprovalRequestV1", items });
+}
+
+export async function listSvgCatalogAssets(
+  options: { limit: number; offset: number; query?: string; reviewState?: SvgReviewStateFilter | ""; source?: SvgVisibilityScope | "" },
+): Promise<SvgPlatformCatalogPageV1> {
+  const search = new URLSearchParams({ limit: String(options.limit), offset: String(options.offset) });
+  const query = options.query?.trim();
+  if (query) search.set("q", query);
+  if (options.reviewState) search.set("review_state", options.reviewState);
+  if (options.source) search.set("source", options.source);
+  return backendRequest<SvgPlatformCatalogPageV1>(`${ASSETS_PATH}?${search.toString()}`);
+}
+
+export async function getSvgCatalogAsset(catalogEntryId: string): Promise<SvgCatalogAssetResponseV1> {
+  requiredText(catalogEntryId, "Mã mục SVG", 1, Number.MAX_SAFE_INTEGER);
+  return backendRequest<SvgCatalogAssetResponseV1>(`${ASSETS_PATH}/${encodeURIComponent(catalogEntryId)}`);
+}
+
+export async function importSvgSampleAssets(limit: number): Promise<SvgSampleImportReceiptV1> {
+  return post<SvgSampleImportReceiptV1>(
+    SAMPLE_IMPORT_PATH,
+    { contract: "SvgSampleImportRequestV1", limit },
+    SAMPLE_IMPORT_TIMEOUT_MS,
+  );
 }

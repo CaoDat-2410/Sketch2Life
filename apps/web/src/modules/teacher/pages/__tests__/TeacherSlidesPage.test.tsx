@@ -453,7 +453,7 @@ describe("Teacher slides page", () => {
     vi.mocked(teacherPresentationApi.get).mockResolvedValue(presentation);
     vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [
       { catalog_entry_id: "svg-approved", title_vi: "SVG đã duyệt", alt_text_vi: "Minh họa", review_state: "APPROVED" },
-      { catalog_entry_id: "svg-pending", title_vi: "SVG đang chờ", alt_text_vi: "Minh họa", review_state: "PENDING_EDUCATOR_REVIEW" },
+      { catalog_entry_id: "svg-pending", title_vi: "SVG đang chờ", alt_text_vi: "Minh họa", review_state: "PENDING_REVIEW" },
     ] } as never);
     render(<MemoryRouter initialEntries={["/teacher/t02-presentation?occurrence=occ-1"]}><TeacherSlidesPage /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Chỉnh sửa bản nháp" });
@@ -465,16 +465,22 @@ describe("Teacher slides page", () => {
 
   it("renders an approved catalog document as an encoded SVG image in the slide preview", async () => {
     vi.mocked(teacherPresentationApi.get).mockResolvedValueOnce(presentationWithMedia(savedCatalogMedia));
-    const listAssets = vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [{
+    vi.mocked(teacherSvgCatalogApi.getAsset).mockResolvedValueOnce({
       catalog_entry_id: "catalog-1",
       title_vi: "Mèo trong danh mục",
       alt_text_vi: "Minh họa",
-      review_state: "APPROVED",
       document: {
         schema_version: "SvgDocumentV1",
         view_box: "0 0 24 24",
         paths: [{ path_id: "p1", d: "M1 2 L3 4", fill: "#fff", stroke: "#123", stroke_width: 1 }],
       },
+    } as never);
+    const listAssets = vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [{
+      catalog_entry_id: "catalog-1",
+      title_vi: "Mèo trong danh mục",
+      alt_text_vi: "Minh họa",
+      review_state: "APPROVED",
+      document: null,
     }] } as never);
     render(<MemoryRouter initialEntries={["/teacher/t02-presentation?occurrence=occ-1"]}><TeacherSlidesPage /></MemoryRouter>);
 
@@ -490,7 +496,7 @@ describe("Teacher slides page", () => {
 
   it("loads the SVG by id when a slide entry is outside the loaded catalog list", async () => {
     vi.mocked(teacherPresentationApi.get).mockResolvedValueOnce(presentationWithMedia(savedCatalogMedia));
-    vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [] });
+    vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [], total: 0 });
     const getAsset = vi.mocked(teacherSvgCatalogApi.getAsset).mockResolvedValueOnce({
       catalog_entry_id: "catalog-1",
       title_vi: "Mèo ngoài trang đầu",
@@ -548,12 +554,12 @@ describe("Teacher slides page", () => {
 
   it("explains why the SVG dropdown is empty", async () => {
     vi.mocked(teacherPresentationApi.get).mockResolvedValue(presentation);
-    vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [] });
+    vi.spyOn(teacherSvgCatalogApi, "listAssets").mockResolvedValue({ items: [], total: 0 });
     render(<MemoryRouter initialEntries={["/teacher/t02-presentation?occurrence=occ-1"]}><TeacherSlidesPage /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Chỉnh sửa bản nháp" });
     fireEvent.change(screen.getByLabelText("Loại nội dung"), { target: { value: "SVG_CATALOG" } });
 
-    expect(await screen.findByText("Chỉ SVG đã được duyệt xuất hiện ở đây. Nhờ giáo viên khác duyệt trong Danh mục SVG.")).toBeTruthy();
+    expect(await screen.findByText("Chỉ SVG đã được duyệt xuất hiện ở đây. Hãy gửi duyệt hình của trường trong Danh mục SVG.")).toBeTruthy();
   });
 
   const open = () => render(<MemoryRouter initialEntries={["/teacher/t02-presentation?occurrence=occ-1"]}><TeacherSlidesPage /></MemoryRouter>);
