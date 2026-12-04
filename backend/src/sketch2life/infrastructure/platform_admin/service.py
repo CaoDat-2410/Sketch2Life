@@ -647,6 +647,15 @@ class PlatformAdminService:
             raise AdminError("ACCOUNT_NOT_FOUND", 404)
 
         def execute():
+            from sketch2life.infrastructure.platform_admin.email_throttle import admit_email
+            admit_email(target.subject)
+            pending = self.db.scalar(select(EmailDeliveryModel).where(
+                EmailDeliveryModel.recipient_ref == target.subject,
+                EmailDeliveryModel.template == "password_setup",
+                EmailDeliveryModel.state.in_(["pending", "sending"]),
+            ).limit(1))
+            if pending is not None:
+                return {"delivery_id": pending.delivery_id, "state": pending.state}
             ref = str(uuid4())
             self.db.add(
                 EmailDeliveryModel(

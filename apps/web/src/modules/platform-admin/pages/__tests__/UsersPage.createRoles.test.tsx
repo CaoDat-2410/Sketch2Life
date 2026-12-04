@@ -29,8 +29,10 @@ describe("Platform Admin account creation roles (SRS UC-13)", () => {
     const update = vi.spyOn(backendApi, 'updatePlatformAccount').mockResolvedValue({ account_id: 'manager', email: 'manager@example.test', display_name: 'Manager', role: 'school_manager', state: 'active', revision: 4 });
     render(<MemoryRouter><PortalSessionProvider><UsersPage /></PortalSessionProvider></MemoryRouter>);
     await screen.findByRole('button', { name: 'Chỉnh trường' });
-    fireEvent.click(document.getElementById('account-role-manager')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh vai trò của manager@example.test' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Vai trò mới' }));
     fireEvent.click(screen.getByRole('option', { name: 'Phụ huynh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
     fireEvent.click(screen.getByRole('button', { name: 'Chỉnh trường' }));
     const choice = screen.getByRole('combobox', { name: 'Trường học mới' });
     await waitFor(() => expect(choice.hasAttribute('disabled')).toBe(false));

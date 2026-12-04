@@ -103,3 +103,12 @@ html[data-portal='platform'][data-theme='dark'] .platform-accounts {
 .platform-accounts .accounts-button-primary { color: var(--s2l-ui-on-primary); }
 .platform-accounts .accounts-button-outline { color: var(--account-primary-deep); }
 .platform-accounts .accounts-button-danger { color: var(--account-red); }
+.accounts-table .accounts-role-dialog-trigger {
+  display: flex; box-sizing: border-box; width: 100%; min-width: 0;
+  align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 44px; padding: 10px 14px; border: 1px solid var(--account-line-strong);
+  border-radius: 16px; background: var(--account-raised); color: var(--account-ink);
+  font: inherit; font-weight: 500; text-align: left; cursor: pointer;
+}
+.accounts-table .accounts-role-dialog-trigger:focus-visible { outline: 2px solid #7435d5; outline-offset: 3px; }
+.accounts-table .accounts-role-dialog-trigger:disabled { opacity: .65; cursor: not-allowed; }
