@@ -167,5 +167,5 @@ def test_preparation_lets_every_scene_know_the_props_painted_for_the_others() ->
     ])
 
     assert [prop.name for prop in last.layers.pictured.props] == []
-    assert [prop.name for prop in last.layers.pictured.reserve] == ["yellow flower"]
-    assert [prop.name for prop in first.layers.pictured.reserve] == ["yellow flower"]
+    assert [prop.name for prop in last.layers.pictured.reserve] == ["flower"]
+    assert [prop.name for prop in first.layers.pictured.reserve] == ["flower"]

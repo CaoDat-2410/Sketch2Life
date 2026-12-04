@@ -13,8 +13,10 @@ from typing import Any, Protocol
 from sketch2life.application.video_pipeline.caption_plan import Cue
 from sketch2life.application.video_pipeline.timeline_planner import PlannerSubject
 from sketch2life.application.video_pipeline.video_plan import ScenePlan, VideoPlan
+from sketch2life.domain.drawn_text_check import DrawnText, ExpectedDrawnText
 from sketch2life.domain.layer_scene import Beat
 from sketch2life.domain.layer_stage import SceneWords
+from sketch2life.domain.safety_receipt import PictureDecision
 
 
 class VideoPipelineError(RuntimeError):
@@ -27,6 +29,31 @@ class VideoPipelineError(RuntimeError):
 
 class VideoPipelineCancelled(RuntimeError):
     """The adult cancelled the run; the work is discarded."""
+
+
+@dataclass(frozen=True, slots=True)
+class ComposedAsset:
+    """One background or prop in the exact form the renderer composes: its kind and SHA-256."""
+
+    kind: str  # "BACKGROUND" | "PROP"
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class AssetVerdict:
+    """The G3 decision on one asset: the verdict of the grid that contained it."""
+
+    kind: str
+    sha256: str
+    verdict: str  # "PASS" | "UNSAFE" | "UNKNOWN"
+
+
+class AssetSafetyRecorderPort(Protocol):
+    def record_assets(self, verdicts: Sequence[AssetVerdict]) -> None:
+        """Keep one receipt per asset before the verdict is acted on; raises when it cannot."""
+
+    def asset_history(self, digests: Sequence[str]) -> Mapping[str, PictureDecision]:
+        """What this run already decided about these bytes; a digest never seen may be left out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +72,10 @@ class VideoSource:
     subject_boxes: Mapping[str, tuple[int, int, int, int]]  # entity id -> 20x20 grid box
     # FEAT-094: {"title", "scenes": [{"title", "narration", "action_en", "setting_en", ...}]} of a learning script.
     learning: Mapping[str, Any] | None = None
+    # G4: the confirmed context texts of the revision's input row (the G0 subjects of this video).
+    context_texts: tuple[str, ...] = ()
+    main_subject_parts: tuple[str, ...] = ()
+    confirmed_subject: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +124,7 @@ class SceneRenderJob:
     layers: object | None = None
     # FEAT-099 Rev 9: what every scene of the script says; each scene is set from it.
     words: tuple[SceneWords, ...] = ()
+    expected_drawn_text: ExpectedDrawnText | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +134,8 @@ class SceneClip:
     frames: int
     # FEAT-101: already at the video's size, rate and format, so the assembler may join it as it is.
     final: bool = False
+    drawn_text: tuple[DrawnText, ...] | None = None
+    dropped_labels: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +156,14 @@ class AssembleJob:
     chunks: Sequence[PlacedChunk]
     cues: Sequence[Cue]
     part_labels: Mapping[int, str] = field(default_factory=dict)  # scene index -> name of the part it teaches
+    expected_drawn_text: ExpectedDrawnText | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AssembledVideo:
+    video: bytes
+    drawn_text: tuple[DrawnText, ...] | None
+    dropped_labels: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +181,7 @@ class ScenePreparationPort(Protocol):
 
 class SceneRenderPort(Protocol):
     def render(self, job: SceneRenderJob) -> SceneClip: ...
+
 
 
 class PicturePainterPort(Protocol):
@@ -174,6 +217,12 @@ class NarrationPort(Protocol):
         """A 16-bit PCM WAV of one clause."""
 
 
+class VoiceTempoPort(Protocol):
+    def stretch(self, wav: bytes, tempo: float) -> bytes:
+        """The same clause spoken at ``tempo`` (pitch kept), as a 16-bit PCM WAV of the same format;
+        raises ``VideoPipelineError`` when it cannot."""
+
+
 class AssemblerPort(Protocol):
     def assemble(self, job: AssembleJob) -> bytes:
         """The final MP4 (video, narration track, faststart)."""
@@ -193,9 +242,20 @@ class PipelineResult:
     backgrounds: Mapping[int, str]
     # FEAT-094: scene index -> problem codes seen by the visual check (empty when it is off or found nothing).
     findings: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    # G4: what was fed to the assembler, and every background and prop in its composed form.
+    assembly: AssembleJob | None = None
+    composed: tuple[ComposedAsset, ...] | None = None
+    motion_family: str | None = None  # how the renderer moves the subject
+    voice_tempo: float = 1.0  # the tempo the narration was rendered at
+    drawn_text: tuple[DrawnText, ...] | None = None
+    expected_drawn_text: ExpectedDrawnText | None = None
+    dropped_labels: int = 0
 
 
 __all__ = [
+    "AssetSafetyRecorderPort",
+    "AssetVerdict",
+    "ComposedAsset",
     "AssembleJob",
     "AssemblerPort",
     "NarrationPort",
@@ -217,4 +277,5 @@ __all__ = [
     "VideoPipelineError",
     "VideoSource",
     "VideoValidatorPort",
+    "VoiceTempoPort",
 ]

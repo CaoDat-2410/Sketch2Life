@@ -201,6 +201,9 @@ def test_the_published_document_has_no_dangling_ref_and_a_proper_one_of(
     application: FastAPI,
 ) -> None:
     document = application.openapi()
+    for name in ("ParentStoryRunResponseV1", "TeacherStoryRunResponseV1"):
+        field = document["components"]["schemas"][name]["properties"]["artwork_retake_available"]
+        assert {item["type"] for item in field["anyOf"]} == {"boolean", "null"}
     components = document["components"]["schemas"]
     found: set[str] = set()
     _refs(document, found)

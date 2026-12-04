@@ -49,7 +49,7 @@ UNSUITABLE = ("post", "/v1/story-runs/{run_id}/video-unsuitable")
 COMPLETE = ("post", "/v1/story-runs/{run_id}/complete")
 VOLATILE_KEYS = {"request_id", "correlation_id"}
 STORAGE_WORDS = ("bucket", "object_key", "presigned", "amazonaws", "s3mock", "parent/", "output")
-BODY = {"expected_revision": 6, "generation_id": GEN_ID, "reason_code": "QUALITY_LOW"}
+BODY = {"expected_revision": 6, "generation_id": GEN_ID, "reason_code": "LOW_QUALITY"}
 
 
 class _Db:
@@ -248,9 +248,10 @@ def test_the_published_requests_are_closed_and_name_no_owner_or_storage(
     assert set(unsuitable["required"]) == set(unsuitable["properties"])
     assert unsuitable["additionalProperties"] is False
     assert set(unsuitable["properties"]["reason_code"]["enum"]) == {
-        "QUALITY_LOW",
-        "NOT_MATCHING_STORY",
-        "CONTENT_CONCERN",
+        "SCARY",
+        "WRONG_CONTENT",
+        "DOES_NOT_MATCH_DRAWING",
+        "LOW_QUALITY",
         "OTHER",
     }
     complete = schemas["ParentStoryRunCompleteRequestV1"]
@@ -291,7 +292,7 @@ def test_video_unsuitable_answers_200_with_the_run_back_in_script_review(
                 "run_id": RUN_ID,
                 "expected_revision": 6,
                 "generation_id": GEN_ID,
-                "reason_code": "QUALITY_LOW",
+                "reason_code": "LOW_QUALITY",
                 "idempotency_key": "t1b-key-1",
             },
         )
@@ -442,8 +443,8 @@ def test_an_invalid_key_is_a_400_before_the_run_lookup(
     [
         {},
         {"expected_revision": 6, "generation_id": GEN_ID},
-        {"expected_revision": 6, "reason_code": "QUALITY_LOW"},
-        {"generation_id": GEN_ID, "reason_code": "QUALITY_LOW"},
+        {"expected_revision": 6, "reason_code": "LOW_QUALITY"},
+        {"generation_id": GEN_ID, "reason_code": "LOW_QUALITY"},
         {**BODY, "expected_revision": 0},
         {**BODY, "expected_revision": "6"},
         {**BODY, "generation_id": "not-a-uuid"},

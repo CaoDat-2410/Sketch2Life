@@ -24,20 +24,57 @@ from story_writer.checks import (
     _says,
 )
 from story_writer.fallback import (
+    TEMPLATE_MARKS,
     _fallback_fact,
     _neutral_beat,
     _plot_fallback,
     approved_rows,
+    approved_scene_rows,
     checked_fallback,
     checked_narration,
     log_fallback_usage,
 )
 from story_writer.plan import STORY_KEYS, _make_plot_plan, _Plan
+from story_writer.kinds import motion_family
+from story_writer.planned_length import over_band_scenes, silence_report, story_voice_tempo
 from story_writer.review import _improve_plot
 from story_writer.staging import _assemble, _own_words
 from story_writer.write import _PLOT_FIXES, _read_plot, _write
 
 _LOG = logging.getLogger("video_director")
+
+# What the writer is told when it rewrites scenes: one sentence per fault code its words can fix.
+# The screen (place, props, action, part) is locked in SCENE_SHEET.
+REGENERATION_NOTE = (
+    "Correct every listed fault with new sentences; \"fix\" says what to change in each scene. "
+    "The screen of SCENE_SHEET does not change. "
+    "SENTENCE_COUNT: narration is an array of 2 or 3 strings. "
+    "SENTENCE_FORM: each narration string is exactly one statement that ends with a period or an "
+    "exclamation mark, has no question mark or ellipsis, and has at most 12 tiếng for age band 3-5 "
+    "(15 for 6-8); never join two sentences in one string. "
+    "PICTURE_ACTION: take out the word given in \"fix\"; never sniff (ngửi), lick, sit, touch or hold. "
+    "OBJECT_NOT_IN_SCENE and UNLISTED_THING: a thing in a sentence must be the character, a visible "
+    "part, the place or a prop of that scene; take every other thing out of the sentence. "
+    "PLACE_NOT_IN_SCENE: name only the place of the scene, or say that the character goes to it. "
+    "PLACE_CHANGES_WITHOUT_TEXT: say that the character goes to the new place of the scene. "
+    "TEXT_MOVES_BUT_PLACE_SAME: do not say that the character goes to another place. "
+    "OBSTACLE_NOT_RESOLVED and OBSTACLE_NOT_DECLARED: one sentence of the passing scene names the "
+    "obstacle prop and says with a travel verb of FAMILY_VERBS that the character passes it; name an "
+    "obstacle only in scenes that list it. "
+    "FACT: weave each assigned fact and its exact key terms into an action with the name; "
+    "never use standalone fact lists. "
+    "PICTURE_ENTITY: remove animals absent from the drawing. "
+    "UNLISTED_MOTION_VERB and OUT_OF_FAMILY_ACTION: write only travel or in-place verbs of FAMILY_VERBS. "
+    "GOAL_WITHOUT_TRAVEL_ACTION and TRAVEL_WITH_STATIONARY_ACTION: say a movement only when the action "
+    "of the scene travels. "
+    "UNKNOWN_PART: use only ALLOWED_PART_WORDS. "
+    "REPEAT: replace repeated sentences with new events. "
+    "SUBJECT_NOT_REPEATED: say the drawn subject word beside the call word in this scene. "
+    "Use FIRST_MENTION once, then NAME or the call word; vary the sentence openings. "
+    "Keep the facts and drawing constraints."
+)
+# Rounds in which only the failing scenes are written again.
+REWRITE_ROUNDS = 2
 
 
 _NON_PLOT_REWRITES = 2
@@ -117,7 +154,7 @@ def _direct_plot(plan: _Plan, generate_json: ls.GenerateJson) -> tuple[dict[str,
                     narrations[n] = " ".join(candidate)
                     continue
             row = rows[n] = checked_fallback(plan, n, defaults[n], earlier)
-            line = row["story_1"]
+            line = row["code_built"] = row["story_1"]
             repaired[n] = row
             fallback_reasons[n] = reasons
         narrations[n] = line
@@ -136,7 +173,7 @@ def _direct_plot(plan: _Plan, generate_json: ls.GenerateJson) -> tuple[dict[str,
         else:
             earlier = [sentence for i, row in rows.items() if i != n for sentence in _plot_lines(row)]
             rows[n] = checked_fallback(plan, n, defaults[n], earlier)
-            narrations[n] = rows[n]["story_1"]
+            narrations[n] = rows[n]["code_built"] = rows[n]["story_1"]
             fallback_reasons.setdefault(n, set()).add("NAME")
         rows[n].update(story_1=narrations[n], story_2="", story_3="")
         repaired[n] = rows[n]
@@ -147,6 +184,13 @@ def _direct_plot(plan: _Plan, generate_json: ls.GenerateJson) -> tuple[dict[str,
     if all(n in review and not {"unreviewed", "new_claim", "age_unfit"}.intersection(review[n]) for n in plan.numbers):
         return _improve_plot(plan, rows, review, accepted, generate_json)
     return accepted
+
+
+def _length_note(scenes: Sequence[int]) -> str:
+    if not scenes:
+        return ""
+    listed = ", ".join(map(str, scenes))
+    return f" LENGTH: the video plans too long; shorten the narration of scenes {listed}."
 
 
 def _log_scene(action: str, number: int, problems: Sequence[str]) -> None:
@@ -177,24 +221,44 @@ def generate(
 def generate_reviewed_story(
     data: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], model: ls.GenerateJson,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Write, check, and apply at most one quality edit to the five-scene story."""
+    """Plan the screen, write the five scenes, and repair only the scenes that fail.
+
+    The ladder: code repairs, rewriting the failing scenes (``REWRITE_ROUNDS``), one writing on the
+    default sheet, approved template rows for the scenes that still fail, and last the whole template.
+    """
 
     import json
 
     from story_writer.draft_adapter import (
+        _drop_scene_repeats,
         adapt_draft,
         character_call,
         drop_non_vietnamese,
+        fix_notes,
+        list_things,
         missing_fact_terms,
-        read_draft,
-        review_draft,
+        read_narration,
+        rewrite_scenes,
+        unlisted_things,
+        weave_observed_parts,
         writer_context,
     )
-    from story_writer.checks import normalize_character_mentions
+    from story_writer.checks import normalize_character_mentions, wish_codes
+    from story_writer.scene_sheet import (
+        Sheet,
+        default_sheet,
+        draft_scenes,
+        goal_of,
+        mixed_findings,
+        obstacle_scenes,
+        read_sheet,
+        sheet_context,
+    )
     from story_writer.safety import (
         CHECKER_VERSION,
         _failure_code,
-        assess_story,
+        assess_lines,
+        displayed_lines,
         hard_rule_categories,
     )
 
@@ -206,30 +270,79 @@ def generate_reviewed_story(
     if teacher and plan.data.get("_lesson_mismatch"):
         plan.data = {**plan.data, **{field: data.get(field) for field in ("adult_confirmed_idea", "rewrite_instruction", "adult_rewrite_hint")}}
     context = writer_context(plan, teacher=teacher)
+    tempo = story_voice_tempo(
+        motion_family(plan.subject), plan.block["scene_count"], plan.block["scene_seconds"]
+    )
     faults: Counter[str] = Counter()
     verdict = "UNKNOWN"
     attempt = 0
     fallback_used = internal_fix = False
     fallback_reason: dict[str, Any] | None = None
+    long_scenes: list[int] = []
+    fault_words: dict[int, dict[str, list[str]]] = {}
+    listed: dict[int, tuple[Any, list[tuple[int, int, str]]]] = {}
+    silence: dict[str, object] | None = None
+    sheet_kind: str | None = None
+    sources: dict[str, Any] = {"script_source": None, "scene_sources": None}
+
+    def told(story: tuple[dict[str, Any], dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The story handed back, with its silence measured for the run report."""
+
+        nonlocal silence
+        sources.update({key: story[1].get(key) for key in sources})
+        block = plan.block
+        if block["scene_count"] == 5 and block["scene_seconds"] == 7:  # the voice-fitted video
+            silence = silence_report(
+                motion_family(plan.subject),
+                [scene["narration"] for scene in story[0]["scenes"]], tempo
+            )
+        return story
 
     def check(draft: list[dict[str, Any]]) -> None:
         nonlocal verdict
         initial = [line for scene in draft for line in scene["narration"]]
         if any(hard_rule_categories(line) for line in initial):
-            result = assess_story(initial, model)
+            result = assess_lines(initial, model)
         else:
             drop_non_vietnamese(plan, draft, faults)
             normalize_character_mentions(plan, draft, character_call(plan))
-            result = assess_story([line for scene in draft for line in scene["narration"]], model)
+            _drop_scene_repeats(plan, draft)
+            weave_observed_parts(plan, draft)
+            result = assess_lines([line for scene in draft for line in scene["narration"]], model)
         verdict = result.verdict
         if verdict != "PASS":
             raise ls.LearningStoryError(_failure_code(result))
 
-    def adapt_and_log(draft: list[dict[str, Any]], phase: str) -> tuple[dict[int, dict[str, Any]], Counter[str]]:
+    def adapt_and_log(
+        draft: list[dict[str, Any]], phase: str,
+    ) -> tuple[dict[int, dict[str, Any]], Counter[str], dict[int, Counter[str]]]:
         nonlocal attempt
         attempt += 1
         findings: dict[str, Counter[str]] = {}
-        rows, remaining = adapt_draft(plan, draft, findings)
+        failing: dict[int, Counter[str]] = {}
+        fault_words.clear()
+        rows, remaining = adapt_draft(plan, draft, findings, failing, fault_words)
+        narrations = [" ".join(_plot_lines(row)) for row in rows.values()]
+        for kind, scenes in obstacle_scenes(
+            plan, [scene["narration"] for scene in draft], [scene["props"] for scene in draft],
+            [scene["action"] for scene in draft],
+        ):
+            for n in scenes:
+                failing[n][kind] += 1
+        if not ls.subject_repeated(narrations, subject=plan.subject, character_name=plan.name):
+            remaining["SUBJECT_NOT_REPEATED"] += 1
+            names = ls._subject_names(plan.subject)
+            lacking = [
+                n for n, line in enumerate(narrations, 1)
+                if n > 1 and not any(_says(line, name) for name in names)
+            ]
+            for n in lacking[:2] or [len(narrations)]:
+                failing[n]["SUBJECT_NOT_REPEATED"] += 1
+        long_scenes[:] = over_band_scenes(narrations, plan.block["scene_seconds"], tempo)
+        if long_scenes:
+            remaining["LENGTH"] += 1
+            for n in long_scenes:
+                failing[n]["LENGTH"] += 1
         # Exclude every input token, including partial names and feature text.
         def input_strings(value: Any) -> list[str]:
             if isinstance(value, str):
@@ -267,68 +380,135 @@ def generate_reviewed_story(
                 "fault_counts": dict(remaining),
                 "hidden": dict(hidden), "from_input": dict(from_input),
             }, ensure_ascii=False, sort_keys=True))
-        return rows, remaining
+        return rows, remaining, failing
+
+    def inspect(
+        sheet: Sheet, draft: list[dict[str, Any]], phase: str,
+    ) -> tuple[dict[int, dict[str, Any]], dict[int, Counter[str]]]:
+        """The checked rows and the faults of every scene that fails."""
+
+        check(draft)
+        rows, remaining, failing = adapt_and_log(draft, phase)
+        # Only the scenes whose sentences changed are read again: the things of the same
+        # sentences on the same sheet are the ones already listed.
+        said = {n: (id(sheet), tuple(scene["narration"])) for n, scene in enumerate(draft, 1)}
+        changed = [n for n in said if listed.get(n, (None, ()))[0] != said[n]]
+        if changed:
+            found = list_things(draft, f"{context}\n{sheet_context(sheet)}", model, changed)
+            if found is None:
+                faults.update(remaining)
+                faults["LISTER_UNREADABLE"] += 1
+                raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
+            for n in changed:
+                listed[n] = (said[n], [thing for thing in found if thing[0] == n])
+        things = [thing for n in sorted(listed) for thing in listed[n][1]]
+        props =[scene["props"] for scene in draft]
+        wished = wish_codes(
+            plan, draft[0]["narration"], goal_of(props, [scene["action"] for scene in draft]),
+        )
+        for (n, code), count in unlisted_things(things, rows, wished).items():
+            remaining[code] += count
+            failing[n][code] += count
+        faults.update(remaining)
+        bad = {n: found for n, found in failing.items() if found}
+        if remaining and not bad:
+            bad = {n: Counter(remaining) for n in rows}
+        return rows, bad
+
+    def rewrite_context(sheet: Sheet, draft: list[dict[str, Any]], bad: Mapping[int, Counter[str]]) -> str:
+        locked = [{"scene": n, "narration": scene["narration"]}
+                  for n, scene in enumerate(draft, 1) if n not in bad]
+        failed = [{"scene": n, "faults": dict(bad[n]), "previous": draft[n - 1]["narration"],
+                   "fix": fix_notes(plan, sheet.rows, n, bad[n], fault_words.get(n, {}))}
+                  for n in sorted(bad)]
+        return (
+            f"{context}\n{sheet_context(sheet)}\n"
+            f"LOCKED_SCENES: {json.dumps(locked, ensure_ascii=False)}\n"
+            f"REWRITE_SCENES: {json.dumps(failed, ensure_ascii=False, sort_keys=True)}\n"
+            f"{missing_fact_terms(plan, draft)}\n"
+            f"{REGENERATION_NOTE}{_length_note([n for n in long_scenes if n in bad])}"
+        )
+
+    def assembled(rows: Mapping[int, Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        return _assemble(
+            plan, f"Chuyến đi của {plan.name or plan.subject}", rows, {}, set(),
+            [" ".join(_plot_lines(row)) for row in rows.values()], character_name=plan.name,
+        )
+
+    def check_shown(candidate: tuple[dict[str, Any], dict[str, Any]]) -> None:
+        """Every line the user can see is classified, facts and titles too."""
+
+        nonlocal verdict
+        result = assess_lines(displayed_lines(candidate), model)
+        verdict = result.verdict
+        if verdict != "PASS":
+            raise ls.LearningStoryError(_failure_code(result)) from None
+
+    def substituted(
+        sheet: Sheet, rows: Mapping[int, Mapping[str, Any]], bad: Mapping[int, Counter[str]],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The failing scenes take the approved row of their beat; the result is checked whole."""
+
+        nonlocal verdict, fallback_used, fallback_reason
+        template = approved_scene_rows(plan) if sheet.default and plan.name else None
+        if template is None:
+            raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
+        if set(bad) & set(sheet.idea_scenes):
+            # A template row tells the template's goal, not the one the adult asked for: beside
+            # model scenes about the asked goal it makes no story, so the whole template is told.
+            bad = {n: bad.get(n, Counter()) for n in plan.numbers}
+        mixed = {n: template[n] if n in bad else rows[n] for n in plan.numbers}
+        if len(bad) < len(plan.numbers) and (found := mixed_findings(plan, mixed)):
+            faults.update(f"MIXED_{kind}" for kind in found)
+            raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
+        candidate = assembled(mixed)
+        # The text as assembled is classified again: no earlier answer covers it.
+        check_shown(candidate)
+        _LOG.warning("story_scenes_substituted scenes=%s", ",".join(map(str, sorted(bad))))
+        if len(bad) == len(plan.numbers):
+            fallback_used = True
+            fallback_reason = _reason("LEARNING_SCRIPT_INVALID")
+        return candidate
+
+    def _reason(code: str) -> dict[str, Any]:
+        return {"code": code, "faults": dict(sorted(
+            ((kind, count) for kind, count in faults.items() if count),
+            key=lambda item: (-item[1], item[0]),
+        )[:5])}
 
     try:
         try:
-            draft = read_draft(plan, context, model)
-            check(draft)
-            rows, remaining = adapt_and_log(draft, "draft")
-            faults.update(remaining)
-            review = review_draft(draft, f"{context}\n{missing_fact_terms(plan, draft)}", model, remaining)
-            if review == "fix":
+            sheet = read_sheet(plan, context, model)
+            sheet_kind = "DEFAULT" if sheet.default else "MODEL"
+            draft = draft_scenes(sheet, read_narration(plan, f"{context}\n{sheet_context(sheet)}", model))
+            rows, bad = inspect(sheet, draft, "draft")
+            for _ in range(REWRITE_ROUNDS):
+                if not bad:
+                    break
+                redone = rewrite_scenes(plan, rewrite_context(sheet, draft, bad), sorted(bad), model)
+                for n, lines in redone.items():
+                    draft[n - 1]["narration"] = lines
                 internal_fix = True
-                check(draft)
-                rows, remaining = adapt_and_log(draft, "fix")
-                faults.update(remaining)
-            if remaining and review != "fallback":
-                feedback = json.dumps(dict(remaining), ensure_ascii=False, sort_keys=True)
-                previous = json.dumps(draft, ensure_ascii=False)
-                draft = read_draft(plan, f"{context}\nVALIDATOR_FAULTS: {feedback}\n"
-                                   f"{missing_fact_terms(plan, draft)}\nPREVIOUS_DRAFT: {previous}\n"
-                                   "Regenerate all scenes to correct every listed fault. "
-                                   "UNKNOWN_PART: use ALLOWED_PARTS or null. "
-                                   "PICTURE_ACTION: never sniff (ngửi), lick, sit, touch or hold. "
-                                   "OBJECT_NOT_IN_SCENE: do not invent a house; use only objects shown in place or props. "
-                                   "FACT: weave each assigned fact and its exact key terms into an action with the name; "
-                                   "never use standalone fact lists. "
-                                   "BACKGROUND: use an English place of 8-20 words, for example "
-                                   "A sunny garden with a path and green grass. "
-                                   "PICTURE_ENTITY: remove animals absent from the drawing. "
-                                   "OUT_OF_FAMILY_ACTION: use ALLOWED_ACTIONS. "
-                                   "UNLISTED_MOTION_VERB: write only travel or in-place verbs from ENGINE_VERBS (for example đi bộ, đi tới, đi qua, chạy, dừng lại). "
-                                   "GOAL_WITHOUT_TRAVEL_ACTION: a scene that says the character goes to a place needs a travelling action (enter, cross, leave, go_to). "
-                                   "TRAVEL_WITH_STATIONARY_ACTION: a travel verb needs a character that can travel and an action other than wave. "
-                                   "UNKNOWN_PART words: use only ALLOWED_PART_WORDS. "
-                                   "GOAL_PROP_BEFORE_REACHED: do not name or draw the goal object in place or props before the scene that goes to it. "
-                                   "REPEAT: replace repeated sentences with new events. "
-                                   "Use FIRST_MENTION once, then NAME alone. "
-                                   "Keep the facts and drawing constraints.", model)
+                rows, bad = inspect(sheet, draft, "regeneration")
+            if bad and not sheet.default:
+                sheet = default_sheet(plan)
+                sheet_kind = "DEFAULT"
+                again = f"{context}\n{sheet_context(sheet)}{_length_note(long_scenes)}"
+                draft = draft_scenes(sheet, read_narration(plan, again, model))
                 internal_fix = True
-                check(draft)
-                rows, remaining = adapt_and_log(draft, "regeneration")
-                faults.update(remaining)
-                review = review_draft(draft, f"{context}\n{missing_fact_terms(plan, draft)}", model, remaining)
-                if review == "fix":
-                    check(draft)
-                    rows, remaining = adapt_and_log(draft, "fix")
-                    faults.update(remaining)
-            if review == "fallback" or remaining:
-                raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
-            narration = [" ".join(_plot_lines(row)) for row in rows.values()]
-            return _assemble(
-                plan, f"Chuyến đi của {plan.name or plan.subject}", rows, {}, set(), narration,
-                character_name="",
-            )
+                rows, bad = inspect(sheet, draft, "default_sheet")
+            if bad:
+                internal_fix = True
+                return told(substituted(sheet, rows, bad))
+            story = assembled(rows)
+            check_shown(story)
+            return told(story)
         except ls.LearningStoryError as original:
             fallback_used = True
             code = str(original)
             if not re.fullmatch(r"LEARNING_[A-Z_]+", code):
                 code = "LEARNING_UNCLASSIFIED_ERROR"
-            fallback_reason = {"code": code, "faults": dict(sorted(
-                ((kind, count) for kind, count in faults.items() if count),
-                key=lambda item: (-item[1], item[0]),
-            )[:5])}
+            fallback_reason = _reason(code)
             try:
                 candidate = safety_fallback(data, facts=facts)
             except ls.LearningStoryError as fallback_error:
@@ -339,17 +519,15 @@ def generate_reviewed_story(
                 if str(original) in {"LEARNING_UNSAFE", "LEARNING_SAFETY_UNKNOWN"}:
                     raise original from None
                 raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID") from None
-            result = assess_story([scene["narration"] for scene in candidate[0]["scenes"]], model)
-            verdict = result.verdict
-            if verdict != "PASS":
-                raise ls.LearningStoryError(_failure_code(result)) from None
-            return candidate
+            check_shown(candidate)
+            return told(candidate)
     finally:
         _LOG.warning("story_run_report %s", json.dumps({
             "fallback_used": int(fallback_used), "fallback_reason": fallback_reason,
             "internal_fix_done": int(internal_fix),
-            "safety_result": verdict, "checker_version": CHECKER_VERSION,
+            "safety_result": verdict, "checker_version": CHECKER_VERSION, "silence": silence,
             "faults": {code: count for code, count in faults.items() if count},
+            "sheet": sheet_kind, **sources,
             "warnings": {"LESSON_NOT_FOLLOWED": 1} if lesson_skipped else {},
         }, sort_keys=True))
 
@@ -370,7 +548,7 @@ def safety_fallback(
         from story_lint import NAMES
 
         plan.name = NAMES[0]
-    rows = approved_rows(plan)
+    rows = {n: {**row, **TEMPLATE_MARKS} for n, row in approved_rows(plan).items()}
     narrations = [" ".join(_plot_lines(rows[number])) for number in plan.numbers]
     return _assemble(
         plan, f"Chuyến đi của {plan.name}", rows, {}, set(), narrations, character_name=plan.name,

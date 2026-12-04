@@ -18,6 +18,7 @@ from sketch2life.application.ports.parent_story_inputs import (
     DrawingAnalysisOutcomeUnknown,
     DrawingAnalysisRequest,
     DrawingAnalysisResult,
+    drawing_check_evidence,
 )
 from sketch2life.domain.drawing_input_safety import (
     CHECKER_VERSION,
@@ -89,7 +90,7 @@ class ModalDrawingAnalyzer:
         except Exception as exc:  # noqa: BLE001 - client setup faults are recoverable
             self._raise_failure(DRAWING_ANALYSIS_UNAVAILABLE, type(exc).__name__)
 
-        return self._map_answer(worker_result)
+        return self._map_answer(worker_result, request, prepared.drawing_png)
 
     def discard_refused_drawing(self, request: DrawingAnalysisRequest) -> None:
         discard_drawing_objects(
@@ -158,7 +159,15 @@ class ModalDrawingAnalyzer:
             self._raise_failure(DRAWING_ANALYSIS_FAILED)
         return source_bytes
 
-    def _map_answer(self, worker_result: Any) -> DrawingAnalysisResult:
+    def _map_answer(
+        self, worker_result: Any, request: DrawingAnalysisRequest, model_input_png: bytes
+    ) -> DrawingAnalysisResult:
+        def evidence(verdict: str, reason: str) -> Any:
+            return drawing_check_evidence(
+                upload_sha256=request.derived_sha256, model_input_png=model_input_png,
+                verdict=verdict, reason_code=reason, checker_version=CHECKER_VERSION,
+            )
+
         try:
             output = worker_result.output
         except Exception as exc:  # noqa: BLE001 - malformed client answers are recoverable
@@ -174,9 +183,11 @@ class ModalDrawingAnalyzer:
         # G1: before the subject and feature checks, so a refused picture reports why.
         verdict = check_drawing_input(candidate)
         if verdict.malformed:
-            self._raise_failure(DRAWING_ANALYSIS_FAILED)
+            self._raise_failure(
+                DRAWING_ANALYSIS_FAILED, evidence=evidence("UNKNOWN", "DRAWING_CHECK_MALFORMED")
+            )
         if verdict.code is not None:
-            self._raise_failure(verdict.code)
+            self._raise_failure(verdict.code, evidence=evidence("UNSAFE", verdict.code))
         if verdict.text_unreadable:
             _LOGGER.info(
                 "parent_drawing_input_checked",
@@ -211,15 +222,20 @@ class ModalDrawingAnalyzer:
             confidence=float(confidence),
             child_count=1,
             safety_checker_version=CHECKER_VERSION,
+            check_evidence=evidence(
+                "PASS", TEXT_UNREADABLE if verdict.text_unreadable else "PASS"
+            ),
         )
 
     @staticmethod
-    def _raise_failure(code: str, exception_type: str | None = None) -> NoReturn:
+    def _raise_failure(
+        code: str, exception_type: str | None = None, evidence: Any = None
+    ) -> NoReturn:
         fields: dict[str, str] = {"error_code": code}
         if exception_type is not None:
             fields["exception_type"] = exception_type
         _LOGGER.warning("parent_drawing_analysis_failed", **fields)
-        raise DrawingAnalysisFailure(code) from None
+        raise DrawingAnalysisFailure(code, evidence) from None
 
 
 __all__ = ["ModalDrawingAnalyzer"]

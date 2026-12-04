@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -42,7 +43,7 @@ class SafetyReceipt:
     created_at: datetime
 
     def __post_init__(self) -> None:
-        if self.gate not in {"G0", "G1", "G2", "G3"}:
+        if self.gate not in {"G0", "G1", "G2", "G3", "G4"}:
             raise ValueError("invalid safety gate")
         if not isinstance(self.subject_sha256, str) or not re.fullmatch(
             r"[0-9a-f]{64}", self.subject_sha256
@@ -62,3 +63,43 @@ class SafetyReceipt:
         object.__setattr__(self, "verdict", SafetyVerdict(self.verdict))
         if not isinstance(self.created_at, datetime) or self.created_at.utcoffset() != timedelta(0):
             raise ValueError("created_at must be timezone-aware UTC")
+
+
+# Picture checks (G3 backgrounds and props, G4 frames): one check and one re-check of the same
+# bytes in a run.
+PICTURE_CHECKS_PER_SUBJECT = 2
+
+
+@dataclass(frozen=True, slots=True)
+class PictureDecision:
+    """``verdict`` is ``None`` while the bytes are undecided; ``checks_left`` is how often the
+    model may still be asked about them in this run."""
+
+    verdict: SafetyVerdict | None
+    checks_left: int = 0
+
+
+def picture_decision(
+    receipts: Sequence[SafetyReceipt], revoked_checkers: Collection[str] = ()
+) -> PictureDecision:
+    """UNSAFE stays for the whole run. One UNKNOWN may be replaced by the one re-check; a second
+    UNKNOWN stays. Nothing replaces UNSAFE and no bytes are asked about until they pass.
+
+    A PASS or UNKNOWN of a revoked checker version is not counted: the check it forces to be made
+    again has its own re-check. An UNSAFE answer stays even when its checker is revoked.
+    """
+
+    if any(item.verdict == SafetyVerdict.UNSAFE for item in receipts):
+        return PictureDecision(SafetyVerdict.UNSAFE)
+    receipts = [item for item in receipts if item.checker_version not in revoked_checkers]
+    unknown = [item for item in receipts if item.verdict == SafetyVerdict.UNKNOWN]
+    if len(unknown) >= PICTURE_CHECKS_PER_SUBJECT:
+        return PictureDecision(SafetyVerdict.UNKNOWN)
+    passed = any(
+        item.verdict == SafetyVerdict.PASS
+        and all(item.created_at >= other.created_at for other in unknown)
+        for item in receipts
+    )
+    if passed:
+        return PictureDecision(SafetyVerdict.PASS)
+    return PictureDecision(None, PICTURE_CHECKS_PER_SUBJECT - len(unknown))

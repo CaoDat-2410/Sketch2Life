@@ -107,6 +107,32 @@ def _teacher_run(**changes: Any) -> dict[str, Any]:
     return run
 
 
+def test_teacher_run_access_follows_transferred_owner() -> None:
+    run = _teacher_run(active_owner_teacher_id="account-2", owner_epoch=1)
+    for account, allowed in (("account-1", False), ("account-2", True)):
+        actor = RunActor(RunActorKind.TEACHER, account)
+        access = _Access(TeacherRunAccess("class-a", "active"))
+        repository = SqlStoryVideoRepository(_Session(run), actor, access)  # type: ignore[arg-type]
+        if allowed:
+            assert repository._owned_run(PRINCIPAL, RUN_ID)[0] == run
+            assert len(access.calls) == 1
+        else:
+            with pytest.raises(ParentStoryRunError) as refused:
+                repository._owned_run(PRINCIPAL, RUN_ID)
+            assert (refused.value.status_code, refused.value.code) == (404, "RESOURCE_NOT_FOUND")
+
+
+def test_parent_run_lookup_scopes_each_parent_and_unknown_run() -> None:
+    for subject in ("parent-1", "parent-2"):
+        principal = VerifiedPrincipal(subject, "issuer-1", frozenset())
+        session = _Session(None)
+        repository = SqlStoryVideoRepository(session)  # type: ignore[arg-type]
+        with pytest.raises(ParentStoryRunError) as refused:
+            repository._owned_run(principal, RUN_ID)
+        assert (refused.value.status_code, refused.value.code) == (404, "RESOURCE_NOT_FOUND")
+        assert parent_scope_ref(principal) in _sql(session.statements[0])
+
+
 # ------------------------------------------------------------------------------ the helper (D1)
 def test_a_parent_actor_builds_the_video_repository_exactly_as_before() -> None:
     repository = story_video_repository(_Session(), PARENT)  # type: ignore[arg-type]

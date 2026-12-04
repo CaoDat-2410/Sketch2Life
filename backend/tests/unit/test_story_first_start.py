@@ -44,6 +44,17 @@ from sketch2life.infrastructure.story_inputs.story_generation import (
     STORY_REWRITE_PROMPT_VERSION,
 )
 
+
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(story_first_start, "SqlSafetyReceiptRepository", lambda _session: store)
+
+
 RUN_ID = "11111111-1111-4111-8111-111111111111"
 PRINCIPAL = VerifiedPrincipal("parent-1", "issuer-1", frozenset())
 NOW = datetime(2026, 11, 22, 10, tzinfo=UTC)
@@ -202,6 +213,9 @@ class _Session:
 
     def scalar(self, _statement: Any) -> Any:
         return "story-revision" if self.has_revision else None
+
+    def commit(self) -> None:
+        pass
 
     def rollback(self) -> None:
         self.rolled_back = True

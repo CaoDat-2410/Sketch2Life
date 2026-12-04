@@ -1,5 +1,6 @@
 from PIL import Image
 
+from sketch2life.application.video_pipeline.caption_plan import Cue
 from sketch2life.infrastructure.story_video.typography import story_font
 from test_layer_renderer import LEGS, _art, _event, _scene
 from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer
@@ -7,7 +8,10 @@ from sketch2life.infrastructure.story_video.layers.renderer import LayerRenderer
 
 def test_subtitle_image_has_bold_text_and_compact_rounded_backing():
     from sketch2life.infrastructure.story_video.ffmpeg_assembler import _subtitle_image
-    image = _subtitle_image("Trên đường, chó Héo dừng lại khi mưa rơi.", story_font())
+    records = []
+    cue = Cue(0, 1000, "Trên đường, chó Héo dừng lại khi mưa rơi.", "narration")
+    image = _subtitle_image(cue, story_font(), 0, records)
+    assert [record.kind for record in records] == ["caption"] * len(records) and records
     assert image.mode == "RGBA" and image.width < 900 and image.height < 110
     assert image.getpixel((0, 0))[3] == 0
     assert 135 <= image.getpixel((image.width // 2, 4))[3] <= 145

@@ -21,6 +21,16 @@ from sketch2life.infrastructure.persistence.parent_story_repository import (
 from sketch2life.infrastructure.story_run_lite import tables as story_tables
 
 
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(parent_story_repository, "SqlSafetyReceiptRepository", lambda _session: store)
+
+
 class _MappingsResult:
     def __init__(self, rows: list[dict[str, Any]], *, rowcount: int = 1) -> None:
         self._rows = rows
@@ -316,6 +326,7 @@ def test_completing_recovery_keeps_failed_first_revision_immutable(
     )
 
     repository.complete_story_revision(
+        safety_checker="story_safety_v2",
         reservation=reservation,
         principal=principal,
         story={

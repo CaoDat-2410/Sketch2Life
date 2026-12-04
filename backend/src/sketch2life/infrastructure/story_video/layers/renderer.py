@@ -17,15 +17,30 @@ from typing import Final
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from sketch2life.application.video_pipeline.ports import VideoPipelineError
+from sketch2life.domain.drawn_part_words import PART_WORDS
+from sketch2life.domain.drawn_text_check import (
+    DrawnText,
+    ExpectedDrawnText,
+    select_drawn_part_label,
+)
 from sketch2life.domain.layer_moves import SETS_OFF, move_at
 from sketch2life.domain.layer_places import grounded
-from sketch2life.domain.layer_rig import Walk, concept_of_part, plan_crossing, plan_walk
+from sketch2life.domain.layer_rig import (
+    STEP_SECONDS,
+    SWING,
+    Walk,
+    concept_of_part,
+    plan_crossing,
+    plan_walk,
+)
 from sketch2life.domain.layer_scene import INVITATION_TEXT, Box, Event, LayerScene, stacked
 from sketch2life.infrastructure.story_video.layers.art import SubjectArt
 from sketch2life.infrastructure.story_video.layers.backdrop import Backdrop
 from sketch2life.infrastructure.story_video.layers.bend import (
+    BIRD_WALK,
     BODY_WAVE,
     TAIL_SECONDS,
+    WALKING_RIGS,
     WING_SECONDS,
     Bend,
     BendingRig,
@@ -55,6 +70,7 @@ _LEG_FADE_MS: Final = 250
 _BADGE_FLOOR: Final = 0.862
 _SETTLE_MS: Final = 750
 _STAGE_STEP_SECONDS: Final = 0.75  # shorter steps in time keep a small subject moving visibly
+_BIRD_STEP_SECONDS: Final = 0.60
 _STAGE_BOB: Final = 24
 _WALK_BOB: Final = 2.5
 _SAFE: Final = 0.05  # the subject keeps this share of the frame clear at every edge
@@ -131,6 +147,8 @@ class RenderReport:
     zoom: float = 1.0  # the nearest the camera came
     cut_by_camera: int = 0  # frames where moving in left part of the subject outside
     texts: set[str] = field(default_factory=set)
+    drawn_text: list[DrawnText] = field(default_factory=list)
+    dropped_labels: set[Event] = field(default_factory=set)
     label_spots: list[int] = field(default_factory=list)  # which place each drawn label took
     motion_scale: float = 1.0  # below 1: movement was made smaller to keep the subject in the frame
     rig: str = "NO_FAMILY"  # "ok" when parts move on their own, else why they stay still
@@ -253,7 +271,7 @@ class LayerRenderer:
         self._part_fonts = {self._font.size: self._font}
         self._part_boxes = parts or {}
         self._facing = facing
-        self._bird = bird
+        self._bird = bird and family != BIRD_WALK
         self._family = family
         self._part_angle = 0.0
         self._face_points: dict[str, tuple[float, float]] = {}
@@ -270,10 +288,10 @@ class LayerRenderer:
             self._rig, self._rig_status = build_bending_rig(
                 self._subject, family, masks, art.paper, facing, bird=bird
             )
-        self._perch_angle = self._perching_angle() if bird else 0.0
+        self._perch_angle = self._perching_angle() if self._bird else 0.0
         self._sprung = (0.0, 0.0)  # a vehicle's body on its springs: lift, pitch
         self._rest_sole: int | None = None
-        if isinstance(self._rig, BendingRig) and self._rig.family == "legs":
+        if isinstance(self._rig, BendingRig) and self._rig.family in WALKING_RIGS:
             bounds = self._rig.walking(None, 0).getbbox()
             if bounds is not None:
                 self._rest_sole = bounds[3]
@@ -292,6 +310,11 @@ class LayerRenderer:
         self._entry: _Crossing | None = None
         self._exit: _Crossing | None = None
         self._start_seconds = 0.0
+        self.text_scene = 0
+        self.expected_drawn_text: ExpectedDrawnText | None = None
+        self._text_ms = 0.0
+        self._label_event: Event | None = None
+        self._selected_labels: dict[str, str | None] = {}
         self._feet_now = 0.0  # the ground under the subject in the last pose
         self.report = RenderReport(rig=self._rig_status)
 
@@ -378,7 +401,7 @@ class LayerRenderer:
         stage_action = None if setting is None else setting.stage.action
         rise = 0.0
         if limit and walking is not None and isinstance(rig, BendingRig):
-            rise = _WALK_BOB * self.size[1] / 720 * walking[0].rise(walking[1])
+            rise = self._walk_rise(rig, *walking)
             # The planted legs extend by this amount. Ground alignment then lifts the torso.
             dy = 0.0 if self._on_ground else -rise
         planted = self._on_ground and (scene.motion == "travel" or stage_action == "stay")
@@ -425,14 +448,15 @@ class LayerRenderer:
                 (self._action_time(scene, ms) / max(self._last_ms(scene), 1) - .32) / .13
             )
         settling = (planted and stage_action == "stay" and self._family != "static"
-                    and (rig is None or rig.family == "legs"))
+                    and (rig is None or rig.family in WALKING_RIGS))
         if settling and isinstance(rig, BendingRig) and any(
             piece.kind == "tail" for piece in rig.pieces
         ):
             layer = rig.wagging(seconds, 0.8 * envelope, bent=bent)
         else:
             layer = self._parts(
-                walking if limit else None, strength, seconds, rolled, rise, envelope, bent,
+                walking if limit else None, strength, seconds, rolled, rise,
+                limit if stage_action == "wag" else envelope, bent, centre_x=centre_x,
             )
             if settling:
                 lean = 9 * unit * (1 - held) * envelope * math.sin(2 * math.pi * seconds / 2.2)
@@ -560,7 +584,7 @@ class LayerRenderer:
             across = 0.0 if self._setting else direction * 200 * unit * _ease(seconds / 3.2)
             return across * amount, 0.0, 0.0
         if motion == "travel" and self._setting is None and (
-            self._rig is None or self._rig.family != "legs"
+            self._rig is None or self._rig.family not in WALKING_RIGS
         ):
             return (
                 120 * unit * amount * math.sin(2 * math.pi * seconds / 6),
@@ -729,7 +753,10 @@ class LayerRenderer:
         span = end_x - start_x
         share = min(max((x - start_x) / span, 0.0), 1.0) if abs(span) > 1e-6 else 0.0
         half_width = self._subject.width / (2 * self.size[0])
-        margin = half_width + 0.05
+        margin = half_width + _SAFE
+        rig = self._rig
+        if isinstance(rig, BendingRig) and rig.short_legged_bird and scene.motion == "travel":
+            margin += rig.waddle_side_room / self.size[0]
         first = min(max(start_x, margin), 1 - margin)
         last = min(max(end_x, margin), 1 - margin)
         first, last = self._beside_things(scene, first, last, start_base)
@@ -759,7 +786,9 @@ class LayerRenderer:
         walls: list[tuple[float, float]] = []  # where the middle of the subject cannot be
         for thing in setting.things:
             bounds = thing.picture.getchannel("A").getbbox()
-            if bounds is None or thing.name == touched or thing.anchored:
+            if (bounds is None or thing.name == touched or thing.anchored
+                    or thing.name in ("puddle", "fallen_leaves", "dry_branch")
+                    or (thing.name == "seaweed" and setting.stage.action == "go_to")):
                 continue
             top, bottom = thing.corner[1] + bounds[1], thing.corner[1] + bounds[3]
             if bottom <= head or top >= feet:
@@ -862,12 +891,40 @@ class LayerRenderer:
         self._after = set_off / scene.duration_ms
         return scene
 
+    def _walk_rise(self, rig: BendingRig, walk: Walk, seconds: float) -> float:
+        height = _WALK_BOB * self.size[1] / 720
+        if rig.family == BIRD_WALK:
+            height = min(height, 0.05 * rig.leg_length)
+            if rig.short_legged_bird:
+                height = min(6.0 * self.size[1] / 360, 0.30 * rig.leg_length)
+        return height * walk.rise(seconds)
+
+    def _bird_crossing_walk(
+        self, rig: Rig | BendingRig, distance: float, seconds: float,
+    ) -> Walk | None:
+        """Fit a fixed crossing only when both feet can plant at the rendered speed."""
+
+        if distance <= 0 or seconds <= 0:
+            return None
+        walk = plan_crossing(
+            distance=distance, duration=seconds, legs=2, leg_length=rig.leg_length,
+        )
+        reach = math.tan(SWING) * rig.leg_length
+        for steps in walk.steps:
+            for step in steps:
+                if step.end > step.start and (step.lands - step.lifts) * self.fps < 1:
+                    return None
+                if max(abs(step.start - walk.body(step.lifts)),
+                       abs(step.end - walk.body(step.lands))) > reach:
+                    return None
+        return walk
+
     def _plan_stage_walk(self, scene: LayerScene) -> list[tuple[float, float, Walk]]:
         """Steps for the part of the scene in which a subject with legs goes across."""
 
         rig = self._rig
         setting = self._setting
-        if rig is None or rig.family != "legs" or setting is None:
+        if rig is None or rig.family not in WALKING_RIGS or setting is None:
             return []
         first, ground = self._route(scene, 0)
         end, level = self._route(scene, self._last_ms(scene))
@@ -885,8 +942,19 @@ class LayerRenderer:
             stop = min(stop, max(3_600, 0.78 * last))
         walk = plan_walk(
             distance=distance, duration=(stop - start) / 1000,
-            legs=rig.leg_count, leg_length=rig.leg_length, step_seconds=_STAGE_STEP_SECONDS,
+            legs=rig.leg_count, leg_length=rig.leg_length,
+            step_seconds=_BIRD_STEP_SECONDS if rig.family == BIRD_WALK else _STAGE_STEP_SECONDS,
         )
+        if rig.family == BIRD_WALK:
+            return [] if walk is None else [(start, 0.0, walk)]
+        obstacle = any(thing.name in ("puddle", "fallen_leaves", "dry_branch", "seaweed")
+                       for thing in setting.things)
+        if (obstacle and (walk is None or walk.distance < distance - 1)
+                and distance >= 2 and rig.leg_length > 0):
+            walk = plan_crossing(
+                distance=distance, duration=(stop - start) / 1000,
+                legs=rig.leg_count, leg_length=rig.leg_length,
+            )
         return [] if walk is None else [(start, 0.0, walk)]
 
     def _plan_spoken_walks(self, distance: float) -> list[tuple[float, float, Walk]]:
@@ -907,7 +975,15 @@ class LayerRenderer:
                 distance=way, duration=seconds, legs=rig.leg_count, leg_length=rig.leg_length,
                 step_seconds=PACES[pace][1],
             )
-            if (walk is None or walk.distance < way - 1) and way >= 2 and rig.leg_length > 0:
+            if rig.family == BIRD_WALK:
+                fixed = self._bird_crossing_walk(rig, way, seconds)
+                if fixed is not None:
+                    walk = fixed
+                elif walk is None:
+                    walk = self._bird_crossing_walk(
+                        rig, min(way, rig.leg_length * seconds * .6), seconds,
+                    )
+            elif (walk is None or walk.distance < way - 1) and way >= 2 and rig.leg_length > 0:
                 walk = plan_crossing(
                     distance=way, duration=seconds, legs=rig.leg_count,
                     leg_length=rig.leg_length,
@@ -926,15 +1002,19 @@ class LayerRenderer:
         rise: float,
         envelope: float,
         bent: list[tuple[Bend, Source]] | None,
+        *,
+        centre_x: float = 0.0,
     ) -> Image.Image:
         """The subject with its moving parts as they are at this instant."""
 
         rig = self._rig
         if rig is None:
             return self._subject
-        if rig.family == "legs":
+        if rig.family in WALKING_RIGS:
             if isinstance(rig, BendingRig):
-                if not walking and self._setting is not None and self._setting.stage.action == "wag":
+                if (
+                    not walking and self._setting is not None and self._setting.stage.action == "wag"
+                ):
                     return rig.wagging(seconds, envelope, bent=bent)
                 if walking:
                     walk, step_seconds = walking
@@ -943,7 +1023,7 @@ class LayerRenderer:
                     wag = 0.65 * starting + 0.25 * stopping
                     return rig.walking(
                         walk, step_seconds, rise=rise, tail_seconds=seconds,
-                        tail_amount=wag * envelope, bent=bent,
+                        tail_amount=wag * envelope, bent=bent, centre_x=centre_x,
                     )
             return rig.walking(*(walking or (None, 0.0)))
         if rig.family == "wheels":
@@ -968,7 +1048,7 @@ class LayerRenderer:
         """A walk for each movement over the ground, as far as there is room ahead."""
 
         rig = self._rig
-        if rig is None or rig.family != "legs":
+        if rig is None or rig.family not in WALKING_RIGS:
             return []
         left = self._home[0]
         room = left if rig.facing == "left" else self.size[0] - left - self._subject.width
@@ -983,6 +1063,7 @@ class LayerRenderer:
                 duration=(event.end_ms - event.start_ms) / 1000,
                 legs=rig.leg_count,
                 leg_length=rig.leg_length,
+                step_seconds=_BIRD_STEP_SECONDS if rig.family == BIRD_WALK else STEP_SECONDS,
             )
             if walk is not None:
                 walks.append((event.start_ms, walked, walk))
@@ -1174,6 +1255,8 @@ class LayerRenderer:
             distance=abs(last - first), duration=(end - start) / 1000,
             legs=rig.leg_count, leg_length=rig.leg_length,
         )
+        if rig is not None and rig.family == BIRD_WALK:
+            walk = self._bird_crossing_walk(rig, abs(last - first), (end - start) / 1000)
         return _Crossing(start, end, first, last, self._feet_now, walk)
 
     def _crossing_pose(
@@ -1184,20 +1267,28 @@ class LayerRenderer:
         share = _ease((ms - crossing.start) / (crossing.end - crossing.start))
         distance = crossing.target - crossing.x
         dx = distance * share if walk is None else math.copysign(walk.body(elapsed), distance)
+        centre_x = crossing.x + dx
+        rig = self._rig
+        rise, planted_sole = 0.0, None
+        if walk is not None and isinstance(rig, BendingRig) and rig.family == BIRD_WALK:
+            rise = self._walk_rise(rig, walk, elapsed)
+            if self._rest_sole is not None:
+                planted_sole = self._rest_sole + round(rise)
         if self._family == "person" and isinstance(self._rig, BendingRig):
             layer = self._rig.person_motion(ms / 1000, math.sin(math.pi * share), 0.0)
         else:
             airborne = min(1.0, 5 * share, 5 * (1 - share)) if self._bird else 0.0
             layer = self._parts(
                 None if walk is None else (walk, elapsed),
-                airborne, ms / 1000, dx, 0.0, float(self._bird), None,
+                airborne, ms / 1000, dx, rise, float(self._bird), None, centre_x=centre_x,
             )
         box = layer.getbbox() or (0, 0, layer.width, layer.height)
         self._feet_now = crossing.feet
-        y = round(crossing.feet) - box[3] if self._on_ground else round(
+        sole = box[3] if planted_sole is None else planted_sole
+        y = round(crossing.feet) - sole if self._on_ground else round(
             crossing.feet - (self._subject.height + layer.height) / 2
         )
-        x = round(crossing.x + dx - layer.width / 2)
+        x = round(centre_x - layer.width / 2)
         return layer, x, y, (x, y)
 
     def _ready(
@@ -1227,6 +1318,7 @@ class LayerRenderer:
             self._exit = self._crossing(
                 scene, self._exit_start, self._last_ms(scene), enter=False, limit=limit,
             )
+        self._selected_labels = {}
         self.report = RenderReport(
             motion_scale=limit,
             rig=self._rig_status,
@@ -1348,7 +1440,7 @@ class LayerRenderer:
         for number, (x, y) in enumerate(places[:numbered], 1):
             draw.ellipse((x - radius, y - radius, x + radius, y + radius),
                          fill="white", outline=_ORANGE, width=max(1, round(2 * unit)))
-            draw.text((x, y), str(number), font=self._part_fonts[size], fill=_INK, anchor="mm")
+            self._draw_number(draw, (x, y), number, self._part_fonts[size], _INK)
             self.report.number_places[number] = (x, y)
             self.report.number_points[number] = feet[number - 1]
             if number not in self.report.numbers_shown:
@@ -1358,7 +1450,8 @@ class LayerRenderer:
         if size not in self._part_fonts:
             self._part_fonts[size] = story_label_font(self._font_path, size)
         font = self._part_fonts[size]
-        box = font.getbbox(event.label)
+        label = self._part_text(event.label)
+        box = font.getbbox(label or event.label)
         pad = max(3, round(5 * unit))
         w, h = box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad
         # Leave room for the complete badge row so the tag stays put as numbers appear.
@@ -1372,9 +1465,9 @@ class LayerRenderer:
         else:
             x = (left + right - w) / 2
             level = min(shown[1], min(y for _, y in places) - radius) - h - pad
-        if level >= 0:
+        if level >= 0 and label is not None:
             free = self._inside_picture((x, level, x + w, level + h))
-            self._draw_pill(draw, event.label, event.label, free, font, box, pad)
+            self._draw_pill(draw, label, label, free, font, box, pad)
         picture.paste(overlay, (0, 0), overlay.getchannel("A").point(
             lambda value: round(value * opacity)
         ))
@@ -1559,6 +1652,7 @@ class LayerRenderer:
         return x, round(setting.backdrop.ground_y * self.size[1]), travel / max(radius, 1)
 
     def _frame(self, scene: LayerScene, ms: float, limit: float) -> Image.Image:
+        self._text_ms = ms
         setting = self._setting
         progress = ms / scene.duration_ms
         if setting is not None and setting.travel:
@@ -1590,7 +1684,17 @@ class LayerRenderer:
                     picture.paste(toy, (left, top), toy)
                 else:
                     at = (thing.corner[0] + (0 if thing.anchored else along), thing.corner[1])
-                    picture.paste(thing.picture, at, thing.picture)
+                    prop = thing.picture
+                    if thing.name == "flower" and setting.stage.action in ("stay", "wag", "wave"):
+                        angle = 4 * math.sin(2 * math.pi * ms / 2200)
+                        prop = prop.rotate(
+                            angle, Image.Resampling.BICUBIC, center=(prop.width / 2, prop.height),
+                        )
+                    if thing.name == "cloud":
+                        direction = -1 if setting.mirrored else 1
+                        distance = round(direction * prop.width * min(max(progress, 0), 1))
+                        at = (at[0] + distance, at[1])
+                    picture.paste(prop, at, prop)
         crossing = self._entry if ms < self._entry_end else None
         if self._exit is not None and ms > self._exit.start:
             crossing = self._exit
@@ -1633,12 +1737,14 @@ class LayerRenderer:
         if active:
             silhouette = layer.getchannel("A")
             for event in active:
+                self._label_event = event
                 if self._leg_count(event) and event.boxes:
                     self._leg_badges(picture, event, ms, shown, corner, bent)
                 else:
                     self._explain(
                         draw, scene, event, ms, shown, corner, bent, silhouette, (x, y),
                     )
+        self._label_event = None
         if crossing is None and scene.invitation and scene.invitation[0] <= ms < scene.invitation[1]:
             self._label(draw, INVITATION_TEXT, shown, shown)
         report = self.report
@@ -2029,7 +2135,7 @@ class LayerRenderer:
                     outline=_ORANGE,
                     width=stroke,
                 )
-                draw.text((x, y), str(number), font=self._number_font, fill=_ORANGE, anchor="mm")
+                self._draw_number(draw, (x, y), number, self._number_font, _ORANGE)
                 if number not in self.report.numbers_shown:
                     self.report.numbers_shown.append(number)
             across = [x for x, _y in places]
@@ -2132,7 +2238,10 @@ class LayerRenderer:
         font = self._part_fonts.get(size)
         if font is None:
             font = self._part_fonts[size] = story_label_font(self._font_path, size)
-        label = _count_label(text, numbered)
+        selected = self._part_text(text)
+        if selected is None:
+            return
+        label = _count_label(selected, numbered)
         box = font.getbbox(label)
         pad = max(3, round(7 * unit))
         w, h = box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad
@@ -2195,7 +2304,10 @@ class LayerRenderer:
         if font is None:
             font = self._part_fonts[size] = story_label_font(self._font_path, size)
         pad = size * 0.4
-        box = font.getbbox(_count_label(text, count))
+        selected = self._part_text(text)
+        if selected is None:
+            return
+        box = font.getbbox(_count_label(selected, count))
         w, h = box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad
 
         above = self._inside_picture((x - w / 2, top - h - pad, x + w / 2, top - pad))
@@ -2221,7 +2333,7 @@ class LayerRenderer:
         self.report.label_spots.append(spot)
         self.report.label_over_subject += _overlaps(free, subject)
         self.report.label_over_taught += free[0] < x < free[2] and free[1] < y < free[3]
-        self._draw_pill(draw, text, _count_label(text, numbered), free, font, box, pad)
+        self._draw_pill(draw, text, _count_label(selected, numbered), free, font, box, pad)
 
     def _pill(self, text: str) -> tuple[tuple[float, float, float, float], float, float]:
         """The text's box, and the width and height of the pill around it."""
@@ -2345,7 +2457,10 @@ class LayerRenderer:
 
         width, height = self.size
         pad = height * 0.022
-        box, w, h = self._pill(text)
+        selected = self._part_text(text)
+        if selected is None:
+            return
+        box, w, h = self._pill(selected)
         middle = (taught[0] + taught[2]) / 2
         floor = height * _LABEL_FLOOR
         rects = self._places(w, h, reserve or taught, subject)
@@ -2384,7 +2499,47 @@ class LayerRenderer:
                 min(max(start[1], taught[1]), taught[3], floor),
             )
             self._leader(draw, (start, end), max(1, height // 240), drawn)
-        self._draw_pill(draw, text, text, free, self._font, box, pad)
+        self._draw_pill(draw, text, selected, free, self._font, box, pad)
+
+    def _part_text(self, text: str) -> str | None:
+        event = self._label_event
+        if (self.expected_drawn_text is not None and event is not None
+                and event.template in ("use", "change", "compare")
+                and text != self.expected_drawn_text.subject):
+            self.report.dropped_labels.add(event)
+            return None
+        if self.expected_drawn_text is None or event is None or event.template not in _TAUGHT:
+            return text
+        if text not in self._selected_labels:
+            self._selected_labels[text] = select_drawn_part_label(
+                text, self.text_scene, self.expected_drawn_text, PART_WORDS,
+            )
+        label = self._selected_labels[text]
+        if label is None:
+            self.report.dropped_labels.add(event)
+        return label
+
+    def _record_text(
+        self, kind: str, text: str, box: Rect, *, numeric_badge: bool = False,
+    ) -> None:
+        start = self._text_ms
+        self.report.drawn_text.append(
+            DrawnText(
+                kind, text, self.text_scene, start, start + 1000 / self.fps, box, numeric_badge,
+            )
+        )
+
+    def _draw_number(
+        self, draw: ImageDraw.ImageDraw, point: tuple[float, float], number: int,
+        font: ImageFont.FreeTypeFont, color: tuple[int, int, int],
+    ) -> None:
+        text = str(number)
+        draw.text(point, text, font=font, fill=color, anchor="mm")
+        left, top, right, bottom = font.getbbox(text, anchor="mm")
+        x, y = point
+        self._record_text(
+            "count", text, (x + left, y + top, x + right, y + bottom), numeric_badge=True,
+        )
 
     def _draw_pill(
         self, draw: ImageDraw.ImageDraw, text: str, shown_text: str, free: Rect,
@@ -2397,6 +2552,11 @@ class LayerRenderer:
         draw.text(
             (free[0] + pad - box[0], free[1] + pad - box[1]), shown_text, font=font, fill=_INK
         )
+        event = self._label_event
+        kind = "invitation" if event is None else event.template
+        if kind in ("use", "change", "compare"):
+            kind = "subject" if self.expected_drawn_text is not None else "name"
+        self._record_text(kind, shown_text, free)
         self.report.labels += 1
         self.report.texts.add(text)
 

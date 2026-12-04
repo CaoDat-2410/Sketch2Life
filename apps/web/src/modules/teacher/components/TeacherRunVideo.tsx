@@ -4,7 +4,7 @@ import { FormActionBar } from "./FormActionBar";
 import { TeacherRunWaiting } from "./TeacherRunWaiting";
 import { BackendApiError } from "../../../shared/api/backendApi";
 import { canWatchTeacherRun, readTeacherPlayback } from "../../../shared/api/teacherPlayback";
-import { teacherRunApi, type TeacherRun } from "../../../shared/api/teacherRunApi";
+import { teacherRunApi, type TeacherRun, type UnsuitableReason } from "../../../shared/api/teacherRunApi";
 import { storyVideoCopy as text } from "../services/teacherRunCopy";
 import type { QualityReason } from "../services/teacherStoryVideo";
 
@@ -17,6 +17,8 @@ interface Props {
 
 export function TeacherRunVideo({ run, fail, execute, planFenced = false }: Props) {
   const reasonId = useId();
+  const unsuitableReasonId = useId();
+  const [unsuitableReason, setUnsuitableReason] = useState<UnsuitableReason>("SCARY");
   const [reason, setReason] = useState<QualityReason>("QUALITY_LOW");
   const [url, setUrl] = useState<string | null>(null);
   const [playError, setPlayError] = useState(false);
@@ -68,7 +70,8 @@ export function TeacherRunVideo({ run, fail, execute, planFenced = false }: Prop
         {video && <p>{text.remaining(video.video_requests_remaining)}</p>}
       </div>
       {(run.run_state === "VIDEO_ADMISSION_PENDING" || video?.state === "ADMISSION_PENDING") && <TeacherRunWaiting text={text.pending} />}
-      {safetyBlocked && <p className="s2l-alert">{text.blocked}</p>}
+      {run.run_state === "SCRIPT_REVIEW" && !safetyBlocked && (video?.video_requests_used ?? 0) >= 3 && <p className="s2l-alert" role="alert">{text.videoLimit}</p>}
+      {safetyBlocked && <p className="s2l-alert">{(video?.video_requests_used ?? 0) >= 3 ? text.videoLimit : text.blocked}</p>}
       {failureMessage && <p className="s2l-alert" role="alert">{failureMessage}</p>}
       {canGenerate && (
         <div className="cozy-form-stack">
@@ -99,14 +102,18 @@ export function TeacherRunVideo({ run, fail, execute, planFenced = false }: Prop
       )}
       {canReviewReady && video?.current_generation_id && (
         <div className="cozy-form-stack">
-          {selectReason}
+          <FormField label={text.unsuitableReason} htmlFor={unsuitableReasonId}>
+            <select id={unsuitableReasonId} className="cozy-input" value={unsuitableReason} onChange={(e) => setUnsuitableReason(e.target.value as UnsuitableReason)}>
+              {Object.entries(text.unsuitableReasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </FormField>
           <FormActionBar hint={text.completeRule}>
             <button
               type="button"
               className="s2l-button"
               onClick={() => {
                 const generation = video.current_generation_id!;
-                void execute(["unsuitable", run.run_id, run.run_revision, generation, reason], (key) => teacherRunApi.unsuitable(run.run_id, run.run_revision, generation, reason, key));
+                void execute(["unsuitable", run.run_id, run.run_revision, generation, unsuitableReason], (key) => teacherRunApi.unsuitable(run.run_id, run.run_revision, generation, unsuitableReason, key));
               }}
             >
               {text.unsuitable}

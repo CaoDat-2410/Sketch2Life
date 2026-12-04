@@ -8,6 +8,7 @@ unit-tested without ffmpeg; the real runner calls the executable without a shell
 
 from __future__ import annotations
 
+import math
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -21,10 +22,22 @@ from sketch2life.application.video_pipeline.age_profile import FPS
 from sketch2life.application.video_pipeline.caption_plan import (
     MAX_LINE_CHARS,
     MAX_LINES,
+    Cue,
     wrap_caption,
 )
-from sketch2life.application.video_pipeline.ports import AssembleJob, VideoPipelineError
-from sketch2life.infrastructure.story_video.typography import DEJAVU_FONT, story_font, story_label_font
+from sketch2life.application.video_pipeline.ports import (
+    AssembledVideo,
+    AssembleJob,
+    VideoPipelineError,
+)
+from sketch2life.application.video_pipeline.video_plan import ScenePlan
+from sketch2life.domain.drawn_part_words import PART_WORDS
+from sketch2life.domain.drawn_text_check import DrawnText, select_drawn_part_label
+from sketch2life.infrastructure.story_video.typography import (
+    DEJAVU_FONT,
+    story_font,
+    story_label_font,
+)
 
 WIDTH: Final = 1280
 HEIGHT: Final = 720
@@ -67,18 +80,29 @@ def _subtitle_lines(text: str) -> list[str]:
     return [first, second]
 
 
-def _subtitle_image(text: str, font_path: str) -> Image.Image:
+def _subtitle_image(
+    cue: Cue, font_path: str, scene: int, records: list[DrawnText],
+) -> Image.Image:
     font = story_label_font(font_path, 34)
-    lines = _subtitle_lines(text)
+    lines = _subtitle_lines(cue.text)
     boxes = [font.getbbox(line) for line in lines]
-    width = max(box[2] - box[0] for box in boxes) + 28
+    width = math.ceil(max(box[2] - box[0] for box in boxes)) + 28
     line_height = 40
     image = Image.new("RGBA", (width, line_height * len(lines) + 12))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((0, 0, width - 1, image.height - 1), radius=14, fill=(20, 20, 24, 140))
     for index, (line, box) in enumerate(zip(lines, boxes, strict=True)):
         x = (width - (box[2] - box[0])) / 2 - box[0]
-        draw.text((x, 6 + index * line_height - box[1]), line, font=font, fill="white")
+        y = 6 + index * line_height
+        draw.text((x, y - box[1]), line, font=font, fill="white")
+        # The mux uses the centered overlay on a subsampled frame. Round the
+        # origin down to the chroma grid and cover fractional glyph positions.
+        left = (WIDTH - width) // 4 * 2 + x + box[0]
+        top = (HEIGHT - image.height - 18) // 2 * 2 + y
+        records.append(DrawnText(
+            "caption", line, scene, cue.start_ms, cue.end_ms,
+            (left, top, left + box[2] - box[0] + 1, top + box[3] - box[1]),
+        ))
     return image
 
 
@@ -94,6 +118,9 @@ class FfmpegAssembler:
         self._subtitle_font = subtitle_font or default_font
 
     def assemble(self, job: AssembleJob) -> bytes:
+        return self.assemble_recorded(job).video
+
+    def assemble_recorded(self, job: AssembleJob) -> AssembledVideo:
         plan = job.plan
         clips = {clip.scene_index: clip for clip in job.clips}
         if [scene.index for scene in plan.scenes] != sorted(clips):
@@ -114,7 +141,7 @@ class FfmpegAssembler:
             raise VideoPipelineError("VIDEO_ASSEMBLE_CUES_INVALID")
         with tempfile.TemporaryDirectory(prefix="s2l-assemble-") as directory:
             work = Path(directory)
-            normalised: list[Path] = []
+            records: list[DrawnText] = []
             # FEAT-101: clips that need no change are joined as they are. All or none: a join without
             # re-encoding needs every part encoded alike.
             as_they_are = all(
@@ -124,35 +151,67 @@ class FfmpegAssembler:
                 and not job.part_labels.get(scene.index)
                 for scene in plan.scenes
             )
-            def render_scene(scene):
+            def render_scene(scene: ScenePlan) -> tuple[Path, list[DrawnText], int]:
+                labels: list[DrawnText] = []
                 if as_they_are:
                     target = work / f"scene-{scene.index}.mp4"
                     target.write_bytes(clips[scene.index].video)
-                    return target
+                    return target, labels, 0
                 source = work / f"clip-{scene.index}.mp4"
                 source.write_bytes(clips[scene.index].video)
                 target = work / f"scene-{scene.index}.mp4"
-                label = self._label_filter(work, scene.index, job.part_labels.get(scene.index))
+                requested = job.part_labels.get(scene.index)
+                text = requested
+                if requested and job.expected_drawn_text is not None:
+                    text = select_drawn_part_label(
+                        requested, scene.index, job.expected_drawn_text, PART_WORDS,
+                    )
+                label = self._label_filter(work, scene, text, labels)
                 self._run(self._scene_command(source, target, scene.target_frames, scene.hold_frames, label))
-                return target
+                return target, labels, int(bool(requested) and text is None)
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 normalised = list(pool.map(render_scene, plan.scenes))
+            for _, labels, _ in normalised:
+                records.extend(labels)
             listing = work / "scenes.txt"
-            listing.write_text("".join(f"file '{path.name}'\n" for path in normalised), encoding="utf-8")
+            listing.write_text(
+                "".join(f"file '{path.name}'\n" for path, _, _ in normalised), encoding="utf-8",
+            )
             silent = work / "silent.mp4"
             self._run([self._exe, "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(silent)])
             output = work / "final.mp4"
-            self._run(self._mux_command(work, silent, output, job, plan.total_frames))
+            self._run(self._mux_command(work, silent, output, job, plan.total_frames, records))
             if not output.is_file() or output.stat().st_size == 0:
                 raise VideoPipelineError("VIDEO_ASSEMBLE_OUTPUT_MISSING")
-            return output.read_bytes()
+            return AssembledVideo(
+                output.read_bytes(), tuple(records), sum(row[2] for row in normalised),
+            )
 
-    def _label_filter(self, work: Path, scene_index: int, text: str | None) -> str | None:
+    def _label_filter(
+        self, work: Path, scene: ScenePlan, text: str | None, records: list[DrawnText],
+    ) -> str | None:
         if not text or not Path(self._font).is_file():
             return None  # a label is a help, never a reason to lose the video
-        path = work / f"label-{scene_index}.txt"
+        path = work / f"label-{scene.index}.txt"
         path.write_text(text, encoding="utf-8")
+        first = math.ceil(LABEL_FROM_SECONDS * FPS)
+        last = min(scene.target_frames - 1, math.floor(LABEL_TO_SECONDS * FPS))
+        if first <= last:
+            # A padded final frame preserves an active label with the picture.
+            end = last + 1 + (scene.hold_frames if last == scene.target_frames - 1 else 0)
+            try:
+                box = story_label_font(self._font, 52).getbbox(text)
+                bounds = (
+                    38, 30, min(WIDTH, 75 + box[2] - box[0]), min(HEIGHT, 67 + box[3] - box[1]),
+                )
+            except OSError:
+                bounds = (0, 0, WIDTH, HEIGHT)  # ffmpeg owns the font-loading verdict
+            records.append(DrawnText(
+                "part", text, scene.index, (scene.start_frame + first) * 1000 / FPS,
+                (scene.start_frame + end) * 1000 / FPS,
+                bounds,
+            ))
         return (
             f"drawtext=fontfile='{_filter_path(self._font)}':textfile='{_filter_path(path)}':expansion=none:"
             "fontsize=52:fontcolor=0x1F2937:box=1:boxcolor=white@0.85:boxborderw=18:x=56:y=48:"
@@ -178,13 +237,20 @@ class FfmpegAssembler:
             "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "18", "-pix_fmt", "yuv420p", str(target),
         ]
 
-    def _mux_command(self, work: Path, silent: Path, output: Path, job: AssembleJob, total_frames: int) -> list[str]:
+    def _mux_command(
+        self, work: Path, silent: Path, output: Path, job: AssembleJob, total_frames: int,
+        records: list[DrawnText] | None = None,
+    ) -> list[str]:
+        records = [] if records is None else records
         total_seconds = f"{total_frames / FPS:.3f}"
         command = [self._exe, "-y", "-threads", "2", "-filter_complex_threads", "1", "-i", str(silent)]
         graph: list[str] = []
         for index, cue in enumerate(job.cues):
             path = work / f"subtitle-{index}.png"
-            _subtitle_image(cue.text, self._subtitle_font).save(path)
+            scene = next(
+                scene for scene in reversed(job.plan.scenes) if scene.start_ms <= cue.start_ms
+            )
+            _subtitle_image(cue, self._subtitle_font, scene.index, records).save(path)
             command += ["-loop", "1", "-i", str(path)]
             source = "0:v" if index == 0 else f"sub{index - 1}"
             target = "vout" if index == len(job.cues) - 1 else f"sub{index}"

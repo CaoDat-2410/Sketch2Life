@@ -270,10 +270,19 @@ function SampleRunForOccurrence({ id }: { id: string }) {
       if (typeof result === "object" && ("story_run" in result || "lifecycle" in result)) applyRun(result as RunResponse);
       else await refreshRun(run.run_id);
     } catch (e) {
+      if (fingerprint[0] === "generate" && e instanceof BackendApiError && e.status === 503 && e.code === "PROVIDER_UNAVAILABLE") {
+        setError(storyVideoCopy.generateUnavailable);
+        return;
+      }
       if (fingerprint[0] === "generate" && e instanceof BackendApiError && e.status === 409 && e.code === "STALE_REVISION") {
         const current = await refreshRun(run.run_id, undefined, true);
         if (current?.run_revision === sentRunRevision) { setPlanFenceRunId(run.run_id); setError(storyVideoCopy.planFence); }
         else setError(errorCopy(e));
+        return;
+      }
+      if (fingerprint[0] === "unsuitable" && e instanceof BackendApiError && e.status === 409 && e.code === "STALE_REVISION") {
+        fail(e);
+        await refreshRun(run.run_id, undefined, true);
         return;
       }
       fail(e);

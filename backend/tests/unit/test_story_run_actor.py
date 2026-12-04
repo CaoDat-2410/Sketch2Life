@@ -500,10 +500,20 @@ SITE_ROLES = {
     # FEAT-066 goal v4 T-2e-a: the activity list and selection are Parent-only (the lookup passes no
     # ``teacher_capable``, so a Teacher gets the uniform 404 before this helper runs)
     "_activity_context": "PARENT_ONLY",
+    # The AI activity suggestions: the lookup passes no ``teacher_capable`` (a Teacher gets the
+    # uniform 404), the failure receipt is matched on the Parent's own scope, and the operator-only
+    # requeue refuses a run that is not Parent-owned.
+    "select_suggested_activity": "PARENT_ONLY",
+    "fail_activity_suggestion_set": "PARENT_ONLY",
+    "reconcile_modal_resource_exhausted_rejection": "PARENT_ONLY",
     # T-4b3a: the SUBJECT decision lookup, the attempt count and the audit writer follow the
     # command KIND (a Teacher run counts by kind, the Parent by its own scope)
     "_story_generation_basis": "BY_KIND",
     "reserve_story_rewrite": "TEACHER_STEP",
+    # The legacy Parent route and the Rev73 shape it shares with ``story-rewrites``: the lookup of
+    # the former passes no ``teacher_capable``, the latter refuses a Teacher outright.
+    "reserve_story_revision": "PARENT_ONLY",
+    "_is_sole_failed_first_story": "PARENT_ONLY",
     "fail_story_revision": "JOB_SIDE",
     "_rewrite_attempts_used": "BY_KIND",
     "confirm_transcript": "TEACHER_STEP",
@@ -541,6 +551,7 @@ JOB_SIDE = {
     "start_drawing_analysis",
     "fail_drawing_analysis_recoverable",
     "record_understanding",
+    "drawing_prior_refusal",
     "read_subject_rerun_hint",
     "start_story_generation",
     "complete_story_revision",

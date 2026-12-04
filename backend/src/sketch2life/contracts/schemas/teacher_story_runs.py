@@ -187,6 +187,7 @@ class TeacherStoryRunResponseV1(BaseModel):
     quota: ParentStoryQuotaSummaryV1 = Field(default_factory=ParentStoryQuotaSummaryV1)
     timeline: list[ParentStoryTimelineEventV1] = Field(default_factory=list)
     story_confirmation_required: bool = False
+    artwork_retake_available: bool | None = None
 
 
 class TeacherStoryRunEnvelopeV1(BaseModel):

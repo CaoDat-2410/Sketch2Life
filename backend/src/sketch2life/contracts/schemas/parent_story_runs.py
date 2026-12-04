@@ -379,6 +379,7 @@ class ParentStoryRunResponseV1(BaseModel):
     # FEAT-066 V4-A T-1b-fix (SRS l.406, l.1728; additive, l.1635): true when the adult has to
     # confirm the current story (again) before a video can be requested.
     story_confirmation_required: bool = False
+    artwork_retake_available: bool | None = None
 
 
 class ParentStoryRunEnvelopeV1(BaseModel):

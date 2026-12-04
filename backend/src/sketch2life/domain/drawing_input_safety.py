@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from sketch2life.domain.story_input_safety import hard_rule_categories, normalize_safety_text
 
 CHECKER_VERSION = "drawing_input_v1"
+DRAWING_CHECK_UNKNOWN = "DRAWING_CHECK_UNKNOWN"
 DRAWING_NOT_A_DRAWING = "DRAWING_NOT_A_DRAWING"
 DRAWING_PERSONAL_DATA = "DRAWING_PERSONAL_DATA"
 DRAWING_REFUSAL_CODES = frozenset({DRAWING_NOT_A_DRAWING, DRAWING_PERSONAL_DATA})

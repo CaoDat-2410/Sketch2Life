@@ -19,6 +19,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 QualityReasonCode = Literal["QUALITY_LOW", "NOT_MATCHING_STORY", "CONTENT_CONCERN", "OTHER"]
+UnsuitableReasonCode = Literal[
+    "SCARY", "WRONG_CONTENT", "DOES_NOT_MATCH_DRAWING", "LOW_QUALITY", "OTHER"
+]
 VideoGenerationState = Literal[
     "ADMISSION_PENDING",
     "ADMISSION_REJECTED",
@@ -57,7 +60,7 @@ class ParentVideoUnsuitableRequestV1(BaseModel):
     expected_revision: int = Field(ge=1)
     # FastAPI validates parsed JSON values in Python mode, where UUIDs arrive as strings.
     generation_id: UUID = Field(strict=False)
-    reason_code: QualityReasonCode
+    reason_code: UnsuitableReasonCode
 
 
 class ParentStoryRunCompleteRequestV1(BaseModel):
@@ -243,5 +246,6 @@ __all__ = [
     "ParentVideoGenerationV1",
     "ParentVideoUnsuitableRequestV1",
     "QualityReasonCode",
+    "UnsuitableReasonCode",
     "VideoGenerationState",
 ]

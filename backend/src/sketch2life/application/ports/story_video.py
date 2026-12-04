@@ -87,9 +87,25 @@ class QuotaResult:
     grant_ref: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class VideoWorstCase:
+    """The structural upper bound one video request may need; the compute budget is reserved for
+    this much before the quota admission."""
+
+    scenes: int
+    composed_assets: int
+    safety_picture_checks: int
+
+
 class VideoComputeReservationPort(Protocol):
     def reserve(
-        self, *, scope: VideoRequestScope, request_ref: str, idempotency_key: str, fingerprint: str
+        self,
+        *,
+        scope: VideoRequestScope,
+        request_ref: str,
+        idempotency_key: str,
+        fingerprint: str,
+        worst_case: VideoWorstCase,
     ) -> ReservationResult: ...
 
     def release(
@@ -142,6 +158,10 @@ class VideoRenderResult:
     safety_passed: bool = True
     safety_finding_codes: tuple[str, ...] = ()
     failure_code: str | None = None
+    # G4: what the composing worker holds for the publication check (``VideoEvidence``).
+    evidence: object | None = field(default=None, repr=False)
+    voice_tempo: float = 1.0  # the tempo of the composed narration; part of the config hash
+    technical_validation_measurements: dict[str, object] | None = None
 
 
 class VideoRenderPort(Protocol):
@@ -226,6 +246,7 @@ class ProgressEvent:
     model_revision: str | None = None
     config_hash: str | None = None
     safety_policy_version: str | None = None
+    technical_validation_measurements: dict[str, object] | None = None
     # T-1d1-fix (SRS l.2120, BR-11 l.255, FR-AI-07 l.573): a ``FAILED`` accepted request that still
     # counts toward the three-request cap returns the run to ``SCRIPT_REVIEW`` with a new adult
     # wait, unless the cap is spent (then the run ends ``FAILED``, l.2119). Only the generation
@@ -529,6 +550,7 @@ __all__ = [
     "StoryVideoAdapters",
     "StoryVideoRepository",
     "VideoComputeReservationPort",
+    "VideoWorstCase",
     "VideoQuotaAdmissionPort",
     "VideoRenderPort",
     "VideoRenderRequest",

@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import io
 import logging
+import math
 import multiprocessing
 import pickle
 import threading
@@ -25,6 +26,8 @@ from PIL import Image, ImageChops
 
 from sketch2life.application.video_pipeline.age_profile import FPS, MAX_SCENES
 from sketch2life.application.video_pipeline.ports import (
+    AssetVerdict,
+    ComposedAsset,
     PreparedScene,
     SceneClip,
     ScenePrepJob,
@@ -36,6 +39,7 @@ from sketch2life.domain.layer_profiles import PROFILES, STILL, profile_for_subje
 from sketch2life.domain.layer_rig import PART_CONCEPTS, antennae_among, facing_of
 from sketch2life.domain.layer_scene import Beat, LayerScene, Subject, plan_scene
 from sketch2life.domain.layer_stage import SceneWords, plan_stages
+from sketch2life.domain.safety_receipt import PictureDecision
 from sketch2life.infrastructure.story_video.layers.art import (
     SubjectArt,
     bird_beak,
@@ -75,8 +79,13 @@ from sketch2life.infrastructure.story_video.layers.renderer import (
     RenderReport,
     sized_subject,
 )
-from sketch2life.infrastructure.story_video.layers.safety_grid import check_asset_grid
-from sketch2life.infrastructure.story_video.layers.setting import Setting, setting_for
+from sketch2life.infrastructure.story_video.layers.safety_grid import (
+    AssetTile,
+    backdrop_tile,
+    check_asset_grid,
+    picture_tile,
+)
+from sketch2life.infrastructure.story_video.layers.setting import VIEW_SIZE, Setting, setting_for
 from sketch2life.infrastructure.story_video.layers.things import thing_picture, things_for
 from sketch2life.infrastructure.story_video.layers.verbs import travel_spans, travels
 from sketch2life.infrastructure.svg.recipe_guide import find_recipe
@@ -189,6 +198,7 @@ def setting_of(
                 painted=pictures,
                 rain=scene.directed and scene.setting.casefold().startswith("rain "),
                 bird=assets.renderer._bird,
+                subject_width=math.ceil(assets.renderer._subject.width * VIEW_SIZE[stage.view]),
             )
             if spans and setting.stage.action in ("cross", "go_to"):
                 setting = replace(setting, travel=spans)
@@ -656,31 +666,59 @@ class LayersSceneRenderer:
         self.last_report: RenderReport | None = None
         self._lock = threading.Lock()
 
-    def check_safety_assets(self, jobs: Sequence[SceneRenderJob]) -> None:
+    def check_safety_assets(
+        self,
+        jobs: Sequence[SceneRenderJob],
+        *,
+        record: Callable[[Sequence[AssetVerdict]], None] | None = None,
+        history: Callable[[Sequence[str]], Mapping[str, PictureDecision]] | None = None,
+    ) -> None:
         if self._asset_safety is None:
             raise VideoPipelineError("G3_UNKNOWN")
-        pictures = []
+        check_asset_grid(self._asset_tiles(jobs), self._asset_safety, record, history)
+
+    def motion_family(self, jobs: Sequence[SceneRenderJob]) -> str | None:
+        """How the drawn subject moves in this video; ``None`` when its parts were not read."""
+
+        return _assets_of(jobs[0]).family if jobs else None
+
+    def composed_assets(self, jobs: Sequence[SceneRenderJob]) -> tuple[ComposedAsset, ...]:
+        """Every background and prop the scenes compose, once each, in order of first use."""
+
+        found: dict[tuple[str, str], ComposedAsset] = {}
+        for tile in self._asset_tiles(jobs):
+            found.setdefault((tile.kind, tile.sha256), ComposedAsset(tile.kind, tile.sha256))
+        return tuple(found.values())
+
+    def _asset_tiles(self, jobs: Sequence[SceneRenderJob]) -> list[AssetTile]:
+        tiles: list[AssetTile] = []
         for job in jobs:
-            assets = _assets_of(job)
-            renderer = assets.renderer
-            setting = setting_of(assets, job.words, job.scene.index, renderer.size)
+            # The same staging as the drawing of the scene, so the checked set is the composed set.
+            renderer, _scene, setting = self._staged(job)
             backdrop = setting.backdrop if setting is not None else renderer._backdrop
             if backdrop is None:
-                pictures.append(renderer._background)
+                tiles.append(picture_tile("BACKGROUND", renderer._background))
             else:
-                pictures.append(backdrop.at(0))
+                tiles.append(backdrop_tile(backdrop))
                 if backdrop.front is not None:
-                    pictures.append(backdrop.front)
+                    tiles.append(picture_tile("BACKGROUND", backdrop.front))
             if setting is not None:
-                pictures.extend(prop.picture for prop in setting.things)
-        check_asset_grid(pictures, self._asset_safety)
+                tiles.extend(picture_tile("PROP", prop.picture) for prop in setting.things)
+        return tiles
 
     def render(self, job: SceneRenderJob) -> SceneClip:
         renderer, frames = self.frames_of(job)
         video = self._encode(frames, size=renderer.size, fps=renderer.fps)
         self.last_report = renderer.report
         final = renderer.size == SIZE and renderer.fps == FPS
-        return SceneClip(job.scene.index, video, job.scene.target_frames, final=final)
+        return SceneClip(
+            job.scene.index, video, job.scene.target_frames, final=final,
+            drawn_text=tuple(renderer.report.drawn_text),
+            dropped_labels=len(renderer.report.dropped_labels),
+        )
+
+    def prepared_subject(self, job: SceneRenderJob) -> Subject:
+        return subject_of(_assets_of(job))
 
     def render_many(
         self,
@@ -751,6 +789,8 @@ class LayersSceneRenderer:
             is_last=job.scene.index == job.scene_count,
         )
         renderer = copy.copy(assets.renderer)  # a scene's state stays out of the prepared one
+        renderer.text_scene = job.scene.index
+        renderer.expected_drawn_text = job.expected_drawn_text
         setting = setting_of(
             assets, job.words, job.scene.index, renderer.size, job.beats, scene.duration_ms,
         )

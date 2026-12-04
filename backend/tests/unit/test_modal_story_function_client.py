@@ -213,6 +213,7 @@ def test_story_manifest_uses_generic_modal_ai_request_schema() -> None:
     assert call_id == "fc-story-test-0001"
     assert result == {
         "fixture": "valid",
+        "_safety_checker": None,
         "_staging": None,
         "_staging_issue": "STAGING_ABSENT",
     }

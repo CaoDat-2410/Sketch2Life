@@ -21,14 +21,19 @@ export function errorCopy(error: unknown): string {
  return quotaMessages[error.code] ?? messages[error.code] ?? copy.generic;
 }
 
-// Safety gate G1: why the drawing was refused. The run answer does not say whether the one retake is
-// left, so every message also says what to do when it is not.
+// Safety gate G1: why the drawing was refused.
 const drawingRefusals: Record<string, string> = {
+  DRAWING_CHECK_UNKNOWN: "Chưa thể kiểm tra bức tranh. Vui lòng tải lại ảnh nếu còn lượt thay tranh.",
   DRAWING_PERSONAL_DATA: "Ảnh có thông tin cá nhân được viết trong tranh. Vui lòng chụp một ảnh khác không có thông tin này.",
   DRAWING_NOT_A_DRAWING: "Ảnh chưa phải là tranh vẽ. Vui lòng chụp lại bức tranh, không chụp người thật.",
 };
-export function drawingRefusalCopy(code: string | null | undefined): string | null {
+export function drawingRefusalCopy(code: string | null | undefined, retakeAvailable?: boolean | null): string | null {
   const reason = drawingRefusals[code ?? ""];
+  if (retakeAvailable === false) {
+    const known = reason ?? (code?.startsWith("DRAWING_") ? "Chưa thể xử lý bức tranh." : null);
+    // The upload-again advice of a reason does not apply once the retake is used.
+    return known ? `${known.split(" Vui lòng")[0]} Lượt thay tranh đã được dùng. Hãy hủy lượt này và tạo lượt mới.` : null;
+  }
   return reason ? `${reason} Nếu không tải được ảnh khác, hãy hủy lượt này và tạo lượt mới.` : null;
 }
 
@@ -54,7 +59,8 @@ export const inputCopy = { drawing:"Ảnh bức tranh", upload:"Tải ảnh", st
 // Web wording for the story and video flow; owner review required.
 export const storyVideoCopy = {
   rewrite: "Viết lại", hint: "Gợi ý viết lại", invalidHint: "Gợi ý phải có tối đa 400 ký tự trên một dòng.", confirm: "Xác nhận kịch bản", confirmAgain: "Xác nhận lại kịch bản", planFence: "Kế hoạch đã thay đổi. Hãy hủy lượt này trước, rồi tạo lượt mới theo kế hoạch đã duyệt.",
-  generate: "Tạo video", reason: "Lý do", unsuitable: "Không phù hợp", complete: "Hoàn tất", watch: "Xem thử",
+  generateUnavailable: "Chưa thể bắt đầu tạo video. Kịch bản và số lượt còn lại được giữ nguyên. Vui lòng thử lại sau.",
+  generate: "Tạo video", reason: "L\u00fd do t\u1ea1o l\u1ea1i video", unsuitable: "Không phù hợp", complete: "Hoàn tất", watch: "Xem thử",
   remaining: (n: number) => `còn ${n} lần tạo lại`, pending: "Đang gửi yêu cầu",
   blocked: "Video chưa đạt kiểm tra an toàn nên chưa thể dùng. Bạn có thể quay lại bước kịch bản.",
   playbackError: "Không xem được video lúc này. Hãy thử lại.",
@@ -67,6 +73,9 @@ export const storyVideoCopy = {
       default: return null;
     }
   },
+  videoLimit: "\u0110\u00e3 h\u1ebft s\u1ed1 l\u1ea7n t\u1ea1o video c\u1ee7a l\u01b0\u1ee3t n\u00e0y. H\u00e3y h\u1ee7y l\u01b0\u1ee3t v\u00e0 t\u1ea1o l\u01b0\u1ee3t m\u1edbi.",
+  unsuitableReason: "L\u00fd do video kh\u00f4ng ph\u00f9 h\u1ee3p",
+  unsuitableReasons: { SCARY: "G\u00e2y s\u1ee3 h\u00e3i", WRONG_CONTENT: "N\u1ed9i dung kh\u00f4ng ph\u00f9 h\u1ee3p", DOES_NOT_MATCH_DRAWING: "Kh\u00f4ng gi\u1ed1ng b\u1ee9c tranh", LOW_QUALITY: "Ch\u1ea5t l\u01b0\u1ee3ng ch\u01b0a t\u1ed1t", OTHER: "L\u00fd do kh\u00e1c" },
   reasons: { QUALITY_LOW: "Chất lượng chưa tốt", NOT_MATCHING_STORY: "Chưa đúng với câu chuyện", CONTENT_CONCERN: "Có nội dung đáng lo ngại", OTHER: "Lý do khác" },
 } as const;
 

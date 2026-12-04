@@ -229,6 +229,7 @@ def complete(api: RewriteApi, reservation: ParentStoryRevisionReservation) -> No
     story, digest = normalize_story_output(valid_story(), confirmed_subject="dragon")
     with api.sessions()() as db:
         SqlParentStoryRunRepository(db).complete_story_revision(
+            safety_checker="story_safety_v2",
             reservation=reservation,
             principal=principal_of(api.parent),
             story=story,

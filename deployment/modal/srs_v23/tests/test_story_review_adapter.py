@@ -32,11 +32,22 @@ def _draft():
         for beat, action, lines in (
             ("wish", "enter", ("Chú Mít đi vào đồng cỏ.", "Nắng sớm trải trên lối nhỏ.")),
             ("obstacle", "stay", ("Mít dừng bên một vệt nắng.", "Gió thổi qua đồng cỏ.")),
-            ("try", "cross", ("Chú Mít men theo lối nhỏ.", "Ngọn cỏ xanh đung đưa.")),
+            ("try", "cross", ("Chú Mít men theo lối nhỏ.", "Ngọn cỏ xanh đung đưa bên chú chó.")),
             ("success", "go_to", ("Mít đến một khoảnh cỏ mềm.", "Ánh nắng chiếu thật ấm.")),
             ("ending", "stay", ("Chú Mít đứng yên ngắm cỏ.", "Gió dịu dần vào buổi chiều.")),
         )
     ]}
+
+
+def _sheet(draft):
+    """The screen a fake model plans: the staging of its draft, in catalogue codes."""
+
+    from story_writer.kinds import approved_place_code
+
+    return {"sheet": [{
+        "beat": scene["beat"], "place": approved_place_code(scene["place"]) or scene["place"],
+        "props": scene["props"], "action": scene["action"], "part": scene["part"],
+    } for scene in draft["scenes"]]}
 
 
 class Model:
@@ -48,12 +59,22 @@ class Model:
 
     def __call__(self, system, prompt, schema, _):
         self.calls.append((system, prompt))
-        if "scenes" in schema["properties"]:
+        asked = schema["properties"]
+        if "sheet" in asked:
+            return json.dumps(_sheet(self.draft))
+        if "scenes" in asked:
             return json.dumps(self.draft)
-        if "categories" in schema["properties"]:
+        if "rewrites" in asked:
+            numbers = asked["rewrites"]["items"]["properties"]["scene"]["enum"]
+            return json.dumps({"rewrites": [
+                {"scene": n, "narration": self.draft["scenes"][n - 1]["narration"]} for n in numbers
+            ]})
+        if "lines" in asked:
             verdict = next(self.verdicts, "PASS")
-            return json.dumps({"verdict": verdict, "categories": ["C2"] if verdict == "UNSAFE" else []})
-        return json.dumps(self.review)
+            return json.dumps({"lines": ["C2" if verdict == "UNSAFE" else verdict] * asked["lines"]["minItems"]})
+        # The thing lister. ``review={"verdict": "fallback"}`` stands for an unreadable list, which
+        # ends the model story at once.
+        return json.dumps({"things": []} if self.review == {"verdict": "pass"} else self.review)
 
 
 def test_writer_and_reviewer_preserve_backend_contract(caplog):
@@ -68,30 +89,36 @@ def test_writer_and_reviewer_preserve_backend_contract(caplog):
     assert [row["stage"]["move"] for row in learning["scenes"]] == ["enter", "stay", "cross", "go_to", "stay"]
     assert all(row["direction"]["background_en"].startswith("A wide") for row in learning["scenes"])
     assert [system.splitlines()[0] for system, _ in model.calls] == [
+        "You plan the screen of a 5-scene animated video of a child's drawing. You write no story text.",
         "You write short stories in Vietnamese for children aged 3-5. The story is narrated over a",
         "You are a safety checker for narration in a Vietnamese video app for children aged 3-8.",
-        "You review a Vietnamese children's story written by another writer. You do not rewrite the story.",
+        "You read a Vietnamese children's story. You do not judge it and you do not rewrite it.",
+        "You are a safety checker for narration in a Vietnamese video app for children aged 3-8.",
     ]
+    shown = [row.split("| ", 1)[1] for row in model.calls[-1][1].split("\n")]
+    assert story["title"] in shown
+    assert all(fact["text"] in shown for fact in learning["facts"])
+    assert all(scene["title"] in shown for scene in story["scenes"])
     assert caplog.text.count("story_run_report") == 1
-    assert "story_safety_v1" in caplog.text
+    assert "story_safety_v2" in caplog.text
     assert "Nắng sớm" not in caplog.text
 
 
-def test_writer_normalizes_the_first_and_later_name_mentions_after_a_fix():
+def test_writer_normalizes_the_first_and_later_name_mentions():
     from story_writer.pipeline import generate_reviewed_story
 
     draft = _draft()
     draft["scenes"][0]["narration"][0] = "Mít đi vào đồng cỏ."
-    review = {"verdict": "fix", "issues": [{
-        "scene": 5, "sentence": 1, "rule": "R5", "problem": "Improve line",
-        "fix": "Chú chó Mít đứng yên ngắm cỏ.",
-    }]}
-    model = Model(draft=draft, review=review)
+    draft["scenes"][4]["narration"][0] = "Chú chó Mít đứng yên ngắm cỏ."
+    model = Model(draft=draft)
     story, _ = generate_reviewed_story(_data(), (), model)
     assert 'FIRST_MENTION: "Chú chó Mít"' in model.calls[0][1]
     assert story["scenes"][0]["narration"].startswith("Chú chó Mít đi vào")
     assert story["scenes"][4]["narration"].startswith("Mít đứng yên")
-    assert sum(bool(re.search(r"\bchó\b", scene["narration"].lower())) for scene in story["scenes"]) == 3
+    assert sum(bool(re.search(r"\bchó\b", scene["narration"].lower())) for scene in story["scenes"]) == 2
+    # Nothing is inserted between commas to repeat the kind word.
+    assert not any("chú chó, " in scene["narration"] or "Mít, chú chó" in scene["narration"]
+                   for scene in story["scenes"])
     # The kind word never opens a later sentence: the name stays the subject.
     assert not any(re.match(r"chó\b", line.lower())
                    for scene in story["scenes"][1:] for line in scene["narration"].split(". "))
@@ -111,23 +138,29 @@ def test_empty_teacher_direction_uses_adult_idea_and_reports_warning(direction, 
     assert "LESSON_NOT_FOLLOWED" in caplog.text
 
 
-def test_language_fault_is_dropped_and_review_fix_is_safety_checked_again(caplog):
+def test_language_fault_is_dropped_and_the_rewrite_is_safety_checked_again(caplog):
     from story_writer.pipeline import generate_reviewed_story
 
     draft = _draft()
-    draft["scenes"][0]["narration"].append("Chú Mít tới park.")
-    review = {"verdict": "fix", "issues": [{
-        "scene": 2, "sentence": 2, "rule": "R5", "problem": "Improve line",
-        "fix": "Một làn gió nhẹ lướt qua.",
-    }]}
-    model = Model(draft=draft, review=review)
+    draft["scenes"][1]["narration"][1] = "Chú Mít tới park."
+
+    class RewriteModel(Model):
+        def __call__(self, system, prompt, schema, limit):
+            if "rewrites" in schema["properties"]:
+                self.calls.append((system, prompt))
+                return json.dumps({"rewrites": [
+                    {"scene": 2, "narration": ["Mít dừng bên một vệt nắng.", "Một làn gió nhẹ lướt qua."]},
+                ]})
+            return super().__call__(system, prompt, schema, limit)
+
+    model = RewriteModel(draft=draft)
     with caplog.at_level("INFO", logger="video_director"):
         story, _ = generate_reviewed_story(_data(), (), model)
 
-    assert "park" not in story["scenes"][0]["narration"]
+    assert "park" not in json.dumps(story["scenes"], ensure_ascii=False)
     assert "Một làn gió nhẹ lướt qua." in story["scenes"][1]["narration"]
     checked = [prompt for system, prompt in model.calls if "You are a safety checker" in system]
-    assert len(checked) == 2
+    assert len(checked) == 3
     assert "Một làn gió nhẹ lướt qua." in checked[-1]
     assert "LANGUAGE" in caplog.text
 
@@ -138,21 +171,20 @@ def test_a_scene_with_one_sentence_uses_a_checked_fallback():
     draft = _draft()
     draft["scenes"][0]["narration"].pop()
     model = Model(draft=draft)
-    story, _ = generate_reviewed_story(_data(), (), model)
+    story, block = generate_reviewed_story(_data(), (), model)
     assert story["scenes"][0]["narration"].startswith("Chú chó Mít muốn tìm một bông hoa.")
-    assert sum("You are a safety checker" in system for system, _ in model.calls) == 3
+    assert block["scene_sources"][0] == "TEMPLATE"
 
 
-def test_an_unsafe_reviewer_fix_is_replaced_by_a_checked_fallback():
+def test_an_unsafe_rewrite_is_replaced_by_a_checked_fallback():
     from story_writer.pipeline import generate_reviewed_story
 
-    review = {"verdict": "fix", "issues": [{
-        "scene": 2, "sentence": 2, "rule": "R5", "problem": "Improve line",
-        "fix": "Một làn gió nhẹ lướt qua.",
-    }]}
-    model = Model(review=review, verdicts=["PASS", "UNSAFE", "PASS"])
-    story, _ = generate_reviewed_story(_data(), (), model)
+    draft = _draft()
+    draft["scenes"][0]["narration"].pop()
+    model = Model(draft=draft, verdicts=["PASS", "UNSAFE", "PASS"])
+    story, block = generate_reviewed_story(_data(), (), model)
     assert story["scenes"][0]["narration"].startswith("Chú chó Mít muốn tìm một bông hoa.")
+    assert block["script_source"] == "TEMPLATE"
     assert sum("You are a safety checker" in system for system, _ in model.calls) == 3
 
 
@@ -191,9 +223,12 @@ def test_fallback_failure_logs_only_reason_code(monkeypatch, caplog):
     ('c\u00e1', ['v\u00e2y xanh', '\u0111u\u00f4i cong', 'm\u1eaft to']),
 ])
 def test_fallback_young_band_passes_backend(subject, features):
-    from sketch2life.application.services.story_output import normalize_story_output, check_learning_script
-    from story_writer.plan import _observed_facts
+    from sketch2life.application.services.story_output import (
+        check_learning_script,
+        normalize_story_output,
+    )
     from story_writer.pipeline import safety_fallback
+    from story_writer.plan import _observed_facts
 
     facts = _observed_facts(subject, features)
     request = {'plot': True, 'scene_count': 5, 'scene_seconds': 7, 'max_words': 23,
@@ -236,7 +271,8 @@ def test_writer_is_told_how_props_interact_with_background():
 
     model = Model()
     generate_reviewed_story(_data(), (), model)
-    assert "Do not repeat a background feature in props" in model.calls[0][0]
+    assert "Add no other thing" in model.calls[1][0]
+    assert "Only listed\n  props are drawn" in model.calls[0][0]
 
 
 def test_writer_context_lists_validator_accepted_parts_and_action_limits():
@@ -249,16 +285,12 @@ def test_writer_context_lists_validator_accepted_parts_and_action_limits():
     assert 'PICTURE_ACTION' in context and 'sitting' in context and 'licking' in context
 
 
-def test_fault_feedback_reaches_regeneration_and_corrected_draft_passes(caplog):
+def test_fault_feedback_reaches_the_rewrite_of_the_failing_scenes_and_it_passes(caplog):
     from story_writer.pipeline import generate_reviewed_story
 
     bad = _draft()
-    bad['scenes'][0]['part'] = 'paw'
     bad['scenes'][0]['narration'][0] = 'Chú Mít ngồi bên con mèo.'
     bad['scenes'][1]['narration'][0] = 'M\u1ed9t con m\u00e8o \u0111i ngang.'
-    bad['scenes'][1]['action'] = 'jump'
-    bad['scenes'][1]['place'] = 'Sky'
-    bad['scenes'][2]['props'] = ['dog']
     bad['scenes'][3]['narration'][0] = bad['scenes'][2]['narration'][0]
 
     corrected = _draft()
@@ -270,21 +302,20 @@ def test_fault_feedback_reaches_regeneration_and_corrected_draft_passes(caplog):
 
     class RepairModel(Model):
         def __call__(self, system, prompt, schema, limit):
-            if 'scenes' in schema['properties']:
-                self.calls.append((system, prompt))
-                return json.dumps(bad if sum('scenes' in s for s, _ in self.calls) == 1 else corrected)
+            if 'rewrites' in schema['properties']:
+                self.draft = corrected
             return super().__call__(system, prompt, schema, limit)
 
-    model = RepairModel()
+    model = RepairModel(draft=bad)
     with caplog.at_level('WARNING', logger='video_director'):
-        story, _ = generate_reviewed_story(data, [fact], model)
-    writer_calls = [(s, p) for s, p in model.calls if 'You write short stories' in s]
+        story, learning = generate_reviewed_story(data, [fact], model)
+    writer_calls = [p for s, p in model.calls if 'You write short stories' in s]
     assert len(writer_calls) == 2
-    for fault in ('UNKNOWN_PART', 'PICTURE_ACTION', 'PICTURE_ENTITY', 'OUT_OF_FAMILY_ACTION', 'BACKGROUND', 'OBJECT_NOT_IN_SCENE', 'REPEAT', 'FACT'):
-        assert fault in writer_calls[1][1]
-    assert 'ALLOWED_PARTS:' in writer_calls[1][1] and '"tail"' in writer_calls[1][1]
-    assert 'part is not mentioned in the scene' in writer_calls[1][1]
+    for fault in ('PICTURE_ACTION', 'PICTURE_ENTITY', 'REPEAT', 'FACT'):
+        assert fault in writer_calls[1]
+    assert 'REWRITE_SCENES: ' in writer_calls[1] and 'LOCKED_SCENES: ' in writer_calls[1]
     assert 'fallback_used": 0' in caplog.text
+    assert learning['script_source'] == 'MODEL'
     assert story['scenes'][0]['narration'].startswith('Chú chó Mít đi vào')
 
 
@@ -313,21 +344,23 @@ def test_fault_words_are_bounded_and_exclude_user_input(caplog):
                 assert not any(c in word for c in '.!?') and count > 0
 
 
-@pytest.mark.parametrize(("role", "idea", "subject", "line", "english"), [
-    ("TEACHER", "Ch\u00fa ch\u00f3 ch\u1ea1y ch\u01a1i vui v\u1ebb trong v\u01b0\u1eddn hoa.", "ch\u00f3", "Ch\u00f3 \u0111\u1ebfn v\u01b0\u1eddn hoa.", ("garden", "flower")),
-    ("PARENT", "Ch\u00fa ch\u00f3 ch\u01a1i \u1edf v\u01b0\u1eddn hoa.", "ch\u00f3", "Ch\u00f3 \u0111\u1ebfn v\u01b0\u1eddn hoa.", ("garden", "flower")),
-    ("TEACHER", "C\u00e1 b\u01a1i trong bi\u1ec3n.", "c\u00e1", "C\u00e1 \u1edf bi\u1ec3n.", ("sea",)),
+@pytest.mark.parametrize(("role", "idea", "subject", "line"), [
+    ("TEACHER", "Ch\u00fa ch\u00f3 ch\u1ea1y ch\u01a1i vui v\u1ebb trong v\u01b0\u1eddn hoa.", "ch\u00f3", "Ch\u00f3 \u0111\u1ebfn v\u01b0\u1eddn hoa."),
+    ("PARENT", "Ch\u00fa ch\u00f3 ch\u01a1i \u1edf v\u01b0\u1eddn hoa.", "ch\u00f3", "Ch\u00f3 \u0111\u1ebfn v\u01b0\u1eddn hoa."),
+    ("TEACHER", "C\u00e1 b\u01a1i trong bi\u1ec3n.", "c\u00e1", "C\u00e1 \u1edf bi\u1ec3n."),
 ])
-def test_confirmed_idea_objects_are_staged(role, idea, subject, line, english):
+def test_confirmed_idea_objects_do_not_change_the_place(role, idea, subject, line):
     from story_writer.draft_adapter import adapt_draft
+    from story_writer.kinds import PLACE_EXAMPLES
     from story_writer.plan import _make_plot_plan
 
     plan = _make_plot_plan(_data(role=role, confirmed_subject=subject, adult_confirmed_idea=idea), (), name_syllables=3)
     draft = _draft()["scenes"]
     draft[0]["narration"][0] = line
     rows, faults = adapt_draft(plan, draft)
+    # The wish scene may name the goal; nothing is written into the background to excuse a word.
     assert faults["OBJECT_NOT_IN_SCENE"] == 0
-    assert all(word in rows[1]["background_en"] for word in english)
+    assert rows[1]["background_en"] == PLACE_EXAMPLES["meadow"]
 
 
 def test_hidden_fault_counts_do_not_expose_input(caplog):
@@ -354,15 +387,13 @@ def test_idea_flower_passes_fake_writer_without_fallback(caplog):
     with caplog.at_level("INFO", logger="video_director"):
         _, block = generate_reviewed_story(data, (), Model(draft=draft))
     assert 'fallback_used": 0' in caplog.text
-    assert "flower" in block["scenes"][0]["direction"]["background_en"]
+    assert "flower" not in block["scenes"][0]["direction"]["background_en"]
 
 
 def test_background_props_and_assigned_fact_pass_fake_teacher_story(caplog):
     from story_writer.pipeline import generate_reviewed_story
 
     draft = _draft()
-    for scene in draft["scenes"]:
-        scene["props"] = ["grass", "path"]
     draft["scenes"][1]["narration"][1] = "Ch\u00fa M\u00edt c\u00f3 \u0111u\u00f4i cong."
     fact = {"id": "observed-1", "kind": "PART", "part": "\u0111u\u00f4i",
             "text": "Ch\u00f3 c\u00f3 \u0111u\u00f4i cong.", "key_terms": ["\u0111u\u00f4i"]}
@@ -385,12 +416,14 @@ def test_prop_trim_keeps_invalid_prop_fault():
     draft = _draft()["scenes"]
     draft[0]["props"] = ["grass", "grass", "dog"]
     _, faults = adapt_draft(plan, draft)
-    assert faults["OBJECT_NOT_IN_SCENE"] == 1
+    assert faults["PROP_NEVER_ALLOWED"] == 1
+    assert faults["OBJECT_NOT_IN_SCENE"] == 0
     plan.data = {**plan.data, "adult_confirmed_idea": "ball box book umbrella"}
     draft[0]["props"] = ["ball", "box", "book", "umbrella"]
     rows, faults = adapt_draft(plan, draft)
-    assert faults["OBJECT_NOT_IN_SCENE"] == 0
-    assert len(rows[1]["props"]) == 3
+    # Only the approved codes are drawn, whatever the adult idea names.
+    assert faults["PROP_NOT_APPROVED"] == 3
+    assert [prop["name_en"] for prop in rows[1]["props"]] == ["ball"]
 
 
 def test_dog_prompt_names_allowed_narration_verbs():
@@ -411,9 +444,7 @@ def test_missing_fact_feedback_names_scene_and_key_term():
     data["learning"]["fact_count"] = 1
     model = Model()
     generate_reviewed_story(data, [fact], model)
-    reviewer_prompt = next(prompt for system, prompt in model.calls if "You review" in system)
     expected = 'MISSING_FACT_TERMS: [{"scene": 2, "key_terms": ["\u0111u\u00f4i"]}]'
-    assert expected in reviewer_prompt
     assert expected in [prompt for system, prompt in model.calls if "You write short stories" in system][1]
 
 
@@ -425,7 +456,7 @@ def test_unsupported_paintable_prop_is_a_fault():
     draft = _draft()["scenes"]
     draft[0]["props"] = ["umbrella"]
     _, faults = adapt_draft(plan, draft)
-    assert faults["OBJECT_NOT_IN_SCENE"] == 1
+    assert faults["PROP_NOT_APPROVED"] == 1
 
 
 def test_model_teacher_story_passes_backend_validators(caplog):
@@ -475,15 +506,15 @@ def test_scene_part_fault_words_and_protected_input(caplog):
     from story_writer.pipeline import generate_reviewed_story
 
     draft = _draft()
-    draft['scenes'][0]['part'] = 'paws'
-    draft['scenes'][1]['part'] = 'wings'
-    data = _data(adult_rewrite_hint='wings')
+    draft['scenes'][0]['narration'][1] = 'Mít có đôi tai.'
+    draft['scenes'][1]['narration'][1] = 'Mít có đôi cánh.'
+    data = _data(adult_rewrite_hint='cánh')
     with caplog.at_level('WARNING', logger='video_director'):
         generate_reviewed_story(data, (), Model(draft=draft))
     event = next(json.loads(r.getMessage().split(' ', 1)[1]) for r in caplog.records
                  if r.getMessage().startswith('story_fault_words '))
-    assert event['faults']['UNKNOWN_PART']['paws'] == 1
-    assert 'wings' not in json.dumps(event)
+    assert event['faults']['UNKNOWN_PART']['tai'] == 1
+    assert 'cánh' not in json.dumps(event, ensure_ascii=False)
     assert event['hidden']['UNKNOWN_PART'] == 1
 
 
@@ -526,12 +557,15 @@ def test_fallback_report_includes_safe_reason_and_sorted_fault_counts(caplog):
     from story_writer.pipeline import generate_reviewed_story
 
     draft = _draft()
-    draft["scenes"][0]["place"] = "Sky"
+    draft["scenes"][0]["narration"][1] = "Mít ngồi trên lối nhỏ."
     with caplog.at_level("WARNING", logger="video_director"):
         generate_reviewed_story(_data(), (), Model(draft=draft, review={"verdict": "fallback"}))
     report = next(json.loads(record.getMessage().split(" ", 1)[1]) for record in caplog.records
                   if record.getMessage().startswith("story_run_report "))
-    assert report["fallback_reason"] == {"code": "LEARNING_SCRIPT_INVALID", "faults": {"BACKGROUND": 1, "PLACE_CHANGES_WITHOUT_TEXT": 1}}
+    assert report["fallback_reason"] == {
+        "code": "LEARNING_SCRIPT_INVALID", "faults": {"LISTER_UNREADABLE": 1, "PICTURE_ACTION": 1},
+    }
+    assert report["script_source"] == "TEMPLATE" and report["scene_sources"] == ["TEMPLATE"] * 5
 
 
 def test_writer_prompt_has_concrete_grounding_and_fact_guidance():
@@ -539,12 +573,13 @@ def test_writer_prompt_has_concrete_grounding_and_fact_guidance():
 
     model = Model()
     generate_reviewed_story(_data(), (), model)
-    system, context = model.calls[0]
-    assert 'A sunny garden with a path and green grass.' in system
-    assert 'vũng nước' in system
-    assert 'Name an object only when it is in "place" or in "props"' in system
-    assert 'Never write standalone fact lists' in system
-    assert 'Do not invent a house' in system
+    assert 'exactly one code from APPROVED_PLACES' in model.calls[0][0]
+    system, context = model.calls[1]
+    assert 'vũng nước' in context  # from PROP_WORDS, not from a fixed example sentence
+    assert 'vũng nước' not in system
+    assert 'SCENE_SHEET: ' in context
+    assert 'Never write standalone lists' in system
+    assert 'Add no other thing' in system
     assert 'ng\u1eedi' in context
 
 
@@ -553,7 +588,7 @@ def test_writer_is_asked_for_three_sentences_when_limits_allow():
 
     model = Model()
     generate_reviewed_story(_data(), (), model)
-    assert "Prefer three sentences" in model.calls[0][0]
+    assert "Prefer three sentences" in model.calls[1][0]
 
 
 @pytest.mark.parametrize("fixture", ["round6-real-understanding", "round7c-alternate-understanding"])
@@ -562,7 +597,9 @@ def test_real_observation_fallback_replays_worker_and_backend(fixture, caplog):
     from sketch2life.application.services.story_knowledge import observation_facts
     from sketch2life.application.services.story_output import normalize_story_output
     from sketch2life.domain.learning_script import check_learning_script
-    from sketch2life.infrastructure.knowledge.learning_request import build_learning_request
+    from sketch2life.infrastructure.knowledge.learning_request import (
+        build_learning_request,
+    )
     from story_writer.checks import _near_duplicate
     from story_writer.pipeline import generate_reviewed_story
 
@@ -580,20 +617,16 @@ def test_real_observation_fallback_replays_worker_and_backend(fixture, caplog):
         scene["narration"] = [line.replace("Mít", "Na") for line in scene["narration"]]
     for scene in draft["scenes"][:3]:
         scene["props"] = ["puddle"]
-    model = Model(draft=draft, review={"verdict": "fix", "issues": [{
-        "scene": 2, "sentence": 2, "rule": "R5", "problem": "Improve line",
-        "fix": "Gió nhẹ thổi qua đồng cỏ.",
-    }]})
+    model = Model(draft=draft, review={"verdict": "fallback"})
     with caplog.at_level("WARNING", logger="video_director"):
         story, learning = generate_reviewed_story(data, facts, model)
-    assert all(f'"phase": "{phase}"' in caplog.text for phase in ("draft", "fix", "regeneration"))
     assert '"fallback_used": 1' in caplog.text
 
     scenes = story["scenes"]
     plot = [scene["narration"] for scene in scenes]
     for scene, narration, beat in zip(scenes, plot, (
-        "muốn tìm một bông hoa", "dừng bên vũng nước", "đi theo lối mòn bên vườn",
-        "đi tới bãi cỏ", "đã đến bên bông hoa vàng",
+        "muốn tìm một bông hoa", "dừng trước vũng nước", "bước qua vũng nước",
+        "đi tới bãi cỏ", "Cánh hoa rung nhẹ",
     ), strict=True):
         assert beat in narration
         assert 5000 <= scene["duration_ms"] <= 7000
@@ -602,8 +635,11 @@ def test_real_observation_fallback_replays_worker_and_backend(fixture, caplog):
 
     # Each scene is as long as its narration needs; the whole video stays inside 30-35 s.
     assert [scene["duration_ms"] for scene in scenes] == [
-        seconds * 1000 for seconds in scene_seconds_for(plot, 7, fit_voice=True)
+        seconds * 1000
+        for seconds in scene_seconds_for(
+            plot, 7, fit_voice=True, voice_tempo=learning["voice_tempo"])
     ]
+    assert learning["voice_tempo"] == 0.91
     assert 30_000 <= story["duration_ms"] <= 35_000
     assert story["duration_ms"] == sum(scene["duration_ms"] for scene in scenes)
 
@@ -617,7 +653,7 @@ def test_real_observation_fallback_replays_worker_and_backend(fixture, caplog):
     assert len(mentions) > 1
     assert set(mentions[1:]) == {"Na"}
     assert sum("chó" in narration.lower().split() for narration in plot) >= 3
-    assert not re.search(r"(?:thấy|nhìn|ngắm) (?:đôi |chiếc |cái )?(?:tai|mũi|đuôi|chân)", spoken, re.I)
+    assert not re.search(r"(?:thấy|nhìn|ngắm) (?:đôi |chiếc |cái )?(?:tai|mũi|đuôi|chân)", spoken, re.IGNORECASE)
     assert not any(feature in plot[0] or feature in plot[-1] for feature in features)
     assert any(f"Na khẽ động đôi {feature}." in spoken for feature in features if feature.startswith("tai"))
 
@@ -658,3 +694,13 @@ def test_unshowable_actions_are_rejected(verb):
     from story_writer.checks import _picture_action
 
     assert _picture_action(f"M\u00edt {verb} b\u00f4ng hoa.", {})
+
+
+def test_a_refused_shown_story_falls_back_to_a_checked_template():
+    from story_writer.pipeline import generate_reviewed_story
+
+    model = Model(verdicts=["PASS", "UNSAFE", "PASS"])
+    _, block = generate_reviewed_story(_data(), (), model)
+
+    assert block["script_source"] == "TEMPLATE"
+    assert sum("You are a safety checker" in system for system, _ in model.calls) == 3

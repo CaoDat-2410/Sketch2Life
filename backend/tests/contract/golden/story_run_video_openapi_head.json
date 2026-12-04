@@ -565,7 +565,7 @@
         "value": {
          "expected_revision": 1,
          "generation_id": "00000000-0000-4000-8000-000000000001",
-         "reason_code": "QUALITY_LOW"
+         "reason_code": "SCARY"
         }
        }
       },
@@ -1451,6 +1451,17 @@
   },
   "ParentStoryRunResponseV1": {
    "properties": {
+    "artwork_retake_available": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Artwork Retake Available"
+    },
     "candidate": {
      "anyOf": [
       {
@@ -2313,9 +2324,10 @@
     },
     "reason_code": {
      "enum": [
-      "QUALITY_LOW",
-      "NOT_MATCHING_STORY",
-      "CONTENT_CONCERN",
+      "SCARY",
+      "WRONG_CONTENT",
+      "DOES_NOT_MATCH_DRAWING",
+      "LOW_QUALITY",
       "OTHER"
      ],
      "title": "Reason Code",

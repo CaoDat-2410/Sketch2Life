@@ -23,9 +23,11 @@ export interface TeacherRun {
   quota?: { state: "UNAVAILABLE"; granted: number | null; used: number | null; available: number | null; month: string | null };
   activity?: { plan_activity_id: string; kind: "LESSON" | "CUSTOM" | "CATALOG"; snapshot_hash: string | null } | null;
   story_confirmation_required?: boolean;
+  artwork_retake_available?: boolean | null;
   timeline?: Array<{ event: string; at: string }>;
   video: { state: string; current_generation_id: string | null; video_requests_used: number; video_requests_remaining: number; job?: { job_id: string; state: string; stage: string | null; retryable: boolean; error_code: string | null } | null; playback: { state: string }; history: Array<{ state: string }> } | null;
 }
+export type UnsuitableReason = "SCARY" | "WRONG_CONTENT" | "DOES_NOT_MATCH_DRAWING" | "LOW_QUALITY" | "OTHER";
 export interface Lifecycle { run_id: string; run_state: "DELETE_PENDING" | "DELETED"; revision: number; version: number; lifecycle_request_ref: string; purge_state: string }
 export type LifecycleEnvelope = { request_id: string; lifecycle: Lifecycle };
 export type RunResponse = { request_id: string; story_run: TeacherRun } | LifecycleEnvelope;
@@ -68,7 +70,7 @@ export const teacherRunApi = {
   rewrite: (id: string, revision: number, hash: string | undefined, hint: string | undefined, key: string) => write<{ request_id: string; story_run_id: string; story_revision_no: number; run_revision: number; run_state: "SCRIPT_GENERATING" } | LifecycleEnvelope>(`${run(id)}/story-rewrites`, "POST", key, { expected_story_revision: revision, ...(hash ? { expected_story_sha256: hash } : {}), ...(hint ? { hint } : {}) }),
   confirmStory: (id: string, revision: number, hash: string, key: string) => write<RunResponse>(`${run(id)}/script-confirmation`, "POST", key, { expected_revision: revision, story_sha256: hash }),
   generateVideo: (id: string, revision: number, hash: string, reason: string | undefined, key: string) => write<{ request_id: string; video_generation: { generation_id: string; state: string; generation_no: number | null; kind: "INITIAL" | "QUALITY_REGEN"; job_id: string | null; run_state: string; run_revision: number } } | LifecycleEnvelope>(`${run(id)}/video-generations`, "POST", key, { expected_revision: revision, story_sha256: hash, ...(reason ? { quality_reason_code: reason } : {}) }),
-  unsuitable: (id: string, revision: number, generation: string, reason: string, key: string) => write<RunResponse>(`${run(id)}/video-unsuitable`, "POST", key, { expected_revision: revision, generation_id: generation, reason_code: reason }),
+  unsuitable: (id: string, revision: number, generation: string, reason: UnsuitableReason, key: string) => write<RunResponse>(`${run(id)}/video-unsuitable`, "POST", key, { expected_revision: revision, generation_id: generation, reason_code: reason }),
   complete: (id: string, revision: number, key: string) => write<RunResponse>(`${run(id)}/complete`, "POST", key, { expected_revision: revision }),
   ownerToken: (id: string) => request<{ playback: PlaybackToken }>(`${run(id)}/playback-token`, { method: "POST" }).then(data),
   projectionConfirm: (id: string, revision: number, runId: string, generationId: string, key: string) => write<ProjectionReceipt>(`${occurrence(id)}/projection-confirmation`, "POST", key, { run_id: runId, generation_id: generationId, audience: "CLASS", use: "CLASS_PROJECTION" }, { "If-Match": `"${revision}"` }),

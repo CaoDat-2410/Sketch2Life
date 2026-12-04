@@ -6,6 +6,7 @@ Statement-recording session, no database. The final roles live in the understand
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Any
 
 import pytest
@@ -26,16 +27,46 @@ class _Session:
     def __init__(self) -> None:
         self.statements: list[Any] = []
         self.commits = 0
+        self.rollbacks = 0
+        self.receipts: list[dict[str, Any]] = []
+        self.pending_receipts: list[dict[str, Any]] = []
 
     def execute(self, statement: Any, *_a: Any, **_k: Any) -> Any:
+        class _Result:
+            def __init__(self, rows: list[dict[str, Any]], inserted: bool = False) -> None:
+                self.rows = rows
+                self.inserted = inserted
+
+            def mappings(self) -> Any:
+                return self.rows
+
+            def scalar_one_or_none(self) -> str | None:
+                return "inserted" if self.inserted else None
+
+        table = getattr(statement, "table", None)
+        if getattr(table, "name", None) == "safety_receipts":
+            values = _params(statement)
+            self.pending_receipts.append(values)
+            return _Result([], inserted=True)
+        if getattr(statement, "is_select", False):
+            assert "safety_receipts" in str(statement)
+            values = _params(statement)
+            rows = [row for row in self.receipts + self.pending_receipts
+                    if row["run_id"] == values["run_id_1"]
+                    and row["subject_kind"] == values["subject_kind_1"]
+                    and row["subject_sha256"] == values["subject_sha256_1"]]
+            return _Result(rows)
         self.statements.append(statement)
         return None
 
     def commit(self) -> None:
         self.commits += 1
+        self.receipts.extend(self.pending_receipts)
+        self.pending_receipts.clear()
 
-    def rollback(self) -> None:  # pragma: no cover - only on failure paths
-        raise AssertionError("unexpected rollback")
+    def rollback(self) -> None:
+        self.rollbacks += 1
+        self.pending_receipts.clear()
 
     def writes_to(self, table: str) -> list[Any]:
         return [
@@ -125,6 +156,13 @@ def test_roles_create_a_new_understanding_revision_with_approved_roles(monkeypat
     }
     assert "subject_roles" in str(stored["fingerprint"]) or stored["fingerprint"]
     assert session.commits == 1
+    assert len(session.receipts) == 3
+    assert {r["subject_sha256"] for r in session.receipts} == {
+        sha256(role["label"].encode()).hexdigest() for role in _ROLES
+    }
+    assert all(r["verdict"] == "PASS" and r["reason_code"] == "PASS"
+               and r["gate"] == "G0" and r["subject_kind"] == "STORY_TEXT"
+               for r in session.receipts)
 
 
 def test_without_roles_nothing_is_approved_and_no_new_revision(monkeypatch) -> None:
@@ -141,6 +179,10 @@ def test_a_rename_without_roles_keeps_the_v2_main_subject_coherent(monkeypatch) 
     result = _params(insert)["result_snapshot"]["result"]
     assert result["main_subject"]["label"] == "rùa nhỏ"
     assert "approved_roles" not in result  # no roles were approved
+    (receipt,) = session.receipts
+    expected_hash = sha256(_params(insert)["subject_label"].encode()).hexdigest()
+    assert receipt["subject_sha256"] == expected_hash
+    assert (receipt["verdict"], receipt["reason_code"]) == ("PASS", "PASS")
 
 
 def test_invalid_roles_are_refused_before_any_write(monkeypatch) -> None:
@@ -201,7 +243,6 @@ def test_the_fingerprint_changes_when_roles_change(monkeypatch) -> None:
 )
 def test_an_unsafe_edited_subject_is_refused_before_any_write(monkeypatch, overrides) -> None:
     repository, session, stored = _repository(monkeypatch, _candidate_v2())
-    monkeypatch.setattr(session, "rollback", lambda: None)
     run = {"run_id": _RUN_ID, "run_state": "SUBJECT_REVIEW", "version": 3, "revision": 3}
     monkeypatch.setattr(repository, "_owned_run_access", lambda *_a, **_k: (run, None))
     monkeypatch.setattr(repository, "_refuse_read_only_class", lambda *_a: None)
@@ -210,4 +251,9 @@ def test_an_unsafe_edited_subject_is_refused_before_any_write(monkeypatch, overr
     assert refused.value.code == "STORY_INPUT_PRIVATE_DATA"
     assert session.statements == []
     assert stored == {}
-    assert session.commits == 0
+    assert session.commits == 1
+    assert session.rollbacks == 1
+    assert len(session.receipts) == len(overrides.get("subject_roles", [])) + 1
+    assert all(r["verdict"] == "UNSAFE" and r["reason_code"] == "STORY_INPUT_PRIVATE_DATA"
+               for r in session.receipts)
+    assert not session.pending_receipts

@@ -243,3 +243,21 @@ def test_grid_boxes_are_validated() -> None:
     assert grid_box([2, 6, 11, 17]) == (2, 6, 11, 17)
     for bad in (None, [1, 2, 3], [5, 5, 5, 9], [0, 0, 21, 5], [True, 0, 3, 3], "box"):
         assert grid_box(bad) is None
+
+
+def test_the_video_is_composed_from_the_derived_drawing_the_g1_gate_looked_at():
+    derived = b"\x89PNG-derived"
+    rows = _rows()
+    rows[2] = {
+        "original_asset_ref": "parent/run-1/original.png",
+        "original_sha256": SHA,
+        "derived_asset_ref": "parent/run-1/derived.png",
+        "derived_sha256": hashlib.sha256(derived).hexdigest(),
+        "context_snapshot": {"age_months": 60, "topic": "rùa", "interests_summary": ""},
+    }
+
+    source = SqlVideoSourceReader(lambda: _Session(rows), _Storage(derived)).read(REQUEST)
+
+    assert source is not None
+    assert source.drawing_png == derived and source.drawing_sha256 == SHA
+    assert source.context_texts == ("rùa",)

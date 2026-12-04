@@ -81,11 +81,11 @@ def test_duplicate_assets_are_checked_once_across_bounded_grids():
     check_asset_grid([*assets, assets[0].copy(), assets[19].convert("RGBA")],
                      lambda payload: grids.append(payload) or "PASS")
 
-    assert len(grids) == 2
+    assert len(grids) == 3  # nine tiles to a grid
     colors = set()
     for payload in grids:
         with Image.open(io.BytesIO(payload)) as grid:
-            assert grid.width <= 4 * 384 and grid.height <= 4 * 216
+            assert grid.width <= 3 * 392 and grid.height <= 3 * 224
             colors.update(grid.convert("RGB").get_flattened_data())
     assert {(i, 0, 0) for i in range(20)} <= colors
 

@@ -143,12 +143,19 @@ def test_the_repository_port_declares_both_commands() -> None:
 
 
 # ------------------------------------------------------------------------- the state machine
-def test_the_reason_set_is_the_closed_quality_set_and_never_free_text() -> None:
-    assert UNSUITABLE_REASON_CODES == QUALITY_REASON_CODES
-    assert set(UNSUITABLE_REASON_CODES) == {
+def test_the_reason_sets_are_closed_and_never_free_text() -> None:
+    # G5: the unsuitable reasons are their own closed set, apart from the regeneration reasons
+    assert set(QUALITY_REASON_CODES) == {
         "QUALITY_LOW",
         "NOT_MATCHING_STORY",
         "CONTENT_CONCERN",
+        "OTHER",
+    }
+    assert set(UNSUITABLE_REASON_CODES) == {
+        "SCARY",
+        "WRONG_CONTENT",
+        "DOES_NOT_MATCH_DRAWING",
+        "LOW_QUALITY",
         "OTHER",
     }
     assert VIDEO_READY_RUN_STATE == "VIDEO_READY"

@@ -17,6 +17,10 @@ from typing import Any, Final
 
 from sketch2life.application.video_pipeline.ports import PictureRequest, VideoPipelineError
 from sketch2life.infrastructure.story_video.layers.painted import PictureStudio
+from sketch2life.infrastructure.story_video.modal_asset_integrity import (
+    AssetHashMismatch,
+    received_sha256,
+)
 from sketch2life.infrastructure.story_video.modal_part_cutter import give_up
 from sketch2life.infrastructure.story_video.modal_picture_check import ModalPictureCheck
 from sketch2life.infrastructure.story_video.modal_prop_cutter import (
@@ -84,6 +88,8 @@ class ModalPicturePainter:
                     or not isinstance(cut["png"], bytes | None)
                 ):
                     continue
+                if cut["png"] is not None:
+                    received_sha256(cut["png"], cut.get("sha256"))
                 if len(self._cuts) >= _CUTS_KEPT:
                     self._cuts.pop(next(iter(self._cuts)))
                 self._cuts[hashlib.sha256(png).hexdigest()] = PainterCut(cut["png"])
@@ -139,6 +145,13 @@ class ModalPicturePainter:
             )
         ):
             raise VideoPipelineError(FAILED)
+        declared = result.get("sha256")  # a worker may declare one hash per picture
+        if declared is not None and (
+            not isinstance(declared, list) or len(declared) != len(pictures)
+        ):
+            raise AssetHashMismatch()
+        for index, picture in enumerate(pictures):
+            received_sha256(picture, None if declared is None else declared[index])
         self._keep_cuts(pictures, result.get("cuts"))
         return pictures
 

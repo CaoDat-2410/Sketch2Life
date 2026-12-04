@@ -43,8 +43,14 @@ from sketch2life.application.ports.story_video import (
     StoryVideoAdapters,
     StoryVideoRepository,
     VideoRequestScope,
+    VideoWorstCase,
     port_fingerprint,
 )
+from sketch2life.application.services.video_check_bound import (
+    MAX_COMPOSED_ASSETS,
+    WORST_CASE_PICTURE_CHECKS,
+)
+from sketch2life.application.video_pipeline.age_profile import MAX_SCENES
 from sketch2life.domain.story_video.model import (
     ADMISSION_REFUSALS,
     AI_COST_LIMIT_REACHED,
@@ -55,6 +61,7 @@ from sketch2life.domain.story_video.model import (
 )
 
 _LOG = logging.getLogger(__name__)
+VIDEO_WORST_CASE = VideoWorstCase(MAX_SCENES, MAX_COMPOSED_ASSETS, WORST_CASE_PICTURE_CHECKS)
 # The ports run on worker threads so that a slow adapter is cut off by a per-call timeout and the
 # request thread never blocks past it (the call is then read as UNAVAILABLE).
 _PORT_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="story-video-port")
@@ -192,6 +199,7 @@ class StoryVideoAdmissionService(_Saga):
             request_ref=record.generation_id,
             idempotency_key=record.key_hash,
             fingerprint=fingerprint,
+            worst_case=VIDEO_WORST_CASE,
         )
         if reservation is None or reservation.status is ReservationStatus.UNAVAILABLE:
             return record

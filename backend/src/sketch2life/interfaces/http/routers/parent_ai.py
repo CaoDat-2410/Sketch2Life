@@ -35,6 +35,7 @@ from sketch2life.application.ports.parent_activity_catalog import (
     ParentActivityCatalogPort,
     ParentActivityLesson,
 )
+from sketch2life.application.ports.parent_story_inputs import drawing_check_evidence
 from sketch2life.application.ports.parent_story_runs import (
     ParentStoryLifecycleRecord,
     ParentStoryRunError,
@@ -80,7 +81,7 @@ from sketch2life.contracts.schemas.svg_engine import (
     SvgTopicStrokeGuideRequestV1,
     SvgTopicStrokeGuideSourceDraftResponseV1,
 )
-from sketch2life.domain.drawing_input_safety import check_drawing_input
+from sketch2life.domain.drawing_input_safety import CHECKER_VERSION, check_drawing_input
 from sketch2life.infrastructure.ai.drawing_analyzer_modal import discard_drawing_objects
 from sketch2life.infrastructure.ai.modal_function_client import (
     STORY_MODEL_ID,
@@ -413,7 +414,7 @@ def analyze_drawing(
 ) -> dict[str, object]:
     _require_parent(db, principal)
     _require_modal_dev()
-    request_id = str(uuid4())
+    request_id = getattr(request.state, "story_request_id", str(uuid4()))
     run_id = str(payload.story_run_id)
     repository = SqlParentStoryRunRepository(db)
     try:
@@ -452,6 +453,14 @@ def analyze_drawing(
         raise HTTPException(
             status_code=503, detail={"code": "PARENT_ARTWORK_SCAN_UNAVAILABLE"}
         ) from None
+    except Exception as exc:
+        _SAFE_LOGGER.warning(
+            "parent_artwork_failure stage=malware_scan exception_type=%s", type(exc).__name__
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "PARENT_ARTWORK_SCAN_UNAVAILABLE", "request_id": request_id},
+        ) from None
     try:
         prepared = prepare_drawing_input(
             source_bytes=source_bytes,
@@ -471,7 +480,9 @@ def analyze_drawing(
         # put_object, so no object is written for a run in DELETE_PENDING or DELETED.
         repository.ensure_accepting_artwork(principal=principal, run_id=run_id)
     except ParentStoryRunError as exc:
-        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
+        raise HTTPException(
+            status_code=exc.status_code, detail={"code": exc.code, "request_id": request_id}
+        ) from None
     try:
         storage.put_object(
             original_asset_ref,
@@ -586,6 +597,22 @@ def analyze_drawing(
             status_code=502,
             detail={"code": "MODAL_OUTPUT_CONTRACT_INVALID", "request_id": request_id},
         )
+    g1_evidence = drawing_check_evidence(
+        upload_sha256=source_hash, model_input_png=prepared.drawing_png,
+        verdict="UNSAFE" if verdict.code is not None else "PASS",
+        reason_code=verdict.code or ("TEXT_UNREADABLE" if verdict.text_unreadable else "PASS"),
+        checker_version=CHECKER_VERSION,
+    )
+    if verdict.code is None:
+        try:
+            prior = repository.drawing_prior_refusal(
+                principal=principal, run_id=run_id, evidence=g1_evidence
+            )
+        except ParentStoryRunError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
+        if prior is not None:
+            verdict = replace(verdict, code=prior)
+            g1_evidence = replace(g1_evidence, verdict="UNSAFE", reason_code=prior)
     if verdict.code is not None:
         discard_drawing_objects(storage, original_asset_ref, derived_asset_ref)
         try:
@@ -594,6 +621,7 @@ def analyze_drawing(
                 run_id=run_id,
                 error_code=verdict.code,
                 expected_input_revision=current.input_revision + 1,
+                g1_evidence=g1_evidence,
             )
         except ParentStoryRunError as exc:
             raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None
@@ -646,6 +674,7 @@ def analyze_drawing(
             result_snapshot=result_snapshot,
             candidate_subject=candidate_subject or "UNCONFIRMED",
             confidence=float(confidence_value),
+            g1_evidence=g1_evidence,
         )
     except ParentStoryRunError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from None

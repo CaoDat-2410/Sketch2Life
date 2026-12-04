@@ -321,12 +321,11 @@ def test_the_second_request_needs_a_reason_and_three_accepted_requests_close_the
     third = regenerate_cycle(v, run_id, second, number=3)
     assert generations(e, run_id)[-1]["generation_no"] == 3
     runner(v).run_to_end(third)
-    # three accepted requests: the adult can no longer reject the video, the video stays
-    blocked = mark_unsuitable(e, "t1", run_id, third)
-    assert blocked.status_code == 409
-    assert blocked.json()["code"] == "VIDEO_REGENERATION_LIMIT_REACHED"
-    assert run_row(e, run_id)["run_state"] == "VIDEO_READY"
-    assert complete(e, "t1", run_id).status_code == 200  # the way out is Complete
+    # three accepted requests: the mark still hides the video at once (G5), the owner only
+    marked = mark_unsuitable(e, "t1", run_id, third, reason="SCARY")
+    assert marked.status_code == 200
+    assert run_row(e, run_id)["run_state"] == "SCRIPT_REVIEW"
+    assert generations(e, run_id)[-1]["state"] == "REJECTED_BY_ADULT"
     assert len(generations(e, run_id)) == 3
 
 
@@ -349,10 +348,15 @@ def test_without_the_admission_ports_the_answer_is_503_after_the_404_and_409_rul
 ) -> None:
     e = v.e
     run_id, digest = to_confirmed_script(e)
+    before_run = dict(run_row(e, run_id))
+    before_stories = [dict(row) for row in story_rows(e, run_id)]
+    before_generations = [dict(row) for row in generations(e, run_id)]
     v.use_adapters(None)
     unavailable = request_video(e, "t1", run_id, digest)
     assert unavailable.status_code == 503 and unavailable.json()["code"] == "PROVIDER_UNAVAILABLE"
-    assert generations(e, run_id) == []
+    assert generations(e, run_id) == before_generations == []
+    assert dict(run_row(e, run_id)) == before_run
+    assert [dict(row) for row in story_rows(e, run_id)] == before_stories
     # a foreign actor never sees the 503 first; a stale revision is a 409 before it
     foreign = request_video(e, "t2", run_id, digest)
     assert foreign.status_code == 404 and foreign.json()["code"] == "RESOURCE_NOT_FOUND"
@@ -376,6 +380,28 @@ def test_the_request_checks_state_revision_script_and_the_unconfirmed_gate(v: VE
 
 
 # ===================================================== unsuitable and complete (D9, D11)
+def test_unsuitable_after_reassignment_uses_current_teacher_and_replays(v: VEnv) -> None:
+    e = v.e
+    run_id, _digest, generation_id = to_ready(v)
+    successor = complete_teacher_transfer(e, run_id)
+    revision = run_revision(e, run_id)
+    unknown = mark_unsuitable(e, "t1", str(uuid4()), generation_id, revision=revision)
+    previous = mark_unsuitable(e, "t1", run_id, generation_id, revision=revision)
+    assert wire(previous) == wire(unknown)
+    assert previous.status_code == 404
+    marked = mark_unsuitable(
+        e, successor, run_id, generation_id, key="transfer-mark", revision=revision
+    )
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["story_run"]["run_state"] == "SCRIPT_REVIEW"
+    receipts_before = len(receipt_rows(e, run_id))
+    replay = mark_unsuitable(
+        e, successor, run_id, generation_id, key="transfer-mark", revision=revision
+    )
+    assert replay.status_code == 200
+    assert len(receipt_rows(e, run_id)) == receipts_before
+
+
 def test_unsuitable_returns_the_teacher_view_keeps_the_lock_and_replays(v: VEnv) -> None:
     e = v.e
     run_id, _digest, generation_id = to_ready(v)

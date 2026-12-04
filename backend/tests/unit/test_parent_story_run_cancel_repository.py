@@ -81,6 +81,9 @@ class _Session:
     def scalar(self, *_args: Any, **_kwargs: Any) -> Any:
         return None
 
+    def scalars(self, *_args: Any, **_kwargs: Any) -> list[Any]:
+        return []
+
     def commit(self) -> None:
         self.commits += 1
 
@@ -377,7 +380,8 @@ def test_cancel_replay_returns_the_stored_projection_before_the_revision_check(
     record = _cancel(repository)
     assert record.as_body() == body  # the stored body, not the current DELETED state
     assert session.commits == 1 and stored == {}
-    assert len(session.statements) == 1
+    assert len(session.statements) == 2  # the receipt lookup and the idempotent receipt purge
+    assert len(session.writes_to("safety_receipts")) == 1
 
 
 def test_replay_of_a_pre_existing_m2_cancel_body_returns_the_current_projection(
@@ -469,6 +473,7 @@ def test_late_provider_results_cannot_change_a_purged_run(
     with pytest.raises(ParentStoryRunError) as blocked:
         if method == "complete":
             repository.complete_story_revision(
+                safety_checker="story_safety_v2",
                 principal=_PRINCIPAL,
                 reservation=reservation,
                 story={},
@@ -518,7 +523,7 @@ def test_fail_story_revision_records_terminal_failure_without_unknown_revision_c
     reservation = ParentStoryRevisionReservation(
         run_id=_RUN_ID,
         story_revision_id="44444444-4444-4444-8444-444444444444",
-        revision_no=2,
+        revision_no=1,  # a first story: a failed rewrite returns to review instead
         understanding_revision=1,
         context_revision=1,
         source_asset_sha256="a" * 64,
@@ -731,3 +736,36 @@ def test_lifecycle_diagnostics_discard_untrusted_values(caplog: pytest.LogCaptur
         parent_story_repository._log_lifecycle_store_failure(error)
     assert "sqlstate=None constraint_name=None" in caplog.text
     assert "secret" not in caplog.text
+
+
+def _receipt_purge_run_id(statement: Any) -> Any:
+    return _params(statement)["run_id_1"]
+
+
+def test_cancel_and_delete_purge_the_runs_receipts_in_the_same_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for command, state in ((_cancel, "SCRIPT_GENERATING"), (_delete, "COMPLETED")):
+        repository, session, _ = _repository(monkeypatch, run_state=state)
+        command(repository)
+        (purge,) = session.writes_to("safety_receipts")
+        assert _receipt_purge_run_id(purge) == _RUN_ID
+        # one commit, and the purge is issued before it with the state change
+        assert session.commits == 1 and session.rollbacks == 0
+        assert session.statements.index(purge) > session.statements.index(
+            session.writes_to("runs")[0]
+        )
+
+
+def test_a_refused_cancel_purges_no_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    repository, session, _ = _repository(monkeypatch, run_state="DELETED")
+    with pytest.raises(ParentStoryRunError):
+        _cancel(repository)
+    assert session.writes_to("safety_receipts") == []
+
+
+def test_a_lost_run_update_purges_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    repository, session, _ = _repository(monkeypatch, run_rowcount=0)
+    with pytest.raises(ParentStoryRunError):
+        _cancel(repository)
+    assert session.writes_to("safety_receipts") == []

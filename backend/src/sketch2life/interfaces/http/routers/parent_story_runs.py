@@ -233,6 +233,7 @@ def story_run_response(record: ParentStoryRunRecord) -> ParentStoryRunResponseV1
         ),
         timeline=[ParentStoryTimelineEventV1.model_validate(event) for event in record.timeline],
         story_confirmation_required=record.story_confirmation_required,
+        artwork_retake_available=record.artwork_retake_available,
         main_activity=(
             ParentMainActivityV1.model_validate(record.main_activity)
             if record.main_activity is not None

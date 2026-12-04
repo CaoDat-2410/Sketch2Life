@@ -472,6 +472,12 @@ class FakeRepository:
         self.calls.append(("start", kwargs))
         return self.start_ok
 
+    prior_refusal: str | None = None
+
+    def drawing_prior_refusal(self, **kwargs: Any) -> str | None:
+        self.lookup_evidence = kwargs["evidence"]
+        return self.prior_refusal
+
     def read_subject_rerun_hint(self, **kwargs: Any) -> str | None:
         return None  # T-2d: no rerun is pending in these scenarios
 
@@ -513,6 +519,7 @@ def fake_repository(monkeypatch: pytest.MonkeyPatch) -> type[FakeRepository]:
     FakeRepository.recover_ok = True
     FakeRepository.understanding_error = None
     FakeRepository.input_revision = 2
+    FakeRepository.prior_refusal = None
     monkeypatch.setattr(runner_module, "SqlParentStoryRunRepository", FakeRepository)
     return FakeRepository
 
@@ -721,3 +728,67 @@ def test_a_checked_drawing_stores_a_content_free_safety_receipt(
     assert set(receipt) == {"content_sha256", "checker_version", "verdict", "checked_at"}
     assert receipt["content_sha256"] == "a" * 64
     assert (receipt["checker_version"], receipt["verdict"]) == ("drawing_input_v1", "PASS")
+
+
+def _evidence_for(verdict: str = "PASS", reason: str = "PASS") -> Any:
+    from sketch2life.application.ports.parent_story_inputs import DrawingCheckEvidence
+
+    return DrawingCheckEvidence("att-1", "a" * 64, "b" * 64, verdict, reason, "drawing_input_v1")
+
+
+def test_the_runner_hands_the_backend_evidence_to_the_understanding_write(
+    fake_repository: type[FakeRepository],
+) -> None:
+    evidence = _evidence_for()
+    repo, _ = _execute(
+        _Analyzer(DrawingAnalysisResult("cat", ("ears",), 0.8, check_evidence=evidence))
+    )
+    assert repo.calls[-1][0] == "understanding"
+    assert repo.calls[-1][1]["g1_evidence"] is evidence
+
+
+def test_the_runner_hands_the_refusal_evidence_to_the_failure_write(
+    fake_repository: type[FakeRepository],
+) -> None:
+    evidence = _evidence_for("UNSAFE", "DRAWING_PERSONAL_DATA")
+    repo, _ = _execute(_Analyzer(DrawingAnalysisFailure("DRAWING_PERSONAL_DATA", evidence)))
+    assert repo.calls[-1][0] == "recoverable"
+    assert repo.calls[-1][1]["g1_evidence"] is evidence
+
+
+def test_an_earlier_refusal_of_the_same_bytes_turns_a_pass_into_a_refusal(
+    fake_repository: type[FakeRepository],
+) -> None:
+    fake_repository.prior_refusal = "DRAWING_NOT_A_DRAWING"
+    repo, _ = _execute(
+        _Analyzer(DrawingAnalysisResult("cat", ("ears",), 0.8, check_evidence=_evidence_for()))
+    )
+    assert [name for name, _ in repo.calls] == ["start", "recoverable"]
+    kwargs = repo.calls[-1][1]
+    assert kwargs["error_code"] == "DRAWING_NOT_A_DRAWING"
+    assert (kwargs["g1_evidence"].verdict, kwargs["g1_evidence"].reason_code) == (
+        "UNSAFE",
+        "DRAWING_NOT_A_DRAWING",
+    )
+
+
+@pytest.mark.parametrize("prior", [None, "DRAWING_NOT_A_DRAWING"])
+def test_unknown_drawing_answer_respects_prior_refusal(
+    fake_repository: type[FakeRepository], prior: str | None
+) -> None:
+    fake_repository.prior_refusal = prior
+    evidence = _evidence_for("UNKNOWN", "DRAWING_CHECK_MALFORMED")
+
+    class UnknownAnalyzer(_RefusingAnalyzer):
+        def analyze(self, request: DrawingAnalysisRequest) -> DrawingAnalysisResult:
+            raise DrawingAnalysisFailure("DRAWING_CHECK_UNKNOWN", evidence)
+
+    analyzer = UnknownAnalyzer("DRAWING_CHECK_UNKNOWN")
+    repo, _ = _execute(analyzer)  # type: ignore[arg-type]
+    result = repo.calls[-1][1]
+    assert repo.lookup_evidence.verdict == "PASS"
+    assert repo.lookup_evidence.model_input_sha256 == evidence.model_input_sha256
+    assert repo.lookup_evidence.upload_sha256 == evidence.upload_sha256
+    assert result["error_code"] == (prior or "DRAWING_CHECK_UNKNOWN")
+    assert result["g1_evidence"].verdict == ("UNSAFE" if prior else "UNKNOWN")
+    assert len(analyzer.objects) == (0 if prior else 2)

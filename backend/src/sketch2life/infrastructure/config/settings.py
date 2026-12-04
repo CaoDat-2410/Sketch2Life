@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     story_video_renderer: Literal["fixture", "modal_dev"] = "fixture"
     # The composited engine moves the child's own drawing on the CPU.
     story_video_engine: Literal["layers"] = "layers"
+    # G4: comma-separated checker versions whose safety receipts publication refuses.
+    story_video_revoked_checkers: str = ""
+    story_video_drawn_text_check: bool = False
     # FEAT-101: processes that draw ``layers`` scenes at the same time; 0 picks from the processors.
     story_video_render_processes: int = Field(default=0, ge=0, le=16)
     # How ``layers`` cuts moving parts. ``off``: the subject moves whole; no model is called.

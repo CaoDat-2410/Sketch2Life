@@ -7,6 +7,7 @@ import json
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
+from typing import cast
 
 from sketch2life.application.ports.story_run_lite import (
     AssetBinding,
@@ -21,6 +22,7 @@ from sketch2life.application.ports.story_run_lite import (
     StoryRunReferencePort,
     ValidatedVisionResult,
 )
+from sketch2life.application.video_pipeline.planned_length import check_planned_length
 from sketch2life.contracts.schemas.ai_story import (
     ConfirmStoryRevisionRequest,
     ParentStoryGenerationRequest,
@@ -34,6 +36,7 @@ from sketch2life.contracts.schemas.story_run_lite import (
     CreateRunRequest,
     CreateUploadRequest,
 )
+from sketch2life.domain.learning_script import band_for_age_months
 from sketch2life.domain.story_run_lite import (
     MAX_IMAGE_PIXELS,
     MODEL_INPUT_LIMIT_BYTES,
@@ -506,6 +509,13 @@ class StoryRunLiteService:
             output, call_id = self._story_generator.generate(reservation.context)
             revision = StoryRevisionDraftV1.model_validate(output)
             normalized = revision.model_dump(mode="json")
+            # Check 1 (story plan Rev7 F): the target of the child's age band.
+            worker_input = cast(dict[str, int], reservation.context["worker_input"])
+            band = band_for_age_months(worker_input["child_age_months"])
+            check_planned_length(
+                [scene.narration for scene in revision.scenes],
+                target_seconds=band.scene_count * band.scene_seconds,
+            )
             content_hash = hashlib.sha256(
                 json.dumps(
                     normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sketch2life.application.parent_subject_roles import approved_subjects
 from sketch2life.application.ports.object_storage import ObjectStorageFailure, ObjectStoragePort
 from sketch2life.application.ports.story_video import VideoRenderRequest
+from sketch2life.application.services.input_safety_receipts import context_texts
 from sketch2life.application.story_staging import unpack_sections
 from sketch2life.application.video_pipeline.ports import VideoSource
 from sketch2life.application.video_pipeline.timeline_planner import PlannerSubject
@@ -148,8 +149,12 @@ class SqlVideoSourceReader:
                 return None
             subjects.append(PlannerSubject(str(entity["entity_id"]), label, role))
             boxes[str(entity["entity_id"])] = box
+        # G4: composed from the derived drawing, the bytes the G1 gate looked at; the original
+        # stays untouched and keeps naming the drawing.
+        derived = input_row.get("derived_asset_ref") and input_row.get("derived_sha256")
         drawing = self._drawing(
-            str(input_row["original_asset_ref"]), str(input_row["original_sha256"])
+            str(input_row["derived_asset_ref" if derived else "original_asset_ref"]),
+            str(input_row["derived_sha256" if derived else "original_sha256"]),
         )
         if drawing is None:
             return None
@@ -165,6 +170,9 @@ class SqlVideoSourceReader:
             topic = str(context.get("topic", ""))[:120]
         learning = self._learning(session, revision, request.story_revision_id)
         return VideoSource(
+            confirmed_subject=run["subject_label"],
+            context_texts=context_texts(context),
+            main_subject_parts=tuple(main.get("visible_features") or ()),
             learning=learning,
             run_id=request.run_id,
             story_sha256=str(revision["story_sha256"]),
@@ -210,6 +218,8 @@ class SqlVideoSourceReader:
             ],
             # FEAT-099: what each sentence teaches, when the script kept its facts.
             **({"facts": list(stored["facts"])} if stored.get("facts") else {}),
+            # The tempo the accepted lengths assume; checked by the pipeline.
+            **({"voice_tempo": stored["voice_tempo"]} if "voice_tempo" in stored else {}),
         }
 
     def _drawing(self, key: str, expected_sha256: str) -> bytes | None:

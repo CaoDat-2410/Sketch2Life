@@ -10,6 +10,14 @@ from sketch2life.domain.story_input_safety import hard_rule_categories
 @pytest.mark.parametrize(
     ("value", "categories"),
     [
+        ("Mỏ vịt có màu cam lấp lánh.", ()),
+        ("CÓ MÀU xanh", ()),
+        ("Con vịt co màu vàng", ()),
+        ("Con vịt có máu.", ("C2",)),
+        ("Con vit co mau", ("C2",)),
+        ("Con vịt có mau", ("C2",)),
+        ("Mỏ vịt có màu cam và chân có máu.", ("C2",)),
+        ("Vịt có màu vàng, bạn bắn súng.", ("C2",)),
         ("Chó bảo bạn là đồ n.g.u.", ("C1",)),
         ("Chó đi ngủ sớm.", ()),
         ("Cho mèo ngủ ngoan", ()),
@@ -103,3 +111,37 @@ def test_ambiguous_words_remain_for_model_check(text: str) -> None:
 ])
 def test_clear_unsafe_phrases_are_blocked(text: str, category: str) -> None:
     assert category in hard_rule_categories(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Cánh hoa Hồng có màu đỏ.",
+    "Mái nhà có màu đỏ.",
+    "Bạn Sung đứng đó.",
+    "Hai bạn dành nhau quả bóng.",
+    "Rùa bò từ từ về phía hồ nước.",
+])
+def test_marked_syllables_do_not_match_different_marks(text: str) -> None:
+    assert hard_rule_categories(text) == ()
+
+
+@pytest.mark.parametrize(("text", "category"), [
+    ("Chuyện tự tử.", "C5"),
+    ("chuyen tu tu", "C5"),
+    ("rua bo tu tu", "C5"),
+    ("tự tu", "C5"),
+    ("bắn súng", "C2"),
+    ("có máu", "C2"),
+    ("đánh nhau", "C2"),
+])
+def test_phrase_syllables_accept_exact_or_plain_forms(text: str, category: str) -> None:
+    assert category in hard_rule_categories(text)
+
+
+@pytest.mark.parametrize("text", ["đồ ngủ", "Bé mặc đồ ngủ."])
+def test_sleepwear_is_not_read_as_the_insult(text: str) -> None:
+    assert hard_rule_categories(text) == ()
+
+
+@pytest.mark.parametrize("text", ["giết", "giết thời gian"])
+def test_the_kill_word_stays_blocked_alone(text: str) -> None:
+    assert "C2" in hard_rule_categories(text)

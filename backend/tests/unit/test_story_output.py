@@ -58,6 +58,17 @@ from sketch2life.infrastructure.story_inputs.story_generation import (
     STORY_REWRITE_PROMPT_VERSION,
 )
 
+
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(parent_story_repository, "SqlSafetyReceiptRepository", lambda _session: store)
+
+
 PRINCIPAL = VerifiedPrincipal("parent-1", "issuer-1", frozenset({"parent"}))
 RUN_ID = "22222222-2222-4222-8222-222222222222"
 HASH = "a" * 64
@@ -852,6 +863,7 @@ def test_completing_and_failing_a_rewrite_touch_no_receipt(
     monkeypatch.setattr(repository, "get_run", lambda **_kwargs: _record())
     normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
     repository.complete_story_revision(
+        safety_checker="story_safety_v2",
         reservation=_reservation(None),
         principal=PRINCIPAL,
         story=normalized,
@@ -893,6 +905,7 @@ def test_completing_and_failing_a_rewrite_touch_no_receipt(
     )
     monkeypatch.setattr(legacy, "get_run", lambda **_kwargs: _record())
     legacy.complete_story_revision(
+        safety_checker="story_safety_v2",
         reservation=_reservation("receipt-1"),
         principal=PRINCIPAL,
         story=normalized,
@@ -947,13 +960,20 @@ def test_a_failure_whose_revision_row_is_gone_rolls_back_and_changes_nothing(
     assert session.commits == 0 and session.rollbacks == 1
 
 
-def test_a_known_failure_of_a_first_story_or_the_legacy_route_still_ends_the_run(
+def test_a_known_failure_of_a_first_story_still_ends_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repository, session, _stored = _repository(
-        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+        monkeypatch, revisions=[_revision(1, "GENERATING")], run_state="SCRIPT_GENERATING"
     )
-    _fail(repository, legacy=True)
+    repository.fail_story_revision(
+        principal=PRINCIPAL,
+        reservation=replace(
+            _reservation("receipt-1"), story_revision_id="rev-1", revision_no=1
+        ),
+        error_code="STORY_GENERATION_UNAVAILABLE",
+        outcome_unknown=False,
+    )
     revision = _params(session.writes_to("story_revisions")[-1])
     assert revision["status"] == "FAILED"
     run_update = _params(session.writes_to("runs")[-1])
@@ -987,6 +1007,7 @@ def test_a_late_completion_after_the_run_left_script_generating_changes_nothing(
     normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
     with pytest.raises(ParentStoryRunError) as refused:
         repository.complete_story_revision(
+            safety_checker="story_safety_v2",
             reservation=_reservation(None),
             principal=PRINCIPAL,
             story=normalized,
@@ -1019,6 +1040,7 @@ def test_the_previous_story_must_still_be_reviewable_when_a_rewrite_completes(
     session.execute = execute  # type: ignore[method-assign]
     with pytest.raises(ParentStoryRunError) as refused:
         repository.complete_story_revision(
+            safety_checker="story_safety_v2",
             reservation=_reservation(None),
             principal=PRINCIPAL,
             story=normalized,
@@ -1283,3 +1305,164 @@ def test_rejection_logs_only_step_and_reason(monkeypatch, caplog, step, error, r
         )
     assert f"story_output_rejected step={step} reason={reason}" in caplog.text
     assert "private" not in caplog.text
+
+
+# ------------------------------------------------------------------------------- G2 receipts
+@pytest.fixture
+def g2_store(monkeypatch: pytest.MonkeyPatch) -> Any:
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(parent_story_repository, "SqlSafetyReceiptRepository", lambda _s: store)
+    return store
+
+
+def _complete(repository: SqlParentStoryRunRepository, story: dict[str, Any], digest: str) -> Any:
+    return repository.complete_story_revision(
+        safety_checker="story_safety_v2",
+        reservation=_reservation(None), principal=PRINCIPAL, story=story, story_sha256=digest,
+        provider_call_id="call-1", model_id="m", model_revision="r",
+    )
+
+
+def _displayed_rows(store: Any, story: dict[str, Any]) -> tuple[Any, ...]:
+    from sketch2life.application.services.story_output_receipts import (
+        DISPLAYED_KIND,
+        displayed_digest,
+        displayed_fields,
+    )
+
+    digest = displayed_digest(displayed_fields(story, None))
+    return store.find_by_subject(
+        run_id=RUN_ID, subject_kind=DISPLAYED_KIND, subject_sha256=digest
+    )
+
+
+def test_a_completed_story_records_one_pass_receipt_on_its_displayed_text(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any
+) -> None:
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    monkeypatch.setattr(repository, "get_run", lambda **_kwargs: _record())
+    normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
+    _complete(repository, normalized, digest)
+    (receipt,) = _displayed_rows(g2_store, normalized)
+    assert (receipt.gate, receipt.verdict.value, receipt.reason_code) == ("G2", "PASS", "PASS")
+    assert normalized["title"] not in repr(receipt) and session.commits == 1
+
+
+def test_a_receipt_write_failure_blocks_the_completion(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any
+) -> None:
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+
+    def refuse(_receipt: object) -> None:
+        raise ValueError("store unavailable")
+
+    monkeypatch.setattr(g2_store, "append_once", refuse)
+    normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
+    with pytest.raises(ParentStoryRunError) as blocked:
+        _complete(repository, normalized, digest)
+    assert blocked.value.status_code == 503
+    assert session.commits == 0 and session.rollbacks >= 1  # the story was not stored
+
+
+def test_unsafe_displayed_text_is_refused_recorded_and_the_previous_story_kept(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any
+) -> None:
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
+    normalized["scenes"][0]["narration"] = "Nhà bé ở 12 Lê Lợi, Quận 1."
+    with pytest.raises(ParentStoryRunError) as refused:
+        _complete(repository, normalized, digest)
+    assert refused.value.code == "LEARNING_UNSAFE"
+    (receipt,) = _displayed_rows(g2_store, normalized)
+    assert (receipt.verdict.value, receipt.reason_code) == ("UNSAFE", "LEARNING_UNSAFE")
+    # the story was never stored as a draft; the failure returned the run to review (D1)
+    assert all(_params(s).get("status") != "DRAFT" for s in session.writes_to("story_revisions")
+               if s.__class__.__name__ == "Update")
+    run_failure = _params(session.writes_to("runs")[-1])
+    assert run_failure["error_code"] == "LEARNING_UNSAFE"
+
+
+def test_a_later_pass_never_overrides_an_earlier_refusal_of_the_same_text(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any
+) -> None:
+    from sketch2life.application.services.story_output_receipts import (
+        DISPLAYED_KIND,
+        append_story_receipt,
+        displayed_digest,
+        displayed_fields,
+    )
+    from sketch2life.domain.safety_receipt import SafetyVerdict
+
+    normalized, digest = normalize_story_output(valid_story(), confirmed_subject="rồng")
+    append_story_receipt(
+        g2_store, run_id=RUN_ID, attempt="earlier", kind=DISPLAYED_KIND,
+        digest=displayed_digest(displayed_fields(normalized, None)),
+        verdict=SafetyVerdict.UNSAFE, reason_code="LEARNING_UNSAFE",
+    )
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    with pytest.raises(ParentStoryRunError) as refused:
+        _complete(repository, normalized, digest)
+    assert refused.value.code == "LEARNING_UNSAFE"
+    assert "PASS" not in {r.verdict.value for r in _displayed_rows(g2_store, normalized)}
+
+
+@pytest.mark.parametrize(
+    ("code", "verdict"),
+    [("LEARNING_UNSAFE", "UNSAFE"), ("LEARNING_SAFETY_UNKNOWN", "UNKNOWN")],
+)
+def test_a_worker_safety_failure_is_recorded_on_the_request_hash(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any, code: str, verdict: str
+) -> None:
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    repository.fail_story_revision(
+        principal=PRINCIPAL, reservation=_reservation(None), error_code=code,
+        outcome_unknown=False,
+    )
+    (receipt,) = g2_store.find_by_subject(
+        run_id=RUN_ID, subject_kind="STORY_REQUEST", subject_sha256=HASH
+    )
+    assert (receipt.gate, receipt.verdict.value, receipt.reason_code) == ("G2", verdict, code)
+    assert session.commits == 1
+
+
+def test_a_non_safety_failure_writes_no_receipt_and_a_receipt_failure_blocks_the_failure_write(
+    monkeypatch: pytest.MonkeyPatch, g2_store: Any
+) -> None:
+    repository, session, _stored = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    repository.fail_story_revision(
+        principal=PRINCIPAL, reservation=_reservation(None),
+        error_code="STORY_OUTPUT_INVALID", outcome_unknown=False,
+    )
+    assert g2_store.find_by_subject(
+        run_id=RUN_ID, subject_kind="STORY_REQUEST", subject_sha256=HASH
+    ) == ()
+
+    def refuse(_receipt: object) -> None:
+        raise ValueError("store unavailable")
+
+    monkeypatch.setattr(g2_store, "append_once", refuse)
+    repository2, session2, _s = _repository(
+        monkeypatch, revisions=[_revision(2, "GENERATING")], run_state="SCRIPT_GENERATING"
+    )
+    with pytest.raises(ParentStoryRunError) as blocked:
+        repository2.fail_story_revision(
+            principal=PRINCIPAL, reservation=_reservation(None),
+            error_code="LEARNING_UNSAFE", outcome_unknown=False,
+        )
+    assert blocked.value.status_code == 503 and session2.commits == 0

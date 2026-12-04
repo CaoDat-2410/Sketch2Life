@@ -233,7 +233,7 @@ def test_story_adapter_preserves_terminal_vs_unknown_outcomes(
     [
         ({"is_drawing": False, "visible_features": []}, "DRAWING_NOT_A_DRAWING"),
         ({"has_text": True, "text": "lop 2", "candidate_subject": ""}, "DRAWING_PERSONAL_DATA"),
-        ({"has_text": "no"}, "DRAWING_ANALYSIS_FAILED"),
+        ({"has_text": "no"}, "DRAWING_CHECK_UNKNOWN"),
     ],
 )
 def test_drawing_adapter_applies_the_input_check(fields: dict[str, object], code: str) -> None:
@@ -255,3 +255,18 @@ def test_drawing_adapter_applies_the_input_check(fields: dict[str, object], code
         )
 
     assert failure.value.code == code
+
+
+def test_malformed_drawing_safety_answer_has_distinct_unknown_evidence() -> None:
+    drawing = _png()
+    analyzer = ModalParentDrawingAnalyzer(
+        _Storage(drawing), client=_DrawingClient(fields={"is_drawing": None})  # type: ignore[arg-type]
+    )
+    with pytest.raises(DrawingAnalysisFailure) as raised:
+        analyzer.analyze(DrawingAnalysisRequest(
+            run_id="run-1", input_revision=1, derived_asset_ref="normalized/drawing.png",
+            derived_sha256=hashlib.sha256(drawing).hexdigest(), derived_size_bytes=len(drawing),
+        ))
+    assert raised.value.code == "DRAWING_CHECK_UNKNOWN"
+    assert raised.value.evidence.verdict == "UNKNOWN"
+    assert raised.value.evidence.reason_code == "DRAWING_CHECK_MALFORMED"

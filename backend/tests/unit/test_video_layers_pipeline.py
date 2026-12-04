@@ -19,6 +19,7 @@ from test_video_pipeline_orchestrator import (
     _Validator,
 )
 
+from sketch2life.application.video_pipeline import age_profile
 from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
 from sketch2life.application.video_pipeline.ports import SceneClip, VideoPipelineError
 from sketch2life.domain.layer_beats import scene_beats
@@ -231,6 +232,14 @@ def test_short_voices_keep_the_thirty_second_floor_with_evenly_spaced_scenes() -
     assert all(abs(scene.target_frames - 6 * 24) <= 2 for scene in result.plan.scenes)
 
 
+@pytest.fixture
+def no_band_hard_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Long voices that test scene lengthening; the band's hard maximum is tested on its own."""
+
+    monkeypatch.setitem(age_profile.BAND_HARD_MAX_SECONDS, "36-71", 90)
+
+
+@pytest.mark.usefixtures("no_band_hard_maximum")
 def test_enough_natural_speech_meets_both_silence_targets() -> None:
     source = voiced(learning_source(), 7)
     assembler = _Assembler()
@@ -247,6 +256,7 @@ def test_enough_natural_speech_meets_both_silence_targets() -> None:
     assert sum(gaps) / result.plan.total_ms < 0.10
 
 
+@pytest.mark.usefixtures("no_band_hard_maximum")
 def test_a_long_voice_lengthens_its_scene() -> None:
     jobs, result = fitted(voiced(learning_source(), 7), _Narration(seconds_per_letter=0.14))
 
@@ -385,6 +395,8 @@ def test_the_video_worker_service_is_told_about_the_story_pipeline() -> None:
     worker = compose[compose.index("\n  video-worker:\n") :]
 
     assert "SKETCH2LIFE_STORY_PIPELINE: ${SKETCH2LIFE_STORY_PIPELINE:-false}" in worker
+    drawn_text = "SKETCH2LIFE_STORY_VIDEO_DRAWN_TEXT_CHECK"
+    assert f"{drawn_text}: ${{{drawn_text}:-true}}" in worker
 
 
 def test_the_layers_engine_is_the_default_engine() -> None:
@@ -414,8 +426,35 @@ def test_the_layers_engine_is_chosen_by_name_and_checks_no_clip() -> None:
     assert cutting._preparation._cutter is not None
 
 
-def _voice_gaps(lines):
+class _Stretch:
+    """A stand-in for the ffmpeg tempo step: every sample held ``1 / tempo`` times as long."""
+
+    def __init__(self) -> None:
+        self.tempos: list[float] = []
+
+    def stretch(self, wav: bytes, tempo: float) -> bytes:
+        import array
+        import io
+        import wave
+
+        self.tempos.append(tempo)
+        with wave.open(io.BytesIO(wav), "rb") as reader:
+            params, raw = reader.getparams(), reader.readframes(reader.getnframes())
+        samples = array.array("h", raw)
+        longer = array.array(
+            "h", (samples[int(i * tempo)] for i in range(int(len(samples) / tempo)))
+        )
+        out = io.BytesIO()
+        with wave.open(out, "wb") as writer:
+            writer.setparams(params)
+            writer.writeframes(longer.tobytes())
+        return out.getvalue()
+
+
+def _voice_gaps(lines, voice_tempo=1.0):
     source = learning_source()
+    if voice_tempo != 1.0:
+        source.learning["voice_tempo"] = voice_tempo
     for scene, line in zip(source.learning["scenes"], lines, strict=True):
         scene["narration"] = line
     assembler = _Assembler()
@@ -423,7 +462,7 @@ def _voice_gaps(lines):
         timeline_generator=_Generator(_draft()), preparation=_Prep(), renderer=_Fits(),
         # The owner's render contains 340 letters/digits spoken in 21.6 seconds.
         narration=_Narration(seconds_per_letter=21.6 / 340),
-        assembler=assembler, validator=_Validator(),
+        assembler=assembler, validator=_Validator(), voice_tempo=_Stretch(),
     ).run(source)
     chunks = assembler.job.chunks
     gaps = [chunks[0].start_ms, result.plan.total_ms - chunks[-1].start_ms - chunks[-1].duration_ms]
@@ -449,7 +488,7 @@ def test_approved_dog_fallback_voice_and_backend_contract(fixture, monkeypatch):
     path = modal / "tests/fixtures" / fixture
     subject = json.loads(path.read_text(encoding="utf-8"))["main_subject"]
     request = {
-        "plot": True, "scene_count": 5, "scene_seconds": 6, "max_words": 23,
+        "plot": True, "scene_count": 5, "scene_seconds": 7, "max_words": 23,
         "fact_count": 0, "facts": [], "fact_source": "OBSERVATION",
     }
     story, block = safety_fallback({"confirmed_subject": subject["label"],
@@ -458,14 +497,15 @@ def test_approved_dog_fallback_voice_and_backend_contract(fixture, monkeypatch):
                                     "child_age_months": 60, "learning": request})
     check_learning_script(story, block, request=request, subject=subject["label"])
     lines = [scene["narration"] for scene in story["scenes"]]
-    speech_seconds = [sum(char.isalnum() for char in line) / (340 / 21.6) for line in lines]
-    assert all(seconds > 3 for seconds in speech_seconds), speech_seconds
-    assert sum(speech_seconds) >= 19.5, speech_seconds
-    total_ms, gaps = _voice_gaps(lines)
-    assert 30_000 <= total_ms <= 35_000
-    assert 1 - sum(gaps) / total_ms >= 0.65
+    from sketch2life.application.video_pipeline.planned_length import ESTIMATE_MARGIN_SECONDS
+
+    assert block["voice_tempo"] == 0.91
+    total_ms, gaps = _voice_gaps(lines, block["voice_tempo"])
+    assert 30_000 <= total_ms <= (35 - ESTIMATE_MARGIN_SECONDS) * 1000
+    # Owner pacing thresholds (not SRS): silence between the voice chunks, longest gap, long gaps.
+    assert sum(gaps) / total_ms <= 0.35
     assert max(gaps) <= 1_200
-    assert sum(gap > 900 for gap in gaps) <= 2, str(gaps)
+    assert sum(gap > 900 for gap in gaps) <= 3, str(gaps)
 
 
 def test_fable_voice_budget_at_render_calibrated_rate() -> None:

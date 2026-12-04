@@ -87,6 +87,7 @@ class RecordingGenerator:
             raise self.error
         story = valid_story()
         story["title"] = f"Rồng nhỏ lần {len(self.inputs)}"
+        story["_safety_checker"] = "story_safety_v2"
         return StoryGenerationResult(story, f"call-{len(self.inputs)}", "fixture-model", "1")
 
 

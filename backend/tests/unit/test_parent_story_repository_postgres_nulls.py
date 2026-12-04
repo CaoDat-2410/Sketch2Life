@@ -25,6 +25,17 @@ from sketch2life.infrastructure.persistence.parent_story_repository import (
     _sha256_json,
 )
 
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.infrastructure.persistence import parent_story_repository
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(parent_story_repository, "SqlSafetyReceiptRepository", lambda _session: store)
+
+
 _PRINCIPAL = VerifiedPrincipal("parent-1", "issuer-1", frozenset({"parent"}))
 _RUN_ID = "22222222-2222-4222-8222-222222222222"
 _HASH = "a" * 64
@@ -147,19 +158,22 @@ def test_activity_selection_idempotent_replay_survives_later_run_state(
         lambda **_kwargs: pytest.fail("exact idempotent replay must precede state validation"),
     )
 
-    selection = repository.select_activity(
+    view = object()
+    monkeypatch.setattr(repository, "get_run", lambda **_kwargs: view)
+
+    selected = repository.select_suggested_activity(
         principal=_PRINCIPAL,
         run_id=_RUN_ID,
+        expected_revision=1,
         suggestion_set_id="55555555-5555-4555-8555-555555555555",
         expected_understanding_revision=1,
         activity_index=0,
         idempotency_key="select-activity-1",
-        activity_selection_id="66666666-6666-4666-8666-666666666666",
     )
 
-    assert selection.activity_selection_id == selection_id
-    assert selection.activity_snapshot == {"title": "Quan sát lá"}
-    assert [kind for kind, _payload in session.events] == ["execute", "commit"]
+    assert selected is view
+    # Nothing is read or written for the replay: it commits and returns the run as it is now.
+    assert [kind for kind, _payload in session.events] == ["commit"]
 
 
 def _create(

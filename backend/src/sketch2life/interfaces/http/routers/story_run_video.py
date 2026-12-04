@@ -24,8 +24,8 @@ T-1b: ``video-unsuitable`` and ``complete`` answer 200 with the run envelope (th
 envelope for a replay on a run already being deleted). Check order, in one locked transaction:
 role, key syntax (400), owner-scoped lookup (404), replay, run state (409
 ``INVALID_STATE_TRANSITION``), run revision (409 ``STALE_REVISION`` with ``current_version``), then
-for ``video-unsuitable`` the current generation (409 ``STALE_REVISION``) and the regeneration cap
-(409 ``VIDEO_REGENERATION_LIMIT_REACHED``). No port is called and no storage reference is shown.
+for ``video-unsuitable`` the current generation (409 ``STALE_REVISION``); the mark hides the video
+at once, whatever the regeneration cap (G5). No port is called and no storage reference is shown.
 
 T-1c: ``playback-token`` (a grant, no database write: 404 for a foreign or deleted run, 409 when
 the run is not at ``VIDEO_READY`` or ``COMPLETED`` (V4-A T-1c-fix) with a ``READY`` generation, 503

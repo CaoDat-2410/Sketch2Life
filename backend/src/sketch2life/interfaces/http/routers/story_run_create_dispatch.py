@@ -130,6 +130,7 @@ def teacher_story_run_response(record: TeacherStoryRunRecord) -> TeacherStoryRun
         ),
         timeline=[ParentStoryTimelineEventV1.model_validate(event) for event in record.timeline],
         story_confirmation_required=record.story_confirmation_required,
+        artwork_retake_available=record.artwork_retake_available,
     )
 
 
