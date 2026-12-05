@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.compiler import compiles
@@ -26,6 +27,7 @@ from sketch2life.infrastructure.persistence.be1_models import (
 )
 from sketch2life.infrastructure.persistence.core_models import CoreAuditEntryModel
 from sketch2life.infrastructure.persistence.platform_models import PLATFORM_TABLES
+from sketch2life.infrastructure.platform_admin import email_throttle
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
 from sketch2life.interfaces.http.routers.auth_registration import router as auth_router
 from sketch2life.interfaces.http.routers.password_recovery import router as recovery_router
@@ -68,8 +70,36 @@ class IdentityDouble:
         return "https://example.test/verify?code=synthetic-secret"
 
 
+class ThrottleRedisDouble:
+    """Stands in for the shared Redis that admits account e-mail; admits unless told to wait."""
+
+    def __init__(self):
+        self.wait_seconds = 0
+
+    def from_url(self, _url, **_options):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def eval(self, _script, _key_count, *_keys):
+        return self.wait_seconds
+
+
 @pytest.fixture
-def account_api():
+def email_admission(monkeypatch):
+    double = ThrottleRedisDouble()
+    settings = SimpleNamespace(redis_url=SecretStr("redis://throttle.invalid"))
+    monkeypatch.setattr(email_throttle, "get_settings", lambda: settings)
+    monkeypatch.setattr(email_throttle, "Redis", double)
+    return double
+
+
+@pytest.fixture
+def account_api(email_admission):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -440,6 +470,28 @@ def test_recovery_is_neutral_and_email_worker_does_not_persist_action_links(acco
         assert deliver_pending(
             db, SimpleNamespace(smtp_from="test@example.test"), provider, fail
         ) == {"sent": 0, "failed": 0}
+
+
+@pytest.mark.parametrize(("configured", "status"), [(True, 429), (False, 503)])
+def test_account_email_is_not_queued_without_admission(
+    account_api, email_admission, monkeypatch, configured, status
+):
+    from sketch2life.infrastructure.persistence.platform_models import EmailDeliveryModel
+
+    client, engine, _, _ = account_api
+    if configured:
+        email_admission.wait_seconds = 42
+    else:
+        monkeypatch.setattr(
+            email_throttle, "get_settings", lambda: SimpleNamespace(redis_url=None)
+        )
+    setup = client.post(
+        BASE + "/admin-account/setup-email", headers={"Idempotency-Key": "refused-setup"}
+    )
+    recovery = client.post("/api/auth/v1/password-recovery", json={"email": "admin@example.test"})
+    assert setup.status_code == recovery.status_code == status
+    with Session(engine) as db:
+        assert db.scalar(select(EmailDeliveryModel)) is None
 
 
 def test_account_mutation_replay_and_stale_revision(account_api):
