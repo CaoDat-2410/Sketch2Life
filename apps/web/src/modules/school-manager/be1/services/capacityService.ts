@@ -145,10 +145,12 @@ function parseCapacity(value: unknown, organizationId: string): Be1OrganizationC
 
 function responseEtag(header: string | null, revision: number): string {
   const expected = '"' + revision + '"';
-  if (header !== null && header !== expected) {
+  // Proxies may weaken the transport ETag when compressing the response.
+  // Commands use the validated body revision, never the weak transport tag.
+  if (header !== null && header !== expected && header !== "W/" + expected) {
     throw new Error("BE1 returned an invalid capacity revision.");
   }
-  return header ?? expected;
+  return expected;
 }
 
 function validateCommand(body: CapacityCommand): void {

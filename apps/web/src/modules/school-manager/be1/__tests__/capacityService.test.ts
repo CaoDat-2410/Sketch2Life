@@ -72,6 +72,18 @@ describe("capacityService", () => {
     await expect(capacityService.getCapacity("org/qa")).rejects.toThrow("invalid capacity response");
   });
 
+  it("accepts a proxy-weakened ETag and uses the body revision for commands", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(okResponse(capacity({ revision: 0 }), 'W/"0"'));
+    const result = await capacityService.getCapacity("org/qa");
+    expect(result.etag).toBe('"0"');
+    expect(result.revision).toBe(0);
+  });
+
+  it("rejects a weak ETag whose revision differs from the body", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(okResponse(capacity({ revision: 4 }), 'W/"3"'));
+    await expect(capacityService.getCapacity("org/qa")).rejects.toThrow("invalid capacity revision");
+  });
+
   it.each(["cancel_renewal", "resume_renewal"] as const)("sends %s with only the action field", async (action) => {
     const updated = capacity({ revision: 5 });
     vi.mocked(fetch).mockResolvedValueOnce(okResponse(updated, '"5"'));
