@@ -1,5 +1,5 @@
 import type { AuthTokenPort } from '../../application/ports/ParentPorts';
-import { ParentApiError, apiErrorFromResponse, createRequestId } from './ParentApi';
+import { ParentApiError, apiErrorFromResponse, createRequestId, tokenFailure } from './ParentApi';
 
 /**
  * Small request helper shared by the generic upload session adapter and the job status poller.
@@ -50,7 +50,7 @@ export async function executeParentRequest<T>(
     const response = await dependencies.fetcher(`${baseUrl}${request.path}`, {
       method: request.method,
       headers: {
-        Authorization: `Bearer ${await dependencies.auth.getIdToken()}`,
+        Authorization: `Bearer ${await dependencies.auth.getIdToken().catch((error: unknown) => { throw tokenFailure(error, requestId); })}`,
         Accept: 'application/json',
         'X-Request-ID': requestId,
         ...request.headers,

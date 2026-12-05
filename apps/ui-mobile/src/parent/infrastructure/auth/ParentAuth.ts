@@ -188,7 +188,7 @@ export class ParentAuth implements ParentIdentityPort {
 
   async getIdToken(): Promise<string> {
     const active = this.session;
-    if (!active) throw new Error('Đăng nhập để tiếp tục.');
+    if (!active) throw new ParentAuthError('AUTH_REQUIRED', 'Đăng nhập để tiếp tục.');
     if (active.expiresAt > Date.now() + 60_000) return active.idToken;
     if (!this.refreshInFlight) this.refreshInFlight = this.refresh(active);
     try {
@@ -308,6 +308,9 @@ export class ParentAuth implements ParentIdentityPort {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(active.refreshToken)}`,
+    }).catch(() => {
+      // A transient network failure is not a lost session: the same session can refresh later.
+      throw new ParentAuthError('AUTH_NETWORK_ERROR', 'Không kết nối được Firebase Auth.');
     });
     const payload = await this.readFirebase(response);
     this.session = this.toSession(payload, active.user);

@@ -9,7 +9,7 @@ from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import (
     Field,
@@ -153,6 +153,7 @@ class Settings(BaseSettings):
     vnpay_server_ip: str = ""
     vnpay_return_url: str = ""
     vnpay_ipn_url: str = ""
+    vnpay_mobile_return_url: str = ""
     billing_provider_timeout_seconds: int = Field(default=35, ge=30, le=60)
     storage_example_enabled: bool = False
     storage_example_max_upload_bytes: int = Field(
@@ -327,6 +328,20 @@ class Settings(BaseSettings):
             and query_endpoint.path == "/merchant_webapi/api/transaction"
             and query_server_ip_configured
         )
+
+    @property
+    def vnpay_mobile_return_target_url(self) -> str:
+        """HTTPS page VNPAY returns the mobile browser to; it hands over to the app.
+
+        Explicit setting first; otherwise the bridge route on the host that already serves the IPN.
+        """
+        if self.vnpay_mobile_return_url:
+            return self.vnpay_mobile_return_url
+        parsed = urlsplit(self.vnpay_ipn_url)
+        if not parsed.netloc or not parsed.path.endswith("/vnpay/ipn"):
+            return ""
+        path = parsed.path[: -len("/ipn")] + "/return/mobile"
+        return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
     @property
     def vnpay_sandbox_enabled(self) -> bool:

@@ -102,7 +102,7 @@ describe('Parent quota and payment contracts', () => {
     ]);
     expect(new Headers(requests[0].init?.headers).get('Authorization')).toBe('Bearer verified-parent-token');
     expect(new Headers(requests[4].init?.headers).get('Idempotency-Key')).toBe('checkout-key-1');
-    expect(JSON.parse(String(requests[4].init?.body))).toEqual({ product_id: 'product-1', provider: 'VNPAY', payment_mode: 'MANUAL' });
+    expect(JSON.parse(String(requests[4].init?.body))).toEqual({ product_id: 'product-1', provider: 'VNPAY', payment_mode: 'MANUAL', return_target: 'mobile' });
     expect(requests[5].init?.body).toBeUndefined();
     expect(requests[6].init?.body).toBeUndefined();
   });
@@ -220,5 +220,17 @@ describe('Parent quota and payment contracts', () => {
     expect(videoScreen).toContain('Lượt tháng còn {remainingByGrantKind.included} · lượt mua thêm còn {remainingByGrantKind.topUp}.');
     expect(videoScreen).toContain('props.quotaExceeded ? <SecondaryButton label="Mua thêm lượt"');
     expect(videoScreen).not.toContain('props.quotaExceeded && props.quotaSummary ? <SecondaryButton');
+  });
+  it('tells a lost session from a failed token refresh', async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    const lost = Object.assign(new Error('x'), { code: 'AUTH_REQUIRED' });
+    const refreshOffline = Object.assign(new Error('x'), { code: 'AUTH_NETWORK_ERROR' });
+    const expired = Object.assign(new Error('x'), { code: 'TOKEN_EXPIRED' });
+    const apiFor = (error: Error) => new ParentApi(
+      { getIdToken: vi.fn(async () => { throw error; }) }, fetcher, 'https://api.synthetic.test');
+    await expect(apiFor(lost).getVideoQuota()).rejects.toMatchObject({ code: 'AUTH_REQUIRED', status: 401 });
+    await expect(apiFor(expired).getVideoQuota()).rejects.toMatchObject({ code: 'AUTH_REQUIRED', status: 401 });
+    await expect(apiFor(refreshOffline).getVideoQuota()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

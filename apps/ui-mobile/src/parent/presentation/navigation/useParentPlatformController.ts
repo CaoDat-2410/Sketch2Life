@@ -249,7 +249,13 @@ export function useParentPlatformController(application: ParentApplicationModule
         quotaResumeHandler.current();
       }
     });
-    return () => subscription.remove();
+    // The payment page hands the browser back to the app through this link; check the invoice then.
+    const linkSubscription = Linking.addEventListener('url', ({ url }) => {
+      if (url.startsWith('sketch2life-parent://payment-return') && checkoutWasOpened.current) {
+        quotaResumeHandler.current();
+      }
+    });
+    return () => { subscription.remove(); linkSubscription.remove(); };
   }, []);
 
   /** Sign-out or another account: nothing of the previous account's inbox or run list may stay in memory. */

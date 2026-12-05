@@ -6,9 +6,10 @@ import hashlib
 import json
 import logging
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,38 @@ from sketch2life.interfaces.http.be1_runtime import get_db
 
 router = APIRouter(prefix="/api/payment-callbacks/v1", tags=["Payment callbacks"])
 logger = logging.getLogger(__name__)
+
+
+MOBILE_RETURN_SCHEME = "sketch2life-parent"
+
+_MOBILE_RETURN_PAGE = """<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0;url={link}">
+<title>Quay lại Sketch2Life</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:48px 24px">
+<h1 style="font-size:20px">Đang quay lại ứng dụng Sketch2Life…</h1>
+<p>Nếu ứng dụng chưa tự mở, bấm nút bên dưới. Kết quả thanh toán được kiểm tra trong ứng dụng.</p>
+<p><a href="{link}" style="display:inline-block;padding:12px 24px;background:#6d35c9;color:#fff;border-radius:999px;text-decoration:none">Mở Sketch2Life</a></p>
+<script>window.location.replace({link_json});</script>
+</body></html>"""
+
+
+@router.get("/vnpay/return/mobile", include_in_schema=False)
+def vnpay_return_mobile(invoice: str = "") -> HTMLResponse:
+    """Hand the browser VNPAY returned to back to the Parent app.
+
+    Nothing in the query is trusted or echoed: the invoice id is only a routing hint, and the app
+    reconciles the invoice with the server before showing any result.
+    """
+    try:
+        invoice_id = str(UUID(invoice))
+    except ValueError:
+        invoice_id = ""
+    link = f"{MOBILE_RETURN_SCHEME}://payment-return" + (f"?invoice={invoice_id}" if invoice_id else "")
+    page = _MOBILE_RETURN_PAGE.replace("{link_json}", json.dumps(link)).replace("{link}", link)
+    return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 def _digest(payload: dict[str, Any]) -> str:

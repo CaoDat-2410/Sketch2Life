@@ -157,9 +157,15 @@ def create_vnpay_checkout(
     order_info: str,
     client_ip: str,
     transaction_date: str,
+    return_target: str = "web",
 ) -> dict[str, Any]:
     if not settings.vnpay_payment_configured:
         raise ProviderError("VNPAY_NOT_CONFIGURED", 503)
+    return_url = (
+        settings.vnpay_mobile_return_target_url
+        if return_target == "mobile"
+        else settings.vnpay_return_url
+    )
     try:
         normalized_ip = str(ip_address(client_ip))
     except ValueError:
@@ -176,7 +182,7 @@ def create_vnpay_checkout(
         "vnp_OrderType": "other",
         "vnp_Locale": "vn",
         "vnp_ReturnUrl": _append_invoice(
-            _require_callback_url(settings.vnpay_return_url, settings.env), invoice_id
+            _require_callback_url(return_url, settings.env), invoice_id
         ),
         "vnp_IpAddr": normalized_ip,
         "vnp_CreateDate": transaction_date,
