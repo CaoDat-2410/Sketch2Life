@@ -121,7 +121,7 @@ describe("Teacher assignment card (FEAT-066 M9-B)", () => {
     expect(screen.getByRole("button", { name: "Gỡ giáo viên phụ trách" })).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(1);
     rerender(<TeacherAssignmentCard selectedClass={{ class_id: "class-2", display_name: "Lớp Chồi", state: "active" }} onAssigned={vi.fn()} />);
-    expect(screen.getByText(/chưa thể thay đổi giáo viên/)).toBeTruthy();
+    expect(screen.getByText(/Chưa tải đủ thông tin phân công/)).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(1);
     rerender(<TeacherAssignmentCard selectedClass={openClass} onAssigned={vi.fn()} />);
     expect(await screen.findByText("Chưa có Giáo viên nào của tổ chức đủ điều kiện.")).toBeTruthy();

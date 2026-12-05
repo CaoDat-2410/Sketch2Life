@@ -404,7 +404,7 @@ export function TeacherAssignmentCard({
       </Alert>
     );
   } else if (!hasAssignmentRevision) {
-    body = <Alert role="status" tone="warning">Máy chủ chưa trả phiên bản phân công của lớp; tạm thời chưa thể thay đổi giáo viên.</Alert>;
+    body = <Alert role="status" tone="warning">Chưa tải đủ thông tin phân công. Hãy tải lại danh sách lớp trước khi thay đổi giáo viên.</Alert>;
   } else if (selectedClass.has_active_teacher !== true && selectedClass.has_active_teacher !== false) {
     body = <Alert role="status" tone="warning">Chưa xác định được trạng thái giáo viên phụ trách; hãy tải lại danh sách lớp.</Alert>;
   } else if (candidatesLoaded && !loading && !error && candidates.length === 0 && !isReassignment) {

@@ -102,3 +102,46 @@ html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-di
   html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-invitation-form > .cozy-form-actions { padding-top: 0; }
   html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.manager-teacher-invitation-form, .manager-business-create-class) .cozy-form-actions > button { width: 100%; }
 }
+
+/* Audit fixes: long labels and result text must not force wider columns. */
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-card-heading {
+  flex-wrap: wrap; align-items: center;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-card-heading > * { min-width: 0; max-width: 100%; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-card-heading h2 {
+  overflow-wrap: anywhere;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-card-heading h2 svg { flex-shrink: 0; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-quota-invoice-actions {
+  min-width: 0; max-width: 100%;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-quota-invoice-actions .manager-quota-inline-result {
+  min-width: 0; max-width: min(260px, 100%); white-space: normal; overflow-wrap: anywhere;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.assignment-class-name, .manager-feedback-thread > span, .school-manager-overview-identity strong) {
+  min-width: 0; overflow-wrap: anywhere;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-directory td:not(:last-child) {
+  overflow-wrap: anywhere;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .koi-roster-class .pa-stat-card {
+  flex-direction: column; justify-content: flex-start;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .koi-roster-class .pa-stat-card > div:first-child { order: 2; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .koi-roster-class .pa-stat-card > div:nth-child(2) { order: 1; min-height: 36px; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .koi-roster-class .pa-stat-card p { margin: 0; }
+@media (max-width: 700px) {
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-card-heading { gap: 12px; }
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-data-request-id-list li { flex-wrap: wrap; }
+}
+
+/* Keep supporting billing text readable at normal browser zoom. */
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-quota-table { font-size: 13px; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-quota-table td strong { font-size: 13px; }
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.manager-quota-table th, .manager-quota-table td small, .manager-quota-status, .manager-quota-provider-note, .manager-quota-product-top small, .manager-quota-product p, .manager-quota-product-units span) {
+  font-size: 12px; line-height: 1.6;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.manager-quota-cancel, .manager-quota-reconcile, .manager-quota-continue) {
+  min-height: 36px; font-size: 12px;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-quota-checkout-actions > button { min-height: 44px; font-size: 13px; }
