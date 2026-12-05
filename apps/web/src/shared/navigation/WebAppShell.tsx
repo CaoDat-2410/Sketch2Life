@@ -38,7 +38,6 @@ import {
   UserRound,
   Users,
   Video,
-  WandSparkles,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -80,7 +79,6 @@ export const TEACHER_NAVIGATION: PortalNavigationGroup[] = [
     label: "Học liệu",
     items: [
       { href: "/teacher/t02-lesson-authoring", label: "Giáo án", icon: BookOpen, state: "available" },
-      { href: "/teacher/t13-ai-lesson-workflow", label: "Gợi ý giáo án AI", icon: WandSparkles, state: "available" },
       { href: "/teacher/t03-document-import-review", label: "Nhập tài liệu", icon: FileUp, state: "available" },
       { href: "/teacher/t12-activities", label: "Hoạt động", icon: Puzzle, state: "available" },
       { href: "/teacher/svg-catalog", label: "Danh mục SVG", icon: Shapes, state: "available" },

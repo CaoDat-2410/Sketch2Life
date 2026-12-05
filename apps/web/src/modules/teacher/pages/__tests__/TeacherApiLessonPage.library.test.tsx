@@ -5,6 +5,7 @@ import { PortalSessionProvider } from "../../../../shared/auth/PortalSessionCont
 import { backendApi } from "../../../../shared/api/backendApi";
 import type { PublicLessonHit, RemixLessonResult } from "../../../../shared/api/teacherLessonLibraryApi";
 import { TeacherApiLessonPage } from "../TeacherApiLessonPage";
+import { clearAiWorkflowSession } from "../../services/aiWorkflowSession";
 
 const library = vi.hoisted(() => ({ searchPublicLessons: vi.fn(), remixLesson: vi.fn(), listLessonVersions: vi.fn() }));
 vi.mock("../../../../shared/api/teacherLessonLibraryApi", async () => ({
@@ -26,6 +27,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearAiWorkflowSession();
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllMocks();

@@ -103,8 +103,8 @@ describe("Teacher AI navigation continuity", () => {
     ["Video mẫu", "/teacher/t06-sample-story-run?occurrence=occ-1", "Sample video route"],
     ["Chiếu cho lớp", "/teacher/t07-video-presentation-confirmation?occurrence=occ-1", "Class projection route"],
   ])("keeps workflow state while following %s and returning", async (label, targetPath, targetHeading) => {
-    renderTeacher("/teacher/t13-ai-lesson-workflow");
-    const topic = await screen.findByLabelText(/Chủ đề/) as HTMLInputElement;
+    renderTeacher("/teacher/t02-lesson-authoring");
+    const topic = await screen.findByLabelText(/^Chủ đề/, { selector: "#lesson-topic" }) as HTMLInputElement;
     fireEvent.change(topic, { target: { value: "Continuity draft" } });
     let runId = 0;
     act(() => { runId = beginAiTask("suggestion"); });
@@ -116,17 +116,23 @@ describe("Teacher AI navigation continuity", () => {
     await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe(targetPath));
     expect(screen.getByRole("heading", { name: targetHeading })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("link", { name: /Gợi ý giáo án AI/ }));
-    await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe("/teacher/t13-ai-lesson-workflow"));
-    expect((screen.getByLabelText(/Chủ đề/) as HTMLInputElement).value).toBe("Continuity draft");
+    fireEvent.click(screen.getByRole("link", { name: /^Giáo án/ }));
+    await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe("/teacher/t02-lesson-authoring"));
+    expect((screen.getByLabelText(/^Chủ đề/, { selector: "#lesson-topic" }) as HTMLInputElement).value).toBe("Continuity draft");
     expect(getAiTaskMark("suggestion")?.runId).toBe(runId);
     expect(getAiTaskMark("suggestion")?.status).toBe("pending");
+  });
+
+  it("sends the retired AI suggestion address to the lesson form", async () => {
+    renderTeacher("/teacher/t13-ai-lesson-workflow");
+    expect(await screen.findByRole("button", { name: "Gợi ý giáo án bằng AI" })).toBeTruthy();
+    expect(screen.getByTestId("current-route").textContent).toBe("/teacher/t02-lesson-authoring");
   });
 
   it("registers one leave warning while any task is pending and removes it afterwards", async () => {
     const addListener = vi.spyOn(window, "addEventListener");
     const removeListener = vi.spyOn(window, "removeEventListener");
-    renderTeacher("/teacher/t13-ai-lesson-workflow");
+    renderTeacher("/teacher/t02-lesson-authoring");
     expect(addListener.mock.calls.filter(([type]) => type === "beforeunload")).toHaveLength(0);
 
     let suggestionRun = 0;
@@ -168,7 +174,7 @@ describe("Teacher AI navigation continuity", () => {
       window.dispatchEvent(event);
       preventedAtLogout = event.defaultPrevented;
     });
-    renderTeacher("/teacher/t13-ai-lesson-workflow");
+    renderTeacher("/teacher/t02-lesson-authoring");
     act(() => {
       beginAiTask("suggestion");
       beginAiTask(svgTaskStatusKey("occ-1"));

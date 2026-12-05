@@ -5,6 +5,7 @@ import { PortalSessionProvider } from "../../../../shared/auth/PortalSessionCont
 import { BackendApiError, backendApi, type AccessGrant, type TeacherLessonDetail } from "../../../../shared/api/backendApi";
 import type { PublicLessonHit } from "../../../../shared/api/teacherLessonLibraryApi";
 import { TeacherApiLessonPage } from "../TeacherApiLessonPage";
+import { clearAiWorkflowSession } from "../../services/aiWorkflowSession";
 
 const mocks = vi.hoisted(() => ({
   searchPublicLessons: vi.fn(),
@@ -184,6 +185,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearAiWorkflowSession();
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -215,7 +217,7 @@ describe("TeacherApiLessonPage UX restructure", () => {
     expect(createLesson).not.toHaveBeenCalled();
   });
 
-  it("warns before unload only while lesson content has unsaved changes", async () => {
+  it("warns before unload for unsaved edits of a saved lesson, while a new draft is kept in the session", async () => {
     vi.spyOn(backendApi, "teacherLesson").mockResolvedValueOnce(makeDetail("lesson-1", "Giáo án một"));
     const updateLesson = vi.spyOn(backendApi, "updateLesson").mockResolvedValueOnce(
       makeDetail("lesson-1", "Giáo án đã lưu", { revision: 2 }),
@@ -239,7 +241,7 @@ describe("TeacherApiLessonPage UX restructure", () => {
     fireEvent.change(titleInput, { target: { value: "Bản nháp mới" } });
     warning = beforeUnloadEvent();
     window.dispatchEvent(warning);
-    expect(warning.defaultPrevented).toBe(true);
+    expect(warning.defaultPrevented).toBe(false);
 
     fireEvent.change(titleInput, { target: { value: "" } });
     warning = beforeUnloadEvent();

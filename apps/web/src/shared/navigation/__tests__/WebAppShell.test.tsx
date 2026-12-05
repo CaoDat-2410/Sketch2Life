@@ -221,17 +221,15 @@ describe("cozy role shell", () => {
     expect(catalog?.state).toBe("available");
   });
 
-  it("keeps the requested Teacher navigation order and distinct AI icon", () => {
+  it("keeps the requested Teacher navigation order with AI help inside the lesson entry", () => {
     expect(TEACHER_NAVIGATION.map((group) => group.label)).toEqual(["", "Học liệu", "Lên lớp", "Tài khoản"]);
     expect(TEACHER_NAVIGATION.map((group) => group.items.map((item) => item.label))).toEqual([
       ["Tổng quan"],
-      ["Giáo án", "Gợi ý giáo án AI", "Nhập tài liệu", "Hoạt động", "Danh mục SVG", "Phản hồi giáo án"],
+      ["Giáo án", "Nhập tài liệu", "Hoạt động", "Danh mục SVG", "Phản hồi giáo án"],
       ["Lớp được phân công", "Buổi dạy", "Lịch sử buổi dạy"],
       ["Hộp thư", "Hồ sơ cá nhân"],
     ]);
-    const lesson = TEACHER_NAVIGATION.flatMap((group) => group.items).find((item) => item.href === "/teacher/t02-lesson-authoring");
-    const aiSuggestion = TEACHER_NAVIGATION.flatMap((group) => group.items).find((item) => item.href === "/teacher/t13-ai-lesson-workflow");
-    expect(aiSuggestion?.icon).not.toBe(lesson?.icon);
+    expect(TEACHER_NAVIGATION.flatMap((group) => group.items).some((item) => item.href === "/teacher/t13-ai-lesson-workflow")).toBe(false);
     expect(TEACHER_NAVIGATION.flatMap((group) => group.items).some((item) => item.href === "/teacher/t02-presentation")).toBe(false);
   });
 
@@ -271,30 +269,30 @@ describe("Teacher AI navigation status", () => {
     ["failed", "Yêu cầu AI chưa thành công", "lucide-triangle-alert"],
   ] as const)("shows the %s icon, accessible label, title and live announcement", (status, label, iconClass) => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace", {
-      "/teacher/t13-ai-lesson-workflow": status,
+      "/teacher/t02-lesson-authoring": status,
     });
-    const link = screen.getByRole("link", { name: "Gợi ý giáo án AI " + label });
+    const link = screen.getByRole("link", { name: "Giáo án " + label });
     expect(link.getAttribute("title")).toBe(label);
     expect(link.querySelector(".s2l-nav-ai-status")?.getAttribute("aria-hidden")).toBe("true");
     const statusIcon = link.querySelector(".s2l-nav-ai-status svg");
     expect(statusIcon?.getAttribute("aria-hidden")).toBe("true");
     expect(statusIcon?.getAttribute("class")).toContain(iconClass);
-    expect(screen.getByRole("status").textContent).toContain("Gợi ý giáo án AI: " + label);
+    expect(screen.getByRole("status").textContent).toContain("Giáo án: " + label);
   });
 
   it("keeps the link name unchanged when no status is supplied", () => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace");
-    const link = screen.getByRole("link", { name: "Gợi ý giáo án AI" });
+    const link = screen.getByRole("link", { name: "Giáo án" });
     expect(link.getAttribute("title")).toBeNull();
     expect(link.querySelector(".s2l-visually-hidden")).toBeNull();
   });
 
   it("keeps the live region available with a collapsed group and closed phone menu", () => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t09-history", {
-      "/teacher/t13-ai-lesson-workflow": "failed",
+      "/teacher/t02-lesson-authoring": "failed",
     });
     const liveRegion = document.querySelector('[role="status"][aria-live="polite"]');
-    expect(liveRegion?.textContent).toContain("Gợi ý giáo án AI: Yêu cầu AI chưa thành công");
+    expect(liveRegion?.textContent).toContain("Giáo án: Yêu cầu AI chưa thành công");
     expect(liveRegion?.closest("aside")).toBeNull();
     expect(screen.getByRole("button", { name: "Học liệu" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "Lên lớp" }).getAttribute("aria-expanded")).toBe("true");

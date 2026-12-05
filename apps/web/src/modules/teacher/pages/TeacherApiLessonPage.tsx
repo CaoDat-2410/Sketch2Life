@@ -23,6 +23,10 @@ import { useUnsavedDraftGuard } from "../../../shared/hooks/useUnsavedDraftGuard
 import { commandSignature, isStaleRevision, keyForCommand } from "../services/commandKeys";
 import { teacherStatusMeta } from "../services/teacherStatus";
 import { isTeacherAgeBand, TEACHER_AGE_BANDS } from "../services/ageBands";
+import { AutoGrowTextarea } from "../components/AutoGrowTextarea";
+import { LessonAiAssist } from "../components/LessonAiAssist";
+import { clearAiWorkflowDraft, useAiWorkflowState } from "../services/aiWorkflowSession";
+import { BLANK_LESSON, blankActivityDraft, type LessonAiReview } from "../services/lessonAiDraft";
 import { LessonVersionsPanel } from "../components/LessonVersionsPanel";
 import { TeacherPrivateSharePanel } from "../components/TeacherPrivateSharePanel";
 import { PublicLessonSearchPanel } from "../components/PublicLessonSearchPanel";
@@ -47,31 +51,7 @@ function activityHasDetails(activity: LessonActivity): boolean {
   );
 }
 
-const blankActivity = (): LessonActivity => ({
-  title: "",
-  objective: "",
-  materials_text: "",
-  preparation_text: "",
-  instructions_text: "",
-  observation_notes: "",
-  safety_notes: "",
-  activity_kind: "outdoor",
-});
-
-const blankContent = (): LessonContent => ({
-  locale: "vi-VN",
-  title: "",
-  topic: "",
-  target_age_band_ref: "",
-  target_age_band_version: 0,
-  objectives: [""],
-  drawing_subject: "",
-  drawing_steps_text: "",
-  subject_learning_notes: "",
-  script_direction: null,
-  script_following_allowed: false,
-  activities: [blankActivity()],
-});
+const blankContent = (): LessonContent => ({ ...BLANK_LESSON, objectives: [""], activities: [blankActivityDraft()] });
 
 type LessonSummaryWithState = LessonSummary & { state?: string };
 
@@ -88,7 +68,14 @@ export function TeacherApiLessonPage() {
   const [items, setItems] = useState<LessonSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TeacherLessonDetail | null>(null);
-  const [content, setContent] = useState<LessonContent>(blankContent);
+  // A saved lesson is edited locally; a new one lives in the session draft, so an AI request and
+  // what the Teacher typed survive moving to another screen.
+  const [editContent, setContent] = useState<LessonContent>(blankContent);
+  const [draft, setDraft] = useAiWorkflowState<LessonContent>("lessonDraft", BLANK_LESSON);
+  const [aiReview, setAiReview] = useAiWorkflowState<LessonAiReview>("aiReview", "none");
+  const [aiBusy] = useAiWorkflowState("busy", "");
+  const [createCommand, setCreateCommand] = useAiWorkflowState<{ signature: string; key: string } | null>("createCommand", null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -112,7 +99,11 @@ export function TeacherApiLessonPage() {
   const hiddenArchivedLessonIds = useRef(new Set<string>());
   const organizationId = configuredOrganizationId();
   const hasAuthBridge = hasFirebaseAuthBridge();
-  const hasUnsavedContent = JSON.stringify(content) !== JSON.stringify(detail?.current_version.content ?? blankContent());
+  const content = selectedId ? editContent : draft;
+  const hasUnsavedContent = Boolean(selectedId) && JSON.stringify(editContent) !== JSON.stringify(detail?.current_version.content ?? blankContent());
+  const hasNewDraft = JSON.stringify(draft) !== JSON.stringify(BLANK_LESSON);
+  const suggesting = !selectedId && aiBusy === "suggestion";
+  const needsReview = !selectedId && aiReview === "pending";
   const ageBand = TEACHER_AGE_BANDS.find((band) => band.ref === content.target_age_band_ref && band.version === content.target_age_band_version);
   const drawingLines = splitPreviewNotes(content.drawing_steps_text).map(parseLessonDrawingStep);
   const preview = useTeacherLessonPreview({
@@ -234,7 +225,15 @@ export function TeacherApiLessonPage() {
     }
   };
 
-  const updateContent = (change: Partial<LessonContent>) => setContent((current) => ({ ...current, ...change }));
+  const updateContent = (change: Partial<LessonContent>) => {
+    if (selectedId) {
+      setContent((current) => ({ ...current, ...change }));
+      return;
+    }
+    setDraft((current) => ({ ...current, ...change }));
+    // An edit after the confirmation asks for it again.
+    setAiReview((current) => (current === "confirmed" ? "pending" : current));
+  };
   const updateActivity = (index: number, change: Partial<LessonActivity>) => updateContent({
     activities: content.activities.map((activity, i) => i === index ? { ...activity, ...change } : activity),
   });
@@ -249,6 +248,16 @@ export function TeacherApiLessonPage() {
     setRemixProvenance(null);
     setActiveTab("content");
     setSearchDisclosureOpen(false);
+  };
+
+  const startNewDraft = () => {
+    clearAiWorkflowDraft();
+    newLesson();
+  };
+
+  const requestNewLesson = () => {
+    if (hasUnsavedContent || (!selectedId && hasNewDraft)) setConfirmReset(true);
+    else newLesson();
   };
 
   const openRemixedLesson = (result: RemixLessonResult, hit: PublicLessonHit) => {
@@ -302,6 +311,7 @@ export function TeacherApiLessonPage() {
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (needsReview || suggesting) return;
     const payload = normalizedContent();
     if (!isTeacherAgeBand(payload.target_age_band_ref, payload.target_age_band_version)) {
       setDetailError("Hãy chọn nhóm tuổi.");
@@ -315,14 +325,16 @@ export function TeacherApiLessonPage() {
       setDetailError("Số mục tiêu tối đa 12 và mỗi mục tiêu tối đa 1.000 ký tự.");
       return;
     }
+    if (payload.drawing_steps_text.length > 4000 || payload.subject_learning_notes.length > 5000) {
+      setDetailError("Các bước vẽ tối đa 4.000 ký tự và ghi chú kiến thức tối đa 5.000 ký tự.");
+      return;
+    }
     setSaving(true);
     setDetailError(null);
+    // The create key is kept with the draft: a retry after leaving the screen reuses it.
     const createSignature = JSON.stringify(["create-lesson", organizationId, payload]);
-    let createKey = mutationKeys.current.get(createSignature);
-    if (!detail && !createKey) {
-      createKey = createIdempotencyKey();
-      mutationKeys.current.set(createSignature, createKey);
-    }
+    const createKey = createCommand?.signature === createSignature ? createCommand.key : createIdempotencyKey();
+    if (!detail) setCreateCommand({ signature: createSignature, key: createKey });
     // FEAT-066 C4: the update key belongs to this lesson, revision and payload (retry reuses it).
     const updateSignature = detail
       ? commandSignature("update-lesson", organizationId, detail.lesson_id, detail.revision, payload)
@@ -338,7 +350,7 @@ export function TeacherApiLessonPage() {
         { contract: "LessonSummaryV1", lesson_id: result.lesson_id, title: payload.title, topic: payload.topic, current_version_no: result.current_version.version_no, review_state: result.current_version.review_state, visibility: result.visibility, activity_count: payload.activities.length, updated_at: result.updated_at },
         ...current.filter((item) => item.lesson_id !== result.lesson_id),
       ]);
-      if (!detail) mutationKeys.current.delete(createSignature);
+      if (!detail) clearAiWorkflowDraft();
       if (updateSignature) mutationKeys.current.delete(updateSignature);
       showToast(detail ? "Đã cập nhật giáo án." : "Đã tạo giáo án riêng tư.", "ok");
     } catch (cause) {
@@ -457,7 +469,7 @@ export function TeacherApiLessonPage() {
             <button type="button" className="tw-btn is-ghost" onClick={() => leave.ask(() => navigate("/teacher/t03-document-import-review"))}>
               <Icon name="upload" size={16} /> Nhập tài liệu
             </button>
-            <button type="button" className="tw-btn is-ghost" onClick={() => leave.ask(newLesson)}>
+            <button type="button" className="tw-btn is-ghost" onClick={requestNewLesson}>
               <Icon name="plus" size={16} /> Giáo án mới
             </button>
           </div>
@@ -530,7 +542,7 @@ export function TeacherApiLessonPage() {
               {(!detail || activeTab === "content") && (
                   <FormActionBar
                     className="teacher-lesson-sticky-bar"
-                    hint={actionHint}
+                    hint={needsReview ? "Rà soát bản nháp AI rồi đánh dấu xác nhận ở cuối form để tạo giáo án." : actionHint}
                     danger={detail && (
                       <Button type="button" variant="danger" className="tp-quiet-danger" disabled={saving || Boolean(activePendingArchive)} onClick={requestArchive}>
                         Lưu trữ giáo án
@@ -542,8 +554,8 @@ export function TeacherApiLessonPage() {
                         Gửi duyệt công khai
                       </Button>
                     )}
-                    {detail && <Button ref={preview.buttonRef} type="button" variant="secondary" disabled={!preview.deck.slides.length} onClick={preview.openPreview}>Xem thử slide</Button>}
-                    <Button type="submit" form={`${tabIdBase}-form`} variant="primary" loading={saving} disabled={saving || Boolean(selectedId && !detail)} iconLeft={<Icon name="check" size={16} />}>
+                    <Button ref={preview.buttonRef} type="button" variant="secondary" disabled={!preview.deck.slides.length} onClick={preview.openPreview}>Xem thử slide</Button>
+                    <Button type="submit" form={`${tabIdBase}-form`} variant="primary" loading={saving} disabled={saving || suggesting || needsReview || Boolean(selectedId && !detail)} iconLeft={<Icon name="check" size={16} />}>
                       {saving ? "Đang lưu…" : detail ? "Lưu cập nhật" : "Tạo giáo án"}
                     </Button>
                   </FormActionBar>
@@ -610,11 +622,11 @@ export function TeacherApiLessonPage() {
               className="teacher-lesson-tabpanel"
             >
               <form id={`${tabIdBase}-form`} className="teacher-lesson-form" onSubmit={(event) => void save(event)}>
-                <div className="tp-form-column">
+                <fieldset className="tp-form-column lesson-ai-lock" disabled={suggesting}>
                   <section className="cozy-form-section" aria-labelledby="lesson-sec-general">
                     <div className="tp-form-section-intro">
                       <h3 id="lesson-sec-general"><span className="teacher-lesson-section-number">1.</span> Thông tin chung</h3>
-                      <p>Tên giáo án, chủ đề, nhóm tuổi và đối tượng trẻ sẽ vẽ.</p>
+                      <p>Tên giáo án, chủ đề, nhóm tuổi, đối tượng trẻ sẽ vẽ và mục tiêu học tập.</p>
                     </div>
                     <div className="cozy-form-grid">
                       <FormField className="cozy-span-3" label="Tiêu đề" htmlFor="lesson-title" required>
@@ -641,38 +653,31 @@ export function TeacherApiLessonPage() {
                       {detail && !isTeacherAgeBand(content.target_age_band_ref, content.target_age_band_version) && (
                         <p id="lesson-age-band-hint" className="cozy-form-hint cozy-span-6">Nhóm tuổi cũ không còn được dùng, hãy chọn lại.</p>
                       )}
-                      <FormField className="cozy-span-2" label="Đối tượng cần vẽ" htmlFor="lesson-drawing-subject" required>
+                      <FormField className="cozy-span-3" label="Đối tượng cần vẽ" htmlFor="lesson-drawing-subject" required>
                         <input id="lesson-drawing-subject" className="cozy-input" maxLength={160} required value={content.drawing_subject} onChange={(event) => updateContent({ drawing_subject: event.target.value })} />
+                      </FormField>
+                      <FormField className="cozy-span-6" label="Mục tiêu học tập" htmlFor="lesson-objectives" required help="Mỗi dòng một mục tiêu. Tối đa 12 mục, mỗi mục tối đa 1.000 ký tự.">
+                        <AutoGrowTextarea id="lesson-objectives" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={12000} value={content.objectives.join("\n")} onValueChange={(next) => updateContent({ objectives: next.split("\n") })} />
                       </FormField>
                     </div>
                   </section>
 
-                  <section className="cozy-form-section" aria-labelledby="lesson-sec-objectives">
-                    <div className="tp-form-section-intro">
-                      <h3 id="lesson-sec-objectives"><span className="teacher-lesson-section-number">2.</span> Mục tiêu và hướng dẫn vẽ</h3>
-                      <p>Mục tiêu học tập và các bước hướng dẫn trẻ thực hiện nét vẽ.</p>
-                    </div>
-                    <div className="cozy-form-grid">
-                      <FormField className="cozy-span-3" label="Mục tiêu học tập" htmlFor="lesson-objectives" required help="Mỗi dòng một mục tiêu. Tối đa 12 mục, mỗi mục tối đa 1.000 ký tự.">
-                        <textarea id="lesson-objectives" className="cozy-textarea" rows={3} maxLength={12000} value={content.objectives.join("\n")} onChange={(event) => updateContent({ objectives: event.target.value.split("\n") })} />
-                      </FormField>
-                      <FormField className="cozy-span-3" label="Các bước hướng dẫn vẽ" htmlFor="lesson-drawing-steps" required>
-                        <textarea id="lesson-drawing-steps" className="cozy-textarea" rows={3} maxLength={4000} required value={content.drawing_steps_text} onChange={(event) => updateContent({ drawing_steps_text: event.target.value })} />
-                      </FormField>
-                    </div>
-                  </section>
+                  {!selectedId && <LessonAiAssist content={draft} />}
 
                   <section className="cozy-form-section" aria-labelledby="lesson-sec-script">
                     <div className="tp-form-section-intro">
-                      <h3 id="lesson-sec-script"><span className="teacher-lesson-section-number">3.</span> Kịch bản</h3>
-                      <p>Ghi chú kiến thức cho giáo viên và định hướng lời kể khi tạo câu chuyện.</p>
+                      <h3 id="lesson-sec-script"><span className="teacher-lesson-section-number">2.</span> Vẽ và kịch bản</h3>
+                      <p>Các bước trẻ thực hiện nét vẽ, ghi chú kiến thức và định hướng lời kể.</p>
                     </div>
                     <div className="cozy-form-grid">
+                      <FormField className="cozy-span-6" label="Các bước hướng dẫn vẽ" htmlFor="lesson-drawing-steps" required>
+                        <AutoGrowTextarea id="lesson-drawing-steps" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={4000} required value={content.drawing_steps_text} onValueChange={(next) => updateContent({ drawing_steps_text: next })} />
+                      </FormField>
                       <FormField className="cozy-span-3" label="Ghi chú kiến thức" htmlFor="lesson-learning-notes" required>
-                        <textarea id="lesson-learning-notes" className="cozy-textarea" rows={3} maxLength={5000} required value={content.subject_learning_notes} onChange={(event) => updateContent({ subject_learning_notes: event.target.value })} />
+                        <AutoGrowTextarea id="lesson-learning-notes" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={content.subject_learning_notes} onValueChange={(next) => updateContent({ subject_learning_notes: next })} />
                       </FormField>
                       <FormField className="cozy-span-3" label="Định hướng kịch bản" htmlFor="lesson-script-direction" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
-                        <textarea id="lesson-script-direction" className="cozy-textarea" rows={3} maxLength={2000} value={content.script_direction ?? ""} onChange={(event) => updateContent({ script_direction: event.target.value || null })} />
+                        <AutoGrowTextarea id="lesson-script-direction" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={2000} value={content.script_direction ?? ""} onValueChange={(next) => updateContent({ script_direction: next || null })} />
                       </FormField>
                       <label className="cozy-form-checkbox-card cozy-span-6">
                         <input type="checkbox" checked={content.script_following_allowed} onChange={(event) => updateContent({ script_following_allowed: event.target.checked })} />
@@ -684,10 +689,10 @@ export function TeacherApiLessonPage() {
                   <section className="cozy-form-section" aria-labelledby="lesson-sec-activities">
                     <div className="cozy-form-section-head">
                       <div className="tp-form-section-intro" style={{ borderBottom: 0, paddingBottom: 0 }}>
-                        <h3 id="lesson-sec-activities"><span className="teacher-lesson-section-number">4.</span> Hoạt động thực hành</h3>
+                        <h3 id="lesson-sec-activities"><span className="teacher-lesson-section-number">3.</span> Hoạt động thực hành</h3>
                         <p>Các hoạt động gợi mở, chuẩn bị vật liệu và lưu ý an toàn cho trẻ.</p>
                       </div>
-                      <Button type="button" variant="secondary" size="sm" disabled={content.activities.length >= 24} iconLeft={<Icon name="plus" size={15} />} onClick={() => updateContent({ activities: [...content.activities, blankActivity()] })}>
+                      <Button type="button" variant="secondary" size="sm" disabled={content.activities.length >= 24} iconLeft={<Icon name="plus" size={15} />} onClick={() => updateContent({ activities: [...content.activities, blankActivityDraft()] })}>
                         Thêm hoạt động
                       </Button>
                     </div>
@@ -730,13 +735,13 @@ export function TeacherApiLessonPage() {
                               </Select>
                             </FormField>
                             <FormField className="cozy-span-3" label="Mục tiêu" htmlFor={`lesson-activity-objective-${index}`} required>
-                              <textarea id={`lesson-activity-objective-${index}`} className="cozy-textarea" rows={3} maxLength={1000} required value={activity.objective} onChange={(event) => updateActivity(index, { objective: event.target.value })} />
+                              <AutoGrowTextarea id={`lesson-activity-objective-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={1000} required value={activity.objective} onValueChange={(next) => updateActivity(index, { objective: next })} />
                             </FormField>
                             <FormField className="cozy-span-3" label="Hướng dẫn" htmlFor={`lesson-activity-instructions-${index}`} required>
-                              <textarea id={`lesson-activity-instructions-${index}`} className="cozy-textarea" rows={3} maxLength={5000} required value={activity.instructions_text} onChange={(event) => updateActivity(index, { instructions_text: event.target.value })} />
+                              <AutoGrowTextarea id={`lesson-activity-instructions-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={activity.instructions_text} onValueChange={(next) => updateActivity(index, { instructions_text: next })} />
                             </FormField>
                             <FormField className="cozy-span-6" label="An toàn" htmlFor={`lesson-activity-safety-${index}`} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
-                              <textarea id={`lesson-activity-safety-${index}`} className="cozy-textarea" rows={3} maxLength={3000} value={activity.safety_notes} onChange={(event) => updateActivity(index, { safety_notes: event.target.value })} />
+                              <AutoGrowTextarea id={`lesson-activity-safety-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={3000} value={activity.safety_notes} onValueChange={(next) => updateActivity(index, { safety_notes: next })} />
                             </FormField>
                             <details className="teacher-activity-details cozy-span-6" open={isDetailsOpen}>
                               <summary
@@ -751,13 +756,13 @@ export function TeacherApiLessonPage() {
                               </summary>
                               <div className="cozy-form-grid teacher-activity-details-body">
                                 <FormField className="cozy-span-3" label="Vật liệu" htmlFor={`lesson-activity-materials-${index}`} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
-                                  <textarea id={`lesson-activity-materials-${index}`} className="cozy-textarea" rows={3} maxLength={2000} value={activity.materials_text} onChange={(event) => updateActivity(index, { materials_text: event.target.value })} />
+                                  <AutoGrowTextarea id={`lesson-activity-materials-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={2000} value={activity.materials_text} onValueChange={(next) => updateActivity(index, { materials_text: next })} />
                                 </FormField>
                                 <FormField className="cozy-span-3" label="Chuẩn bị" htmlFor={`lesson-activity-prep-${index}`} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
-                                  <textarea id={`lesson-activity-prep-${index}`} className="cozy-textarea" rows={3} maxLength={2000} value={activity.preparation_text} onChange={(event) => updateActivity(index, { preparation_text: event.target.value })} />
+                                  <AutoGrowTextarea id={`lesson-activity-prep-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={2000} value={activity.preparation_text} onValueChange={(next) => updateActivity(index, { preparation_text: next })} />
                                 </FormField>
                                 <FormField className="cozy-span-6" label="Lưu ý quan sát" htmlFor={`lesson-activity-observation-${index}`} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
-                                  <textarea id={`lesson-activity-observation-${index}`} className="cozy-textarea" rows={3} maxLength={3000} value={activity.observation_notes} onChange={(event) => updateActivity(index, { observation_notes: event.target.value })} />
+                                  <AutoGrowTextarea id={`lesson-activity-observation-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={3000} value={activity.observation_notes} onValueChange={(next) => updateActivity(index, { observation_notes: next })} />
                                 </FormField>
                               </div>
                             </details>
@@ -767,8 +772,13 @@ export function TeacherApiLessonPage() {
                     </div>
                   </section>
 
-
-                </div>
+                  {!selectedId && aiReview !== "none" && (
+                    <label className="cozy-form-checkbox-card">
+                      <input type="checkbox" checked={aiReview === "confirmed"} onChange={(event) => setAiReview(event.target.checked ? "confirmed" : "pending")} />
+                      <span>Tôi đã đọc và rà soát các trường giáo án, hoạt động và lưu ý an toàn ở trên.</span>
+                    </label>
+                  )}
+                </fieldset>
               </form>
             </div>
 
@@ -808,6 +818,16 @@ export function TeacherApiLessonPage() {
         confirmLabel="Lưu trữ giáo án"
         tone="danger"
         onConfirm={() => { void confirmArchive(); }}
+      />
+      <ConfirmDialog
+        open={confirmReset}
+        onOpenChange={setConfirmReset}
+        title="Bỏ bản nháp chưa lưu?"
+        description="Nội dung đang soạn chưa được lưu và sẽ mất nếu bạn tạo giáo án mới."
+        confirmLabel="Bỏ bản nháp"
+        cancelLabel="Ở lại soạn tiếp"
+        tone="danger"
+        onConfirm={() => { setConfirmReset(false); startNewDraft(); }}
       />
       {leave.dialog}
     </div>
