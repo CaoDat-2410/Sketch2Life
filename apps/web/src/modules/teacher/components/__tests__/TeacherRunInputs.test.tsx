@@ -78,6 +78,28 @@ it("sends the other objects of the drawing the Teacher keeps for the story", asy
   ]));
 });
 
+it("keeps no more other objects than the child's age allows", async () => {
+  const candidate = { ...butterfly, secondary_limit: 1, entities: [
+    { entity_id: "main", label: "cat", suggested_role: "main", suggested_included: true },
+    { entity_id: "sec-1", label: "butterfly", suggested_role: "secondary", suggested_included: true },
+    { entity_id: "sec-2", label: "bee", suggested_role: "secondary", suggested_included: true },
+  ] } as TeacherRun["candidate"];
+  setup(run({ run_state: "SUBJECT_REVIEW", candidate, understanding_revision: 3 }));
+  const confirm = vi.spyOn(teacherRunApi, "confirmSubject").mockResolvedValue({ decision: "CONFIRMED" } as never);
+  const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+  expect([box("butterfly").checked, box("bee").checked, box("bee").disabled]).toEqual([true, false, true]);
+  expect(screen.getByText(c.othersLimit(1, 1))).toBeTruthy();
+  fireEvent.click(box("butterfly"));
+  fireEvent.click(box("bee"));
+  expect([box("butterfly").checked, box("butterfly").disabled, box("bee").checked]).toEqual([false, true, true]);
+  fireEvent.click(screen.getByRole("button", { name: c.confirmSubject }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith("run", 3, "cat", expect.any(String), [
+    { entity_id: "main", label: "cat", role: "main" },
+    { entity_id: "sec-1", label: "butterfly", role: "excluded" },
+    { entity_id: "sec-2", label: "bee", role: "secondary" },
+  ]));
+});
+
 it("warns about a possible subject mismatch and clears it when the teacher corrects the subject", () => {
   setup(run({run_state: "SUBJECT_REVIEW", candidate: {candidate_subject: "dog", visible_features: []}, understanding_revision: 3, lesson_pin_snapshot: {drawing_subject: "fish"}}));
   expect(screen.getByText(/fish/)).toBeTruthy();

@@ -14,6 +14,8 @@ from copy import deepcopy
 from typing import Any
 
 from sketch2life.application.subject_role_scoring import propose_roles
+from sketch2life.application.video_pipeline.age_profile import profile_for_age_months
+from sketch2life.application.video_pipeline.learning_timeline import learning_profile
 
 MAIN_ENTITY_ID = "main"
 MAX_SECONDARY_SUBJECTS = 3
@@ -28,6 +30,21 @@ class SubjectRoleError(ValueError):
     def __init__(self, code: str = "PARENT_SUBJECT_ROLES_INVALID") -> None:
         super().__init__(code)
         self.code = code
+
+
+def secondary_limit(age_months: object, *, learning: bool) -> int:
+    """How many extra objects the video of this age may use (BR-24; learning scripts differ).
+
+    An unknown age keeps the schema maximum: the video planner still applies its own bound.
+    """
+
+    if type(age_months) is not int:
+        return MAX_SECONDARY_SUBJECTS
+    try:
+        profile = learning_profile(age_months) if learning else profile_for_age_months(age_months)
+    except ValueError:
+        return MAX_SECONDARY_SUBJECTS
+    return min(profile.secondary_max, MAX_SECONDARY_SUBJECTS)
 
 
 def _normalized(value: str) -> str:
@@ -199,12 +216,16 @@ def approved_subjects(
 
 
 def present_candidate(
-    candidate: dict[str, Any], *, intent_terms: Iterable[str] = ()
+    candidate: dict[str, Any],
+    *,
+    intent_terms: Iterable[str] = (),
+    max_secondary: int = MAX_SECONDARY_SUBJECTS,
 ) -> dict[str, Any]:
     """Client-facing candidate: no boxes or internal snapshots, plus entities and roles.
 
     FEAT-093 M1: the proposal comes from ``propose_roles`` (scores, scenery, ambiguity) and the
-    adult's intent words; ``needs_choice`` makes the app require an explicit main subject."""
+    adult's intent words; ``needs_choice`` makes the app require an explicit main subject.
+    At most ``max_secondary`` other objects are proposed as included, best ranked first."""
 
     internal = {
         "main_subject",
@@ -228,6 +249,13 @@ def present_candidate(
     if proposed_main is None:
         proposed_main = MAIN_ENTITY_ID
     excluded = set(proposal.excluded_entity_ids) if proposal is not None else set()
+    if proposal is not None:
+        others = [
+            item.entity_id
+            for item in proposal.ranked
+            if item.entity_id != proposed_main and item.entity_id not in excluded
+        ]
+        excluded.update(others[max_secondary:])
     shown["entities"] = (
         []
         if entities is None
@@ -244,4 +272,5 @@ def present_candidate(
     )
     shown["needs_choice"] = bool(proposal.needs_choice) if proposal is not None else False
     shown["subject_roles"] = deepcopy(approved) if isinstance(approved, list) else None
+    shown["secondary_limit"] = max_secondary
     return shown

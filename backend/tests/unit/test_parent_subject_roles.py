@@ -10,6 +10,7 @@ from sketch2life.application.parent_subject_roles import (
     approved_subjects,
     normalize_worker_candidate,
     present_candidate,
+    secondary_limit,
 )
 
 
@@ -223,3 +224,47 @@ def test_relabel_keeps_v2_main_subject_coherent() -> None:
     assert updated["main_subject"]["label"] == "rùa nhỏ"
     assert updated["decision"] == "CORRECTED_BY_ADULT"
     assert _candidate()["main_subject"]["label"] == "con rùa"  # input is not mutated
+
+
+@pytest.mark.parametrize(
+    ("age_months", "learning", "limit"),
+    [
+        (36, False, 1),
+        (71, False, 1),
+        (72, False, 2),
+        (108, False, 3),
+        (60, True, 3),
+        (None, False, 3),
+    ],
+)
+def test_the_secondary_limit_follows_the_age_and_script_kind(age_months, learning, limit) -> None:
+    assert secondary_limit(age_months, learning=learning) == limit
+
+
+def test_the_client_view_proposes_no_more_objects_than_the_limit() -> None:
+    candidate = normalize_worker_candidate(
+        {
+            "main_subject": {
+                "label": "con chim",
+                "visible_features": [],
+                "facing": "left",
+                "box": [4, 4, 16, 16],
+            },
+            "secondary_subjects": [
+                {"label": "con bướm", "visible_features": [], "box": [1, 1, 6, 6]},
+                {"label": "con cá", "visible_features": [], "box": [12, 12, 19, 19]},
+            ],
+            "confidence": 0.8,
+            "candidate_subject": "con chim",
+            "visible_features": ["cánh"],
+        }
+    )
+    shown = present_candidate(candidate, max_secondary=1)
+    main = next(item for item in shown["entities"] if item["suggested_role"] == "main")
+    included = [
+        item
+        for item in shown["entities"]
+        if item is not main and item["suggested_included"]
+    ]
+    assert len(included) == 1
+    assert shown["secondary_limit"] == 1

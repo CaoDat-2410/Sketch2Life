@@ -209,6 +209,7 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   async function confirmSubject() {
     const value = subject.trim();
     if (!value || Array.from(value).length > 160 || run.understanding_revision === null) { setMessage(c.invalidSubject); return; }
+    if (keptCount > secondaryLimit) { setMessage(c.tooManyOthers(secondaryLimit)); return; }
     // The story may use only the other objects the adult keeps; without roles it uses none.
     const roles: SubjectRole[] | undefined = others.length === 0 ? undefined : entities.map((entity) => entity.entity_id === mainId
       ? { entity_id: entity.entity_id, label: value, role: "main" }
@@ -222,8 +223,14 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
   const approved = run.candidate?.subject_roles ?? null;
   const mainId = approved?.find((item) => item.role === "main")?.entity_id ?? "main";
   const others = entities.filter((entity) => entity.entity_id !== mainId);
-  const isKept = (entity: SubjectEntity) => kept[`${run.understanding_revision}:${entity.entity_id}`]
-    ?? (approved ? approved.some((item) => item.entity_id === entity.entity_id && item.role === "secondary") : entity.suggested_included !== false);
+  // The server states how many other objects the child's age allows in the video.
+  const secondaryLimit = run.candidate?.secondary_limit ?? others.length;
+  const proposed = new Set(others
+    .filter((entity) => approved ? approved.some((item) => item.entity_id === entity.entity_id && item.role === "secondary") : entity.suggested_included !== false)
+    .slice(0, secondaryLimit)
+    .map((entity) => entity.entity_id));
+  const isKept = (entity: SubjectEntity) => kept[`${run.understanding_revision}:${entity.entity_id}`] ?? proposed.has(entity.entity_id);
+  const keptCount = others.filter(isKept).length;
 
   const showCorrection = Boolean(actions.transcript && transcript?.state === "NEEDS_CONFIRMATION" && transcript.origin !== "ADULT_CORRECTION" && correctedRevision !== transcript.transcript_revision);
   const primaryStep = actions.subject
@@ -335,9 +342,10 @@ export function TeacherRunInputs({ run, refresh, fail, lifecycle }: Props) {
           {others.length > 0 && (
             <fieldset className="cozy-form-stack">
               <legend className="cozy-form-label">{c.others}</legend>
+              {secondaryLimit < others.length && <p className="s2l-note" role="status">{c.othersLimit(secondaryLimit, keptCount)}</p>}
               {others.map((entity) => (
                 <label key={entity.entity_id} className="cozy-form-checkbox-card">
-                  <input type="checkbox" checked={isKept(entity)} onChange={(e) => setKept((current) => ({ ...current, [`${run.understanding_revision}:${entity.entity_id}`]: e.target.checked }))} />
+                  <input type="checkbox" checked={isKept(entity)} disabled={!isKept(entity) && keptCount >= secondaryLimit} onChange={(e) => setKept((current) => ({ ...current, [`${run.understanding_revision}:${entity.entity_id}`]: e.target.checked }))} />
                   <span>{entity.label}</span>
                 </label>
               ))}

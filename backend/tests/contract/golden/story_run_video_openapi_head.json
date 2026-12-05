@@ -789,6 +789,19 @@
      "title": "Needs Choice",
      "type": "boolean"
     },
+    "secondary_limit": {
+     "anyOf": [
+      {
+       "maximum": 3,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Secondary Limit"
+    },
     "subject_roles": {
      "anyOf": [
       {

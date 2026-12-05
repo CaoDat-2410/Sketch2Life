@@ -132,6 +132,8 @@ class ParentDrawingCandidateV1(BaseModel):
     # FEAT-093 M1: True when two subjects are too close to call; the adult must pick the main one.
     needs_choice: bool = False
     subject_roles: list[ParentSubjectRoleV1] | None = None
+    # How many other objects the child's age allows in the video; None when not computed.
+    secondary_limit: int | None = Field(default=None, ge=0, le=3)
 
 
 class ParentStorySectionsV1(BaseModel):
