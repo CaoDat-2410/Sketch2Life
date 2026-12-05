@@ -15,6 +15,7 @@ from sketch2life.application.ports.story_video import (
     ReservationResult,
     ReservationStatus,
     VideoRequestScope,
+    VideoWorstCase,
 )
 
 
@@ -26,8 +27,15 @@ class UnbudgetedVideoComputeReservation:
             raise ValueError("the unbudgeted video reservation is available only in staging")
 
     def reserve(
-        self, *, scope: VideoRequestScope, request_ref: str, idempotency_key: str, fingerprint: str
+        self,
+        *,
+        scope: VideoRequestScope,
+        request_ref: str,
+        idempotency_key: str,
+        fingerprint: str,
+        worst_case: VideoWorstCase,
     ) -> ReservationResult:
+        # No platform budget is kept on staging, so the worst case has nothing to be held against.
         digest = hashlib.sha256(f"{request_ref}|{idempotency_key}".encode()).hexdigest()
         return ReservationResult(ReservationStatus.RESERVED, "vcr_" + digest[:32])
 

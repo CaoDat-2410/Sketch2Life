@@ -1,3 +1,4 @@
+from inspect import signature
 from typing import Any
 
 import pytest
@@ -6,8 +7,10 @@ from sqlalchemy.orm import sessionmaker
 from sketch2life.application.ports.story_video import (
     AckStatus,
     ReservationStatus,
+    VideoComputeReservationPort,
     VideoRequestScope,
 )
+from sketch2life.application.services.story_run_video import VIDEO_WORST_CASE
 from sketch2life.infrastructure.config.settings import Settings
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
 from sketch2life.infrastructure.story_video.staging_reservation import (
@@ -47,13 +50,27 @@ def test_staging_without_the_opt_in_stays_closed() -> None:
 def test_a_repeated_request_gets_the_same_reference_and_closes() -> None:
     adapter = UnbudgetedVideoComputeReservation(env="staging")
     scope = VideoRequestScope("ORGANIZATION", "org-1")
-    request = {"scope": scope, "request_ref": "a", "idempotency_key": "k", "fingerprint": "f"}
+    request: dict[str, Any] = {
+        "scope": scope,
+        "request_ref": "a",
+        "idempotency_key": "k",
+        "fingerprint": "f",
+        "worst_case": VIDEO_WORST_CASE,
+    }
     first = adapter.reserve(**request)
     assert first.status is ReservationStatus.RESERVED
     assert adapter.reserve(**request) == first
     close = {"scope": scope, "reservation_ref": first.reservation_ref, "idempotency_key": "k"}
     assert adapter.release(**close) is AckStatus.DONE
     assert adapter.settle(outcome="COMPLETED", **close) is AckStatus.DONE
+
+
+@pytest.mark.parametrize("method", ["reserve", "release", "settle"])
+def test_each_method_takes_the_arguments_of_the_port(method: str) -> None:
+    def arguments(owner: type) -> set[str]:
+        return set(signature(getattr(owner, method)).parameters)
+
+    assert arguments(UnbudgetedVideoComputeReservation) == arguments(VideoComputeReservationPort)
 
 
 @pytest.mark.parametrize("env", ["local", "production"])
