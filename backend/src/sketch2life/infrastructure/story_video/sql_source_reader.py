@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from sketch2life.application.parent_subject_roles import approved_subjects
+from sketch2life.application.parent_subject_roles import approved_subjects, secondary_limit
 from sketch2life.application.ports.object_storage import ObjectStorageFailure, ObjectStoragePort
 from sketch2life.application.ports.story_video import VideoRenderRequest
 from sketch2life.application.services.input_safety_receipts import context_texts
@@ -141,6 +141,11 @@ class SqlVideoSourceReader:
         if not isinstance(candidate, dict):
             return None
         main, secondaries = approved_subjects(candidate)
+        context = input_row["context_snapshot"] or {}
+        learning = self._learning(session, revision, request.story_revision_id)
+        # Runs confirmed before the age bound may hold more objects than the planner accepts.
+        limit = secondary_limit(context.get("age_months"), learning=learning is not None)
+        secondaries = secondaries[:limit]
         subjects, boxes = [], {}
         for entity, role in [(main, "main"), *[(item, "secondary") for item in secondaries]]:
             box = grid_box(entity.get("box"))
@@ -158,7 +163,6 @@ class SqlVideoSourceReader:
         )
         if drawing is None:
             return None
-        context = input_row["context_snapshot"] or {}
         sections = unpack_sections(revision["story_content"])
         if teacher_run:
             assert primary_activity is not None
@@ -168,7 +172,6 @@ class SqlVideoSourceReader:
             assert selection is not None
             activity_snapshot = selection["activity_snapshot"] or {}
             topic = str(context.get("topic", ""))[:120]
-        learning = self._learning(session, revision, request.story_revision_id)
         return VideoSource(
             confirmed_subject=run["subject_label"],
             context_texts=context_texts(context),

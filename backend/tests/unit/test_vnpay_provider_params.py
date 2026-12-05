@@ -1,6 +1,10 @@
+import logging
+from email.message import Message
 from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from pydantic import SecretStr
 
 from sketch2life.infrastructure.billing import providers, quota_commerce
@@ -205,3 +209,39 @@ def test_vnpay_reconcile_preserves_legacy_order_info_for_existing_attempts(monke
         "reconciled": False,
     }
     assert captured["order_info"] == f"Quota video {invoice.invoice_id}"
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (URLError(TimeoutError("timed out")), "cause=TimeoutError "),
+        (
+            URLError(ConnectionRefusedError(111, "refused")),
+            "cause=ConnectionRefusedError errno=111",
+        ),
+        (
+            HTTPError("https://sandbox.vnpayment.vn", 403, "private text", Message(), None),
+            "cause=HTTPError status=403",
+        ),
+    ],
+)
+def test_transport_failure_logs_the_cause_without_the_payload(monkeypatch, caplog, error, cause):
+    class FailingOpener:
+        def open(self, request, timeout):
+            raise error
+
+    monkeypatch.setattr(providers, "build_opener", lambda *handlers: FailingOpener())
+
+    caplog.set_level(logging.WARNING, logger=providers.__name__)
+    with pytest.raises(providers.ProviderError) as raised:
+        providers._post_json(
+            "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction",
+            {"vnp_SecureHash": "must-not-appear"},
+            35,
+        )
+
+    assert raised.value.code == "PAYMENT_PROVIDER_UNAVAILABLE"
+    assert "host=sandbox.vnpayment.vn" in caplog.text
+    assert cause in caplog.text
+    assert "must-not-appear" not in caplog.text
+    assert "private text" not in caplog.text

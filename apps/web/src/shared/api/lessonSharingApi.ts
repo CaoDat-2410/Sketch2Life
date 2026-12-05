@@ -22,6 +22,28 @@ export const PRIVATE_SHARE_REVOKE_REQUEST_MESSAGE = "Không thể thu hồi lư�
 export const PRIVATE_SHARE_REVOKE_STALE_MESSAGE = "Lượt chia sẻ đã thay đổi. Hãy xác nhận thu hồi lại với phiên bản mới.";
 export const PRIVATE_SHARE_REVOKE_ERROR_MESSAGE = "Chưa thể thu hồi lượt chia sẻ lúc này. Vui lòng thử lại.";
 
+export interface ParentGroupOption {
+  parent_group_id: string;
+  display_name: string;
+  state: "ACTIVE" | "ARCHIVED";
+  member_count?: number | null;
+}
+
+/** Every parent group of the school, following the cursor to the last page. */
+export async function listParentGroups(organizationId: string): Promise<ParentGroupOption[]> {
+  const base = `/api/lesson-library/v1/organizations/${encodeURIComponent(organizationId)}/parent-groups?limit=100`;
+  const groups: ParentGroupOption[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { items: ParentGroupOption[]; next_cursor: string | null } = await backendRequest(
+      cursor ? `${base}&cursor=${encodeURIComponent(cursor)}` : base,
+    );
+    groups.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return groups;
+}
+
 const visibleAscii = /^[\x21-\x7E]{1,128}$/;
 
 export class StaleAccessGrantRevisionError extends BackendApiError {

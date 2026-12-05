@@ -131,7 +131,7 @@ describe("cozy role shell", () => {
     expect(screen.getByRole("link", { name: "Giáo án" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("keeps account actions in the sidebar for teacher and manager, and in the Admin menu", () => {
+  it("keeps teacher actions in the sidebar and manager/admin actions in the top menu", () => {
     const teacher = renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace");
     expect(screen.queryByText("Nội dung dành cho giáo viên")).toBeNull();
     expect(screen.queryByText("Quyền được kiểm tra theo phiên")).toBeNull();
@@ -146,7 +146,10 @@ describe("cozy role shell", () => {
     expect(screen.queryByText("Quyền được kiểm tra theo phiên")).toBeNull();
     expect(document.querySelector(".s2l-mode-chip")).toBeNull();
     expect(document.querySelector(".s2l-brand-wordmark")?.textContent).toBe("Sketch2LifeQuản lý trường");
-    expect(document.querySelector(".s2l-session-status")?.textContent).toBe("Phiên đang hoạt động");
+    expect(document.querySelector(".s2l-sidebar-bottom")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mở tài khoản quản lý trường"));
+    expect(document.querySelector(".s2l-account-session")?.textContent).toBe("Phiên đang hoạt động");
+    expect(screen.getByRole("link", { name: "Thông tin tài khoản" }).getAttribute("href")).toBe("/school/account");
     expect(screen.getByRole("button", { name: "Đổi mật khẩu" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeTruthy();
     manager.unmount();
@@ -192,6 +195,8 @@ describe("cozy role shell", () => {
     teacher.unmount();
 
     const manager = renderRoleShell("Quản lý trường", SCHOOL_MANAGER_NAVIGATION, "manager", "/school/account");
+    expect(document.querySelector('.s2l-sidebar a[href="/school/account"]')).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mở tài khoản quản lý trường"));
     expect(screen.getByRole("link", { name: "Thông tin tài khoản" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Cài đặt" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Cài đặt tài khoản" })).toBeNull();
@@ -216,17 +221,15 @@ describe("cozy role shell", () => {
     expect(catalog?.state).toBe("available");
   });
 
-  it("keeps the requested Teacher navigation order and distinct AI icon", () => {
+  it("keeps the requested Teacher navigation order with AI help inside the lesson entry", () => {
     expect(TEACHER_NAVIGATION.map((group) => group.label)).toEqual(["", "Học liệu", "Lên lớp", "Tài khoản"]);
     expect(TEACHER_NAVIGATION.map((group) => group.items.map((item) => item.label))).toEqual([
       ["Tổng quan"],
-      ["Giáo án", "Gợi ý giáo án AI", "Nhập tài liệu", "Hoạt động", "Danh mục SVG", "Phản hồi giáo án"],
+      ["Giáo án", "Nhập tài liệu", "Hoạt động", "Danh mục SVG", "Phản hồi giáo án"],
       ["Lớp được phân công", "Buổi dạy", "Lịch sử buổi dạy"],
       ["Hộp thư", "Hồ sơ cá nhân"],
     ]);
-    const lesson = TEACHER_NAVIGATION.flatMap((group) => group.items).find((item) => item.href === "/teacher/t02-lesson-authoring");
-    const aiSuggestion = TEACHER_NAVIGATION.flatMap((group) => group.items).find((item) => item.href === "/teacher/t13-ai-lesson-workflow");
-    expect(aiSuggestion?.icon).not.toBe(lesson?.icon);
+    expect(TEACHER_NAVIGATION.flatMap((group) => group.items).some((item) => item.href === "/teacher/t13-ai-lesson-workflow")).toBe(false);
     expect(TEACHER_NAVIGATION.flatMap((group) => group.items).some((item) => item.href === "/teacher/t02-presentation")).toBe(false);
   });
 
@@ -266,30 +269,30 @@ describe("Teacher AI navigation status", () => {
     ["failed", "Yêu cầu AI chưa thành công", "lucide-triangle-alert"],
   ] as const)("shows the %s icon, accessible label, title and live announcement", (status, label, iconClass) => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace", {
-      "/teacher/t13-ai-lesson-workflow": status,
+      "/teacher/t02-lesson-authoring": status,
     });
-    const link = screen.getByRole("link", { name: "Gợi ý giáo án AI " + label });
+    const link = screen.getByRole("link", { name: "Giáo án " + label });
     expect(link.getAttribute("title")).toBe(label);
     expect(link.querySelector(".s2l-nav-ai-status")?.getAttribute("aria-hidden")).toBe("true");
     const statusIcon = link.querySelector(".s2l-nav-ai-status svg");
     expect(statusIcon?.getAttribute("aria-hidden")).toBe("true");
     expect(statusIcon?.getAttribute("class")).toContain(iconClass);
-    expect(screen.getByRole("status").textContent).toContain("Gợi ý giáo án AI: " + label);
+    expect(screen.getByRole("status").textContent).toContain("Giáo án: " + label);
   });
 
   it("keeps the link name unchanged when no status is supplied", () => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t01-lesson-workspace");
-    const link = screen.getByRole("link", { name: "Gợi ý giáo án AI" });
+    const link = screen.getByRole("link", { name: "Giáo án" });
     expect(link.getAttribute("title")).toBeNull();
     expect(link.querySelector(".s2l-visually-hidden")).toBeNull();
   });
 
   it("keeps the live region available with a collapsed group and closed phone menu", () => {
     renderRoleShell("Giáo viên", TEACHER_NAVIGATION, "teacher", "/teacher/t09-history", {
-      "/teacher/t13-ai-lesson-workflow": "failed",
+      "/teacher/t02-lesson-authoring": "failed",
     });
     const liveRegion = document.querySelector('[role="status"][aria-live="polite"]');
-    expect(liveRegion?.textContent).toContain("Gợi ý giáo án AI: Yêu cầu AI chưa thành công");
+    expect(liveRegion?.textContent).toContain("Giáo án: Yêu cầu AI chưa thành công");
     expect(liveRegion?.closest("aside")).toBeNull();
     expect(screen.getByRole("button", { name: "Học liệu" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "Lên lớp" }).getAttribute("aria-expanded")).toBe("true");
@@ -300,9 +303,22 @@ describe("Teacher AI navigation status", () => {
 
 
 describe("inbox navigation badge", () => {
+  it("moves manager inbox to the topbar and groups related routes", async () => {
+    vi.spyOn(notificationsApi, "listNotifications").mockResolvedValue({ contract: "NotificationPageV1", items: [], next_cursor: null, unread_count: 3 });
+    renderRoleShell("Quản lý trường", SCHOOL_MANAGER_NAVIGATION, "manager", "/school/teacher-assignments");
+    const inbox = await screen.findByRole("link", { name: "Hộp thư, 3 thông báo chưa đọc" });
+    expect(inbox.closest("header")).toBeTruthy();
+    expect(inbox.querySelector(".s2l-nav-unread")?.textContent).toBe("3");
+    const sidebar = screen.getByRole("navigation", { name: "Điều hướng Quản lý trường" });
+    expect(within(sidebar).getAllByRole("link")).toHaveLength(7);
+    expect(within(sidebar).getByRole("link", { name: "Giáo viên" }).getAttribute("aria-current")).toBe("page");
+    const tabs = screen.getByRole("navigation", { name: "Giáo viên" });
+    expect(within(tabs).getByRole("link", { name: "Phân công lớp" }).getAttribute("aria-current")).toBe("page");
+    expect(within(tabs).getByRole("link", { name: "Danh sách giáo viên" }).getAttribute("href")).toBe("/school/teacher-directory");
+  });
+
   it.each([
     ["teacher", TEACHER_NAVIGATION, "/teacher/t01-lesson-workspace", "Tài khoản"],
-    ["manager", SCHOOL_MANAGER_NAVIGATION, "/school", "Thông báo"],
   ] as const)("shows the collapsed and expanded badge for %s", async (portal, navigation, route, group) => {
     vi.spyOn(notificationsApi, "listNotifications").mockResolvedValue({ contract: "NotificationPageV1", items: [], next_cursor: null, unread_count: 3 });
     renderRoleShell("Role", navigation, portal, route);

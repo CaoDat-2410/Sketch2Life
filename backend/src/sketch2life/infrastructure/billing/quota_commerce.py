@@ -45,10 +45,30 @@ from sketch2life.infrastructure.persistence.billing_models import (
 
 
 def capacity_invoice_filter() -> Exists:
-    return select(SubscriptionEventModel.event_id).where(
-        SubscriptionEventModel.invoice_id == BillingInvoiceModel.invoice_id,
-        SubscriptionEventModel.kind == "CAPACITY_QUOTED",
-    ).exists()
+    return (
+        select(SubscriptionEventModel.event_id)
+        .where(
+            SubscriptionEventModel.invoice_id == BillingInvoiceModel.invoice_id,
+            SubscriptionEventModel.kind == "CAPACITY_QUOTED",
+        )
+        .exists()
+    )
+
+
+def checkout_still_active(now: datetime) -> Any:
+    """Expiry closes a checkout link, not its unresolved financial outcome."""
+    return or_(
+        BillingPaymentAttemptModel.expires_at.is_(None),
+        BillingPaymentAttemptModel.expires_at > now,
+    )
+
+
+def checkout_expired(expires_at: datetime | None, now: datetime) -> bool:
+    if expires_at is None:
+        return False
+    expiry = expires_at.replace(tzinfo=UTC) if expires_at.tzinfo is None else expires_at
+    current = now.replace(tzinfo=UTC) if now.tzinfo is None else now
+    return expiry <= current
 
 
 class QuotaCommerceService:
@@ -313,6 +333,7 @@ class QuotaCommerceService:
                     BillingPaymentAttemptModel.provider == "VNPAY",
                     ~capacity_invoice_filter(),
                     BillingPaymentAttemptModel.state.in_(("REQUESTING", "OPEN", "UNKNOWN")),
+                    checkout_still_active(self.clock()),
                 )
                 .limit(1)
             )
@@ -348,6 +369,7 @@ class QuotaCommerceService:
                 provider_transaction_date=transaction_date,
                 provider_order_info=order_info,
                 state="REQUESTING",
+                expires_at=checkout_now + timedelta(minutes=15),
                 revision=1,
             )
             self.db.add_all([invoice, attempt])
@@ -544,8 +566,10 @@ class QuotaCommerceService:
             "duplicate": settled["duplicate"],
         }
 
-    def cancel_expired_vnpay_invoice(self, invoice_id: str) -> dict[str, Any]:
-        """Close an expired VNPay order only after a signed QueryDR says it is absent."""
+    def cancel_expired_vnpay_invoice(
+        self, invoice_id: str, *, user_requested: bool = False
+    ) -> dict[str, Any]:
+        """Close expired checkout intent; provider settlement remains independently verifiable."""
         self.lock("cancel-expired-vnpay:" + invoice_id)
         invoice = self.db.scalar(
             select(BillingInvoiceModel)
@@ -581,6 +605,43 @@ class QuotaCommerceService:
             expires_at = expires_at.replace(tzinfo=now.tzinfo)
         if expires_at > now:
             raise AdminError("PAYMENT_CHECKOUT_STILL_ACTIVE", 409)
+        if user_requested:
+            # Local cancellation records the buyer's intent, not proof of non-payment.
+            # The row lock serializes this with IPN; verified late payment is still
+            # accepted by settle_verified and grants entitlement exactly once.
+            self.db.add(
+                BillingPaymentEventModel(
+                    event_id=f"VNPAY:user-cancel:{attempt.provider_order_ref}",
+                    invoice_id=invoice.invoice_id,
+                    amount_vnd=invoice.amount_vnd,
+                    outcome="CANCELED",
+                    provider="VNPAY",
+                    provider_transaction_ref=None,
+                    payload_digest=hashlib.sha256(
+                        json.dumps(
+                            {
+                                "action": "USER_CANCELED_EXPIRED_CHECKOUT",
+                                "actor": self.actor,
+                                "invoice_id": invoice_id,
+                            },
+                            sort_keys=True,
+                        ).encode()
+                    ).hexdigest(),
+                )
+            )
+            invoice.state = "CANCELED"
+            invoice.revision += 1
+            attempt.state = "CANCELED"
+            attempt.revision += 1
+            attempt.updated_at = now
+            self.db.commit()
+            return {
+                "invoice_id": invoice_id,
+                "state": "CANCELED",
+                "canceled": True,
+                "reconciled": False,
+                "duplicate": False,
+            }
         if not attempt.provider_transaction_date:
             raise AdminError("PAYMENT_TRANSACTION_DATE_UNAVAILABLE", 409)
 
@@ -677,7 +738,14 @@ class QuotaCommerceService:
                 {
                     "provider": item.provider,
                     "state": item.state,
-                    "checkout_url": item.checkout_url if item.provider == "VNPAY" else None,
+                    "checkout_url": item.checkout_url
+                    if (
+                        item.provider == "VNPAY"
+                        and invoice.state == "PENDING"
+                        and item.state in {"REQUESTING", "OPEN", "UNKNOWN"}
+                        and not checkout_expired(item.expires_at, self.clock())
+                    )
+                    else None,
                     "expires_at": item.expires_at.isoformat() if item.expires_at else None,
                 }
                 for item in attempts
@@ -848,12 +916,15 @@ class QuotaCommerceService:
         attempt.updated_at = self.clock()
         quote = None
         if invoice.owner_kind == "ORGANIZATION":
-            quote = self.db.scalar(select(SubscriptionEventModel).where(
-                SubscriptionEventModel.invoice_id == invoice.invoice_id,
-                SubscriptionEventModel.kind == "CAPACITY_QUOTED",
-            ))
+            quote = self.db.scalar(
+                select(SubscriptionEventModel).where(
+                    SubscriptionEventModel.invoice_id == invoice.invoice_id,
+                    SubscriptionEventModel.kind == "CAPACITY_QUOTED",
+                )
+            )
         if paid and quote:
             from sketch2life.infrastructure.billing.capacity_commerce import apply_capacity_payment
+
             apply_capacity_payment(self, invoice, quote)
         elif paid:
             offer = self.db.get(BillingOfferModel, invoice.offer_id)
@@ -1291,9 +1362,12 @@ class QuotaCommerceService:
         ):
             return {"status": "UNAVAILABLE", "usage_ref": None, "grant_ref": None}
 
-        receipt_actor = "story-video:" + hashlib.sha256(
-            (owner_kind + "\0" + owner_ref + "\0" + request_ref).encode()
-        ).hexdigest()
+        receipt_actor = (
+            "story-video:"
+            + hashlib.sha256(
+                (owner_kind + "\0" + owner_ref + "\0" + request_ref).encode()
+            ).hexdigest()
+        )
         receipt_operation = "video.quota.admit.v1"
         receipt_key = hashlib.sha256(idempotency_key.encode()).hexdigest()
         receipt_fingerprint = hashlib.sha256(
@@ -1458,9 +1532,12 @@ class QuotaCommerceService:
         ):
             return {"status": "UNAVAILABLE", "usage_ref": None, "grant_ref": None}
 
-        receipt_actor = "story-video:" + hashlib.sha256(
-            (owner_kind + "\0" + owner_ref + "\0" + request_ref).encode()
-        ).hexdigest()
+        receipt_actor = (
+            "story-video:"
+            + hashlib.sha256(
+                (owner_kind + "\0" + owner_ref + "\0" + request_ref).encode()
+            ).hexdigest()
+        )
         receipt_operation = "video.quota.admit.v1"
         receipt_key = hashlib.sha256(idempotency_key.encode()).hexdigest()
         receipt_fingerprint = hashlib.sha256(
@@ -1501,9 +1578,7 @@ class QuotaCommerceService:
                 return replay
 
             current_month, _ = quota_month(self.clock())  # type: ignore[no-untyped-call]
-            included = self.ensure_monthly_included_grant(
-                (owner_kind, owner_ref), current_month
-            )
+            included = self.ensure_monthly_included_grant((owner_kind, owner_ref), current_month)
 
             # Grant creation commits its own Billing transaction and releases the organization
             # lock. Reacquire it and recheck the receipt before evaluating either hard cap.

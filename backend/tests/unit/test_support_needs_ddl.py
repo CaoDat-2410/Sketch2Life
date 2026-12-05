@@ -141,18 +141,18 @@ def test_each_revision_is_the_one_child_of_one_head_and_declares_no_label(
     assert graph[revision] == ((parent,), ())
 
 
-def test_the_graph_has_89_revisions_and_thirteen_raw_and_nine_effective_heads() -> None:
-    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
-    # 9 rows in alembic_version.
+def test_the_graph_has_91_revisions_and_fourteen_raw_and_ten_effective_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     graph = _graph()
     # 53 before T-12c (T-12a: pce_0001; T-12b: bpr_0001); T-12c adds psn_0001 and psn_0002.
     # Phase D adds three revisions, including two new down-only leaves.
-    assert len(graph) == 89
+    assert len(graph) == 91
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
+    assert (len(heads_down_only), len(heads_with_depends)) == (14, 10)
     assert "20261125_as_0002" not in heads_down_only
     assert "20261125_as_0002" not in heads_with_depends
     assert "20261122_t6b_0001" in heads_down_only

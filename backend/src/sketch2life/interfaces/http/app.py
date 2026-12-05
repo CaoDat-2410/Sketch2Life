@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -94,7 +94,11 @@ from sketch2life.infrastructure.catalog.pixi_show_assets import (
     PixiShowAssetUnavailable,
 )
 from sketch2life.infrastructure.catalog.workflow_metadata import FileWorkflowCatalogMetadata
-from sketch2life.infrastructure.config.settings import Settings, get_settings
+from sketch2life.infrastructure.config.settings import (
+    Settings,
+    get_settings,
+    modal_story_workers_allowed,
+)
 from sketch2life.infrastructure.documents.factory import (
     build_document_scanner,
     build_upload_media_validator,
@@ -103,6 +107,7 @@ from sketch2life.infrastructure.documents.lesson_parser import DeterministicLess
 from sketch2life.infrastructure.identity.firebase_admin_account_provisioner import (
     FirebaseAdminAccountProvisioner,
 )
+from sketch2life.infrastructure.knowledge.composition import compose_story_knowledge
 from sketch2life.infrastructure.media.whiteboard_pipeline_factory import (
     build_lightning_whiteboard_mvp_pipeline,
 )
@@ -125,7 +130,6 @@ from sketch2life.infrastructure.story_inputs.modal_adapters import (
     ModalParentStoryGenerator,
 )
 from sketch2life.infrastructure.story_run_lite.composition import runtime_lifespan
-from sketch2life.infrastructure.knowledge.composition import compose_story_knowledge
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
 from sketch2life.infrastructure.story_video.layers.backdrop import load_reviewed
 from sketch2life.infrastructure.story_video.layers.engine import (
@@ -133,8 +137,8 @@ from sketch2life.infrastructure.story_video.layers.engine import (
     PICTURES,
     LayersScenePreparation,
 )
-from sketch2life.infrastructure.story_video.layers.things import load_reviewed_things
 from sketch2life.infrastructure.story_video.layers.stills import LayersSceneStills
+from sketch2life.infrastructure.story_video.layers.things import load_reviewed_things
 from sketch2life.infrastructure.story_video.modal_media_warm_up import (
     compose_story_media_warm_up,
 )
@@ -437,7 +441,7 @@ def _build_speech_transcriber(settings: Settings, storage: Any | None) -> Any | 
     if (
         storage is None
         or settings.ai_provider != "modal_dev"
-        or settings.env not in {"local", "test"}
+        or not modal_story_workers_allowed(settings)
     ):
         return None
 
@@ -450,7 +454,7 @@ def _build_drawing_analyzer(settings: Settings, storage: Any | None) -> Any | No
     if (
         storage is None
         or settings.ai_provider != "modal_dev"
-        or settings.env not in {"local", "test"}
+        or not modal_story_workers_allowed(settings)
     ):
         return None
 
@@ -461,7 +465,7 @@ def _build_drawing_analyzer(settings: Settings, storage: Any | None) -> Any | No
 
 
 def _build_story_generator(settings: Settings) -> Any | None:
-    if settings.ai_provider != "modal_dev" or settings.env not in {"local", "test"}:
+    if settings.ai_provider != "modal_dev" or not modal_story_workers_allowed(settings):
         return None
 
     return ModalParentStoryGenerator()
@@ -513,7 +517,12 @@ def create_app(
 
     @asynccontextmanager
     async def main_lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with runtime_lifespan(app, main_demo=True):
+        from sketch2life.infrastructure.billing.reconciliation_worker import reconciliation_lifespan
+
+        async with AsyncExitStack() as stack:
+            if story_demo_enabled:
+                await stack.enter_async_context(runtime_lifespan(app, main_demo=True))
+            await stack.enter_async_context(reconciliation_lifespan(app.state.be1_runtime))
             yield
 
     application = FastAPI(
@@ -530,7 +539,7 @@ def create_app(
         docs_url="/docs",
         redoc_url=None,
         openapi_tags=public_tags(TAG_DESCRIPTIONS),
-        lifespan=main_lifespan if story_demo_enabled else None,
+        lifespan=main_lifespan,
     )
     cors_origins = storage_example_settings.parsed_cors_allowed_origins
     if cors_origins:
@@ -542,12 +551,17 @@ def create_app(
             allow_headers=[
                 "Authorization",
                 "Cache-Control",
+                "Content-Range",
                 "Content-Type",
                 "Idempotency-Key",
                 "If-Match",
+                "If-None-Match",
+                "Range",
+                "X-Part-SHA256",
+                "X-Playback-Token",
                 "X-Request-ID",
             ],
-            expose_headers=["ETag", "Retry-After", "X-Request-ID"],
+            expose_headers=["Content-Range", "ETag", "Retry-After", "X-Request-ID"],
             max_age=600,
         )
     if story_demo_enabled:
@@ -903,6 +917,12 @@ def create_app(
                     }
                 )
             return JSONResponse(status_code=422, content={"detail": detail})
+        if request.method == "PATCH" and request.url.path == "/api/teacher/v1/me/profile":
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "request contract invalid"},
+                headers={"Cache-Control": "private, no-store", "Vary": "Authorization"},
+            )
         if conv1_path(request.url.path):
             request_id = getattr(request.state, "be1_request_id", str(uuid4()))
             return JSONResponse(
@@ -1389,7 +1409,7 @@ def create_app(
     application.state.parent_drawing_recovery_enabled = False
     if (
         _composition_profile == "combined"
-        and storage_example_settings.env in {"local", "test"}
+        and modal_story_workers_allowed(storage_example_settings)
         and storage_example_settings.ai_provider == "modal_dev"
     ):
         runtime = application.state.be1_runtime

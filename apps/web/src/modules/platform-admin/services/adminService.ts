@@ -272,6 +272,24 @@ export type Thread = {
 export function read<T>(path: string) {
   return backendRequest<T>(ADMIN + path);
 }
+export type LessonSuggestionInput = {
+  topic: string;
+  target_age_months: number;
+  objectives: string[];
+  drawing_subject: string;
+  activity_count: number;
+  activity_kind: "indoor" | "outdoor" | "mixed";
+  script_following_allowed: false;
+  script_direction: null;
+};
+export function suggestLessonPlan(input: LessonSuggestionInput) {
+  // A cold Modal worker can take many minutes; same limit as the Teacher AI flow.
+  return backendRequest<{ suggestion?: Partial<LessonContent> }>(
+    ADMIN + "/ai/lesson-plan-suggestions",
+    { method: "POST", body: JSON.stringify(input) },
+    { timeoutMs: 1_900_000 },
+  );
+}
 export async function readAllPages<T>(path: string, pageSize = 100): Promise<Page<T>> {
   const items: T[] = [];
   const seen = new Set<string>();
@@ -303,18 +321,20 @@ export function commandClient() {
     revision?: number,
     method = "POST",
     suppliedKey?: string,
+    options?: { timeoutMs: number },
   ) => {
     const signature = JSON.stringify([path, body, revision, method]);
     const key = suppliedKey ?? keys.get(signature) ?? createIdempotencyKey();
     keys.set(signature, key);
-    const result = await backendRequest<T>(ADMIN + path, {
+    const init = {
       method,
       body: JSON.stringify(body),
       headers: {
         "Idempotency-Key": key,
         ...(revision === undefined ? {} : { "If-Match": `"${revision}"` }),
       },
-    });
+    };
+    const result = await (options ? backendRequest<T>(ADMIN + path, init, options) : backendRequest<T>(ADMIN + path, init));
     // A confirmed success completes this intent; another click is a new command.
     keys.delete(signature);
     return result;

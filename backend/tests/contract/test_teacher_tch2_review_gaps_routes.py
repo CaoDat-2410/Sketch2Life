@@ -211,16 +211,6 @@ def test_teacher_profile_returns_503_and_rolls_back_on_database_error(
     assert workspace.db.rolled_back is True
 
 
-def test_teacher_profile_patch_is_not_mounted(workspace: _Workspace) -> None:
-    """covers: E2_FIX1_PROMPT.md §1 (dropped R5 PATCH returns 405)"""
-    response = workspace.client.patch(
-        "/api/teacher/v1/me/profile",
-        json={"display_name": "Updated"},
-        headers={"Idempotency-Key": "dropped-r5"},
-    )
-    assert response.status_code == 405
-
-
 def test_teacher_history_route_headers_query_validation_and_404_envelope(
     workspace: _Workspace,
 ) -> None:
@@ -278,7 +268,7 @@ def test_openapi_catalog_and_portfolio_description_match_e2_decisions(
     workspace: _Workspace,
 ) -> None:
     """covers: IMPL_REVIEW_E_E2_R1_20261125.md P2-1 & P3-5 (catalog metadata and portfolio note)"""
-    assert ("patch", "/api/teacher/v1/me/profile") not in MOUNTED_OPERATIONS
+    assert ("patch", "/api/teacher/v1/me/profile") in MOUNTED_OPERATIONS
     assert ("patch", "/api/teacher/v1/me/profile") not in IDEMPOTENCY_MISMATCH_OPERATION_KEYS
     for key in (
         ("get", "/api/lesson-library/v1/organizations/{organization_id}/activities"),
@@ -296,3 +286,51 @@ def test_openapi_catalog_and_portfolio_description_match_e2_decisions(
     portfolio_desc = spec["paths"][PORTFOLIO_OPERATION_KEY[1]]["get"]["description"]
     assert "200 for synthetic profiles" in portfolio_desc
     assert "until a consent state `effective` exists" in portfolio_desc
+
+
+class _WritableIdentityProvider(_FakeIdentityProvider):
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__(fail=fail)
+        self.saved: tuple[str, str] | None = None
+
+    def set_display_name(self, *, subject: str, display_name: str) -> None:
+        if self.fail:
+            raise RuntimeError("provider unavailable")
+        self.saved = (subject, display_name)
+
+    def get_account_profiles(self, subjects: list[str]) -> dict[str, IdentityAccountProfile]:
+        assert self.saved is not None
+        return {subjects[0]: IdentityAccountProfile(subject=subjects[0], email=None, display_name=self.saved[1])}
+
+
+def test_update_profile_normalizes_and_uses_verified_subject(workspace: _Workspace) -> None:
+    provider = _WritableIdentityProvider()
+    workspace.app.state.identity_account_provisioner = provider
+    response = workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": "  Nguyễn   Thị An  "})
+    assert response.status_code == 200
+    assert provider.saved == (TEACHER.subject, "Nguyễn Thị An")
+    assert response.json()["display_name"] == "Nguyễn Thị An"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["vary"] == "Authorization"
+
+
+@pytest.mark.parametrize("name", ["", " ", "A", "x" * 81, "a@b", "A\nB", "A\u200bB", 3, None])
+def test_update_profile_rejects_invalid_names(workspace: _Workspace, name: Any) -> None:
+    response = workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": name})
+    assert response.status_code == 422
+
+
+def test_update_profile_rejects_extra_fields(workspace: _Workspace) -> None:
+    assert workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": "Valid", "subject": "other"}).status_code == 422
+
+
+def test_update_profile_rejects_non_teacher_and_maps_failures(workspace: _Workspace) -> None:
+    workspace.db.identity.account_role = "parent"
+    assert workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": "Valid"}).status_code == 403
+    workspace.db.identity.account_role = "teacher"
+    workspace.app.state.identity_account_provisioner = _WritableIdentityProvider(fail=True)
+    response = workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": "Valid"})
+    assert response.status_code == 503
+    assert response.json()["code"] == "IDENTITY_PROVIDER_UNAVAILABLE"
+    workspace.db.raise_sql = True
+    assert workspace.client.patch("/api/teacher/v1/me/profile", json={"display_name": "Valid"}).json()["code"] == "DATABASE_UNAVAILABLE"

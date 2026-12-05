@@ -44,7 +44,7 @@ const DESTINATIONS = [
   {
     id: "assignments",
     title: "Phân công giáo viên",
-    description: "Mời và phân công giáo viên theo lớp.",
+    description: "Chọn giáo viên phụ trách từng lớp.",
     href: "/school/teacher-assignments",
     action: "Mở phân công",
     icon: GraduationCap,
@@ -92,7 +92,7 @@ export function SchoolOverviewPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Tổng quan nhà trường"
-        description="Dữ liệu và thao tác chỉ mở trong phạm vi nhà trường đã được xác minh."
+        description="Quản lý lớp học, giáo viên và hoạt động của trường."
       />
 
       <section className="school-manager-overview-identity" aria-labelledby="school-organization-title">
@@ -110,7 +110,7 @@ export function SchoolOverviewPage() {
             )}
           </div>
         </div>
-        <StatusBadge tone="success" icon={<ShieldCheck size={14} aria-hidden="true" />}>Đã xác minh</StatusBadge>
+        {organization && !organizationLoading && !organizationError && <StatusBadge tone="success" icon={<ShieldCheck size={14} aria-hidden="true" />}>Đã xác minh</StatusBadge>}
       </section>
 
       <nav className="school-manager-overview-grid" aria-label="Nghiệp vụ nhà trường">

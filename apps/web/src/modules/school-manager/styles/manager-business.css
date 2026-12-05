@@ -734,6 +734,11 @@ html[data-cozy="1"][data-portal="school-be1"] .manager-business-card[aria-labell
 :is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-continue:hover { text-decoration: underline; }
   :is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-invoice-actions { display: grid; justify-items: start; gap: 5px; min-width: 145px; }
 :is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-invoice-actions > small { color: var(--manager-muted); font-size: 10px; line-height: 1.35; }
+:is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-invoice-actions .manager-quota-inline-result {
+  margin: 3px 0 0; padding: 0; border: 0; background: none;
+  max-width: 260px; font-size: 12px; line-height: 1.5; color: #765316;
+}
+:is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-invoice-actions .manager-quota-inline-result.is-success { color: var(--manager-green); }
 :is(html[data-portal="school-preview"], html[data-portal="school-be1"]) .manager-quota-reconcile {
   display: inline-flex; min-height: 30px; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--manager-rule-strong);
   border-radius: 8px; background: var(--manager-sheet); color: var(--manager-blue-deep); cursor: pointer; font: inherit; font-size: 11px; font-weight: 750;

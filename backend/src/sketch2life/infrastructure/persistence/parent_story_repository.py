@@ -26,6 +26,7 @@ from sketch2life.application.parent_subject_roles import (
     apply_subject_roles,
     approved_subjects,
     present_candidate,
+    secondary_limit,
     relabel_main_subject,
 )
 from sketch2life.application.ports.identity import VerifiedPrincipal
@@ -775,7 +776,11 @@ class SqlParentStoryRunRepository:
             ),
             subject_label=run["subject_label"],
             candidate=(
-                present_candidate(candidate, intent_terms=_intent_terms(input_row))
+                present_candidate(
+                    candidate,
+                    intent_terms=_intent_terms(input_row),
+                    max_secondary=_secondary_limit(input_row),
+                )
                 if candidate is not None
                 else None
             ),
@@ -3295,6 +3300,9 @@ class SqlParentStoryRunRepository:
                     raise ParentStoryRunError(422, exc.code) from None
                 if corrected["candidate_subject"] != confirmed_subject:
                     raise ParentStoryRunError(422, "PARENT_SUBJECT_ROLES_INVALID")
+                kept = len(approved_subjects(corrected)[1])
+                if kept and kept > _secondary_limit(self._current_input(run)):
+                    raise ParentStoryRunError(422, "PARENT_SUBJECT_SECONDARY_LIMIT")
             else:
                 corrected = relabel_main_subject(candidate, confirmed_subject)
             updated_snapshot = {"result": corrected}
@@ -6637,6 +6645,12 @@ def _intent_terms(input_row: Mapping[str, Any]) -> list[str]:
     if isinstance(typed, str) and typed.strip():
         terms.append(typed)
     return terms
+
+
+def _secondary_limit(input_row: Mapping[str, Any] | RowMapping) -> int:
+    context = input_row.get("context_snapshot")
+    age = context.get("age_months") if isinstance(context, dict) else None
+    return secondary_limit(age, learning=get_settings().story_learning)
 
 
 def _story_primary_activity(activity: Mapping[str, Any]) -> dict[str, str]:

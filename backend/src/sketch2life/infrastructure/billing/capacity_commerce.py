@@ -21,6 +21,7 @@ from sketch2life.infrastructure.billing.providers import (
 from sketch2life.infrastructure.billing.quota_commerce import (
     QuotaCommerceService,
     capacity_invoice_filter,
+    checkout_still_active,
 )
 from sketch2life.infrastructure.persistence.billing_models import (
     BillingInvoiceModel,
@@ -187,6 +188,7 @@ class CapacityCommerceService(QuotaCommerceService):
                     BillingPaymentAttemptModel.provider == "VNPAY",
                     capacity_invoice_filter(),
                     BillingPaymentAttemptModel.state.in_(("REQUESTING", "OPEN", "UNKNOWN")),
+                    checkout_still_active(self.clock()),
                 )
                 .limit(1)
             )
@@ -222,6 +224,7 @@ class CapacityCommerceService(QuotaCommerceService):
                 provider_transaction_date=transaction_date,
                 provider_order_info=order_info,
                 state="REQUESTING",
+                expires_at=checkout_now + timedelta(minutes=15),
                 revision=1,
             )
             event = SubscriptionEventModel(

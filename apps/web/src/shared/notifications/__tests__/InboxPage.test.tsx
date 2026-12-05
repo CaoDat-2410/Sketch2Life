@@ -49,7 +49,7 @@ describe("InboxPage", () => {
 
     render(<InboxPage />);
 
-    const emptyMessage = await screen.findByText("Hộp thư hiện đang trống.");
+    const emptyMessage = await screen.findByText("Thông báo mới sẽ xuất hiện tại đây.");
     expect(emptyMessage.tagName).toBe("P");
     expect(emptyMessage.className).toContain("s2l-empty-copy");
     expect(emptyMessage.closest("section")).toBeNull();
@@ -65,7 +65,7 @@ describe("InboxPage", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Không kết nối được dịch vụ.");
     fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
 
-    expect(await screen.findByText("Hộp thư hiện đang trống.")).toBeTruthy();
+    expect(await screen.findByText("Thông báo mới sẽ xuất hiện tại đây.")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
   });
 
@@ -234,7 +234,7 @@ describe("InboxPage", () => {
     render(<InboxPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Thông báo mới: đánh dấu đã đọc" }));
 
-    expect(await screen.findByText("Hộp thư hiện đang trống.")).toBeTruthy();
+    expect(await screen.findByText("Thông báo mới sẽ xuất hiện tại đây.")).toBeTruthy();
     expect(screen.getByText(notificationsApi.NOTIFICATION_NOT_FOUND_MESSAGE)).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
   });

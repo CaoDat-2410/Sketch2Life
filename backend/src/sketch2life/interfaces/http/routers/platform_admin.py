@@ -13,6 +13,7 @@ from sketch2life.contracts.schemas.lesson_feedback import (
     LessonFeedbackPageV1,
     LessonFeedbackThreadV1,
 )
+from sketch2life.contracts.schemas.modal_ai import TeacherLessonSuggestionRequestV1
 from sketch2life.contracts.schemas.platform_admin import (
     AuditPurgeInput,
     AuditRetentionInput,
@@ -55,6 +56,7 @@ from sketch2life.infrastructure.platform_admin.service import PlatformAdminServi
 from sketch2life.interfaces.http.admin_route import AdminRoute
 from sketch2life.interfaces.http.api_conventions import parse_idempotency_key
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
+from sketch2life.interfaces.http.routers.teacher_ai import run_lesson_plan_suggestion
 
 router = APIRouter(prefix="/api/platform-admin/v1", tags=["Platform Admin"], route_class=AdminRoute)
 
@@ -239,6 +241,14 @@ def platform_lessons(
 @router.get("/lessons/{lesson_id}")
 def platform_lesson(lesson_id: str, svc=Depends(service)):
     return run(lambda: PlatformLessonService(svc).detail(lesson_id))
+
+
+@router.post("/ai/lesson-plan-suggestions", summary="Suggest a public lesson-plan draft")
+def suggest_platform_lesson_plan(
+    payload: TeacherLessonSuggestionRequestV1, svc=Depends(service)
+):
+    run(svc.identity)
+    return run_lesson_plan_suggestion(payload)
 
 
 @router.post("/lessons", status_code=201)

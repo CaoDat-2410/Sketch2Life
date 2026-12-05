@@ -1,4 +1,5 @@
 import { parseApiError } from "../../../../shared/api/errorEnvelope";
+import { PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS } from "../../../../shared/api/paymentTimeout";
 import { AdminBe1Error } from "./be1Client";
 import { authService } from "./authService";
 
@@ -108,7 +109,7 @@ function parseCapacity(value: unknown, organizationId: string): Be1OrganizationC
     && suspendRefs.every((ref: unknown) => typeof ref === "string")
   );
   if (
-    item.contract !== "Be1OrganizationCapacityV1"
+    (item.contract !== undefined && item.contract !== "Be1OrganizationCapacityV1")
     || item.organization_id !== organizationId
     || !(item.subscription_id === null || typeof item.subscription_id === "string")
     || !isCount(item.capacity, 1010) || item.capacity < 10
@@ -144,10 +145,12 @@ function parseCapacity(value: unknown, organizationId: string): Be1OrganizationC
 
 function responseEtag(header: string | null, revision: number): string {
   const expected = '"' + revision + '"';
-  if (header !== null && header !== expected) {
+  // Proxies may weaken the transport ETag when compressing the response.
+  // Commands use the validated body revision, never the weak transport tag.
+  if (header !== null && header !== expected && header !== "W/" + expected) {
     throw new Error("BE1 returned an invalid capacity revision.");
   }
-  return header ?? expected;
+  return expected;
 }
 
 function validateCommand(body: CapacityCommand): void {
@@ -233,7 +236,7 @@ export const capacityService = {
     };
   },
   purchaseAction: async (organizationId: string, invoiceId: string, action: "reconcile" | "cancel"): Promise<void> => {
-    const { data } = await requestCapacity<unknown>(organizationPath(organizationId) + "/purchases/" + encodeURIComponent(invoiceId) + "/" + action, { method: "POST" });
+    const { data } = await requestCapacity<unknown>(organizationPath(organizationId) + "/purchases/" + encodeURIComponent(invoiceId) + "/" + action, { method: "POST", signal: AbortSignal.timeout(PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS) });
     const v = record(data);
     if (v.invoice_id !== invoiceId || typeof v.state !== "string") throw new Error("Invalid purchase status");
   },

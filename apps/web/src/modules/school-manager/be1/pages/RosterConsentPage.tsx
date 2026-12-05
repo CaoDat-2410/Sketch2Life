@@ -1,6 +1,6 @@
 import { ModalPortal } from "../../../../shared/ui/ModalPortal";
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, Users } from "lucide-react";
+import { RefreshCw, Users, School, ClipboardCheck } from "lucide-react";
 import { createIdempotencyKey } from "../../../../shared/api/backendApi";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { Alert, EmptyState, FormField, Select, StatCard, StatusBadge, type StatusTone } from "../../../../shared/ui";
@@ -428,7 +428,7 @@ export function RosterConsentPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Danh sách lớp & đồng ý"
-        description="Hiển thị sĩ số, mã tham chiếu ẩn danh và trạng thái xác nhận tối thiểu theo lớp; không đọc nội dung hồ sơ."
+        description="Theo dõi sĩ số, xếp lớp và sự đồng ý của phụ huynh."
         action={
           <button
             type="button"
@@ -458,17 +458,17 @@ export function RosterConsentPage() {
 
       <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack koi-roster-unplaced" aria-labelledby="unplaced-title">
         <h2 id="unplaced-title">Hồ sơ chưa được xếp lớp</h2>
-        <p className="manager-business-subtle">Những hồ sơ này được giữ để xem xét và không bao giờ được xếp lớp tự động. Sự đồng ý không được sao chép khi xếp lớp.</p>
+        {unplaced.length > 0 && <p className="manager-business-subtle">Chọn lớp để xếp hồ sơ. Sự đồng ý của phụ huynh không được sao chép sang lớp mới.</p>}
         {unplacedState === "loading" && <Alert role="status">Đang tải mã tham chiếu…</Alert>}
         {unplacedState === "error" && <Alert role="alert" tone="danger">Không tải được mã tham chiếu hồ sơ chưa xếp lớp.</Alert>}
         {placeMessage && <Alert role="status">{placeMessage}</Alert>}
-        {unplacedState === "loaded" && <p>Số hồ sơ cần xem xét: {unplaced.length}</p>}
-        <FormField label="Lớp để xếp hồ sơ" htmlFor="unplaced-target">
+        {unplacedState === "loaded" && <p>{unplaced.length > 0 ? `Số hồ sơ cần xem xét: ${unplaced.length}` : "Không có hồ sơ chờ xếp lớp."}</p>}
+        {unplaced.length > 0 && <FormField label="Lớp để xếp hồ sơ" htmlFor="unplaced-target">
           <Select id="unplaced-target" value={placeTarget} disabled={placePrompt !== null || placeBusy} onChange={(event) => setPlaceTarget(event.target.value)}>
             <option value="">Chọn lớp đang hoạt động</option>
             {classes.filter((item) => item.state === "active").map((item) => <option key={item.class_id} value={item.class_id}>{item.display_name}</option>)}
           </Select>
-        </FormField>
+        </FormField>}
         {unplaced.length > 0 && <div className="manager-business-table-wrap koi-unplaced-table"><table className="manager-business-table">
           <thead><tr><th>Hồ sơ</th><th>Mã tham chiếu</th><th>Thao tác</th></tr></thead>
           <tbody>{unplaced.map((childId, index) => <tr key={childId}>
@@ -492,7 +492,7 @@ export function RosterConsentPage() {
         ) : classState === "error" ? (
           <Alert role="status" tone="warning">Không thể chọn lớp khi chưa tải được danh sách lớp.</Alert>
         ) : classes.length === 0 ? (
-          <EmptyState title="Trường chưa có lớp nào được cấp quyền. Sĩ số và xác nhận chỉ tải sau khi chọn một lớp." />
+          <EmptyState illustration={<School size={24} strokeWidth={1.6} />} title="Chưa có lớp nào được cấp quyền." />
         ) : (
           <div className="cozy-form-grid">
             <FormField
@@ -538,7 +538,7 @@ export function RosterConsentPage() {
             </div>
           </div>
           <p className="manager-business-subtle">
-            Tên và tuổi bị ẩn khỏi Quản lý trường theo thiết kế. Danh sách này chỉ có mã tham chiếu ẩn danh; không hiển thị ảnh, video, mục đích đồng ý, nhu cầu hỗ trợ hoặc nguồn dữ liệu.
+            Hồ sơ được hiển thị bằng mã ẩn danh để bảo vệ thông tin trẻ.
           </p>
           {selectedClass && selectedClass.state !== "active" && (
             <Alert role="status" tone="warning">Lớp nguồn đang tạm ngưng hoặc đã lưu trữ; không thể chuyển hồ sơ.</Alert>
@@ -571,7 +571,7 @@ export function RosterConsentPage() {
           ) : profileRefsState === "error" ? (
             <Alert role="alert" tone="danger">{profileRefsError}</Alert>
           ) : profileRefsState === "loaded" && profileRefs.length === 0 ? (
-            <EmptyState title="Chưa có mã hồ sơ nào để chuyển trong lớp này." />
+            <EmptyState illustration={<Users size={24} strokeWidth={1.6} />} title="Chưa có mã hồ sơ nào để chuyển trong lớp này." />
           ) : profileRefsState === "loaded" ? (
             <div className="manager-business-table-wrap">
               <table className="manager-business-table">
@@ -642,11 +642,11 @@ export function RosterConsentPage() {
             <p className="manager-business-subtle">Quản lý trường xem sĩ số và mã tham chiếu ẩn danh. Tên, tuổi, ảnh, video và nội dung câu chuyện không được hiển thị.</p>
           </article>}
 
-          <TeacherAssignmentCard
+          {selectedClass && <TeacherAssignmentCard
             key={selectedClass?.class_id ?? "none"}
             selectedClass={selectedClass}
             onAssigned={() => setReloadCount((value) => value + 1)}
-          />
+          />}
 
           {selectedClassId && <article className="manager-business-card">
             <div className="manager-business-card-heading">
@@ -663,7 +663,7 @@ export function RosterConsentPage() {
             ) : consentState === "error" ? (
               <Alert role="alert" tone="danger">{consentError}</Alert>
             ) : consentState === "loaded" && consents.length === 0 ? (
-              <EmptyState title="Chưa có bản ghi đồng ý cho lớp này." />
+              <EmptyState illustration={<ClipboardCheck size={24} strokeWidth={1.6} />} title="Chưa có bản ghi đồng ý cho lớp này." />
             ) : consentState === "loaded" ? (
               <div className="manager-business-table-wrap">
                 <table className="manager-business-table">

@@ -24,6 +24,7 @@ from sketch2life.contracts.schemas.lesson_library import (
 )
 from sketch2life.contracts.schemas.modal_ai import TeacherLessonSuggestionRequestV1
 from sketch2life.domain.lesson_library.model import validate_content
+from sketch2life.infrastructure.config.settings import Settings
 from sketch2life.interfaces.http.routers import teacher_ai
 
 ISSUER = "https://issuer.example.test/synthetic"
@@ -250,3 +251,21 @@ def test_modal_gate_also_requires_local_or_test_environment(
     _provider(monkeypatch, ai_provider="modal_dev", env="production")
     error = _call(HANDLERS[0], _FakeSession(_identity(), [_row()]))
     assert (error.status_code, _code(error)) == (503, "MODAL_AI_NOT_ENABLED")
+
+
+def test_modal_gate_is_open_in_staging(monkeypatch: pytest.MonkeyPatch) -> None:
+    _provider(monkeypatch, ai_provider="modal_dev", env="staging")
+    teacher_ai._require_modal_dev()
+
+
+@pytest.mark.parametrize("env", ["local", "test", "staging"])
+def test_settings_accept_modal_dev_outside_production(env: str) -> None:
+    settings = Settings(
+        _env_file=None,
+        env=env,
+        ai_provider="modal_dev",
+        auth_provider="firebase",
+        firebase_project_id="synthetic-project",
+        scanner_adapter="clamav",
+    )
+    assert settings.ai_provider == "modal_dev"

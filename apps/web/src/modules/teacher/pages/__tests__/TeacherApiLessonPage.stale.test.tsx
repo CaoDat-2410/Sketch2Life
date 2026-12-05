@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TeacherApiLessonPage } from "../TeacherApiLessonPage";
+import { clearAiWorkflowSession } from "../../services/aiWorkflowSession";
 import { PortalSessionProvider } from "../../../../shared/auth/PortalSessionContext";
 import { BackendApiError, backendApi, type TeacherLessonDetail } from "../../../../shared/api/backendApi";
 
@@ -71,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearAiWorkflowSession();
   cleanup();
   vi.restoreAllMocks();
   delete window.sketch2lifeConfig;

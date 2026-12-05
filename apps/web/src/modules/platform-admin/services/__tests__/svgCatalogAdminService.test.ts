@@ -4,15 +4,19 @@ const { backendRequestMock } = vi.hoisted(() => ({ backendRequestMock: vi.fn() }
 vi.mock("../../../../shared/api/backendApi", () => ({ backendRequest: backendRequestMock }));
 
 import {
+  bulkApproveSvgCatalogAssets,
   createSvgCatalogAsset,
   createSvgGuideRevision,
-  curateSvgCatalogAsset,
+  decideSvgCatalogAsset,
+  getSvgCatalogAsset,
+  importSvgSampleAssets,
+  listSvgCatalogAssets,
   validateSvgAssetRequest,
-  validateSvgCurationRequest,
   validateSvgGuideRequest,
+  validateSvgReviewDecision,
   type CreateSvgGuideRevisionRequestV1,
   type SvgCatalogAssetCreateRequestV1,
-  type SvgCurationRequestV1,
+  type SvgReviewDecisionRequestV1,
 } from "../svgCatalogAdminService";
 
 const digest = "a".repeat(64);
@@ -53,19 +57,29 @@ describe("svgCatalogAdminService", () => {
     backendRequestMock.mockResolvedValue({ ok: true });
     await createSvgCatalogAsset(assetBody);
     await createSvgGuideRevision("svg entry/1", guideBody);
-    const curationBody: SvgCurationRequestV1 = {
-      contract: "SvgCurationRequestV1",
+    const decisionBody: SvgReviewDecisionRequestV1 = {
+      contract: "SvgReviewDecisionRequestV1",
       source_sha256: digest,
+      guide_sha256: null,
       decision: "APPROVE",
-      grouping_allowed: true,
     };
-    await curateSvgCatalogAsset("svg entry/1", curationBody);
+    await decideSvgCatalogAsset("svg entry/1", decisionBody);
+    const item = { catalog_entry_id: "svg-1", source_sha256: digest, guide_sha256: null };
+    await bulkApproveSvgCatalogAssets([item]);
 
     expect(backendRequestMock.mock.calls).toEqual([
       ["/api/svg-catalog/v1/platform/assets", { method: "POST", body: JSON.stringify(assetBody) }],
       ["/api/svg-catalog/v1/platform/assets/svg%20entry%2F1/guide-revisions", { method: "POST", body: JSON.stringify(guideBody) }],
-      ["/api/svg-catalog/v1/platform/assets/svg%20entry%2F1/curation", { method: "POST", body: JSON.stringify(curationBody) }],
+      ["/api/svg-catalog/v1/platform/assets/svg%20entry%2F1/decision", { method: "POST", body: JSON.stringify(decisionBody) }],
+      ["/api/svg-catalog/v1/platform/bulk-approvals", { method: "POST", body: JSON.stringify({ contract: "SvgBulkApprovalRequestV1", items: [item] }) }],
     ]);
+  });
+
+  it("refuses an empty or oversized bulk approval before sending", async () => {
+    const item = { catalog_entry_id: "svg-1", source_sha256: digest, guide_sha256: null };
+    await expect(bulkApproveSvgCatalogAssets([])).rejects.toThrow();
+    await expect(bulkApproveSvgCatalogAssets(Array.from({ length: 26 }, () => item))).rejects.toThrow();
+    expect(backendRequestMock).not.toHaveBeenCalled();
   });
 
   it("validates asset limits, HTTPS provenance, guide shape, and curation rules before sending", async () => {
@@ -74,32 +88,45 @@ describe("svgCatalogAdminService", () => {
     expect(() => validateSvgAssetRequest({ ...assetBody, title_vi: "" })).toThrow();
     expect(() => validateSvgGuideRequest({ ...guideBody, guide: { ...guideBody.guide, stages: [] } })).toThrow();
     expect(() => validateSvgGuideRequest({ ...guideBody, guide: { ...guideBody.guide, source_sha256: "bad" } })).toThrow();
-    expect(() => validateSvgCurationRequest({
-      contract: "SvgCurationRequestV1",
+    expect(() => validateSvgReviewDecision({
+      contract: "SvgReviewDecisionRequestV1",
       source_sha256: digest,
+      guide_sha256: null,
       decision: "REJECT",
-      grouping_allowed: false,
     })).toThrow("Cần nêu lý do khi từ chối.");
-    expect(() => validateSvgCurationRequest({
-      contract: "SvgCurationRequestV1",
-      source_sha256: digest,
-      decision: "REJECT",
-      grouping_allowed: true,
-      reason: "Không phù hợp",
-    })).toThrow("Chỉ được bật nhóm nét khi chấp thuận.");
     expect(backendRequestMock).not.toHaveBeenCalled();
+  });
+
+  it("reads the catalog list and one item, and imports samples with a long timeout", async () => {
+    backendRequestMock.mockResolvedValue({ ok: true });
+    await listSvgCatalogAssets({ limit: 25, offset: 25, query: " hoa sen " });
+    await listSvgCatalogAssets({ limit: 25, offset: 0, query: "" });
+    await getSvgCatalogAsset("svg entry/1");
+    await importSvgSampleAssets(10);
+    await listSvgCatalogAssets({ limit: 25, offset: 0, reviewState: "PENDING_REVIEW", source: "ORGANIZATION" });
+    expect(backendRequestMock.mock.calls).toEqual([
+      ["/api/svg-catalog/v1/platform/assets?limit=25&offset=25&q=hoa+sen"],
+      ["/api/svg-catalog/v1/platform/assets?limit=25&offset=0"],
+      ["/api/svg-catalog/v1/platform/assets/svg%20entry%2F1"],
+      [
+        "/api/svg-catalog/v1/platform/sample-assets/import",
+        { method: "POST", body: JSON.stringify({ contract: "SvgSampleImportRequestV1", limit: 10 }) },
+        { timeoutMs: 600_000 },
+      ],
+      ["/api/svg-catalog/v1/platform/assets?limit=25&offset=0&review_state=PENDING_REVIEW&source=ORGANIZATION"],
+    ]);
   });
 
   it("maps both API error shapes to safe Vietnamese messages", async () => {
     backendRequestMock.mockRejectedValueOnce({ detail: { code: "SVG_GUIDE_SOURCE_MISMATCH", message: "private detail" } });
     await expect(createSvgGuideRevision("svg-1", guideBody)).rejects.toThrow("Hướng dẫn phải dùng đúng phiên bản và mã nguồn của SVG đã chọn.");
-    backendRequestMock.mockRejectedValueOnce({ code: "INDEPENDENT_CURATION_REQUIRED", message: "private detail" });
-    await expect(curateSvgCatalogAsset("svg-1", {
-      contract: "SvgCurationRequestV1",
+    backendRequestMock.mockRejectedValueOnce({ code: "INDEPENDENT_REVIEW_REQUIRED", message: "private detail" });
+    await expect(decideSvgCatalogAsset("svg-1", {
+      contract: "SvgReviewDecisionRequestV1",
       source_sha256: digest,
+      guide_sha256: null,
       decision: "APPROVE",
-      grouping_allowed: false,
-    })).rejects.toThrow("Người tạo SVG không thể tự duyệt nội dung này.");
+    })).rejects.toThrow("Người tạo hoặc người gửi không thể tự duyệt mục của mình.");
   });
 
   it("explains the accepted SVG paint formats when the server returns SVG_COLOR_INVALID", async () => {

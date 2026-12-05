@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AccessGrant, TeacherLessonDetail } from "../../../shared/api/backendApi";
 import { BackendApiError, BackendNotice, createIdempotencyKey } from "../../../shared/api/backendApi";
 import { privateShareGate } from "../../../shared/api/lessonShareGate";
 import {
   createPrivateShare,
+  listParentGroups,
   PRIVATE_SHARE_GROUP_STATE_MESSAGE,
   PRIVATE_SHARE_NOT_FOUND_MESSAGE,
   PRIVATE_SHARE_REVOKE_ERROR_MESSAGE,
@@ -12,6 +13,7 @@ import {
   PRIVATE_SHARE_VALIDATION_MESSAGE,
   revokeAccessGrant,
   StaleAccessGrantRevisionError,
+  type ParentGroupOption,
   type PrivateShareAudience,
   type PrivateShareCapability,
   type PrivateShareInput,
@@ -50,6 +52,11 @@ function formatExpiry(value: string | null): string {
   return formatDateTimeDdMmYyyy(value, "Thời hạn đã chọn");
 }
 
+function groupLabel(group: ParentGroupOption): string {
+  const members = typeof group.member_count === "number" ? ` (${group.member_count} thành viên)` : "";
+  return `${group.display_name}${members}${group.state === "ARCHIVED" ? " - đã lưu trữ" : ""}`;
+}
+
 function creationError(cause: unknown, audience: PrivateShareAudience): string {
   if (cause instanceof BackendApiError) {
     if (cause.status === 404 || cause.code === "RESOURCE_NOT_FOUND") return PRIVATE_SHARE_NOT_FOUND_MESSAGE;
@@ -82,6 +89,20 @@ export function TeacherPrivateSharePanel({ organizationId, lesson }: Props) {
   const [rowError, setRowError] = useState<{ grantId: string; message: string } | null>(null);
   const createKeys = useRef(new Map<string, string>());
   const revokeKeys = useRef(new Map<string, string>());
+  const [groups, setGroups] = useState<{ organizationId: string; items: ParentGroupOption[] } | null>(null);
+  const [groupsFailed, setGroupsFailed] = useState(false);
+  const [groupsAttempt, setGroupsAttempt] = useState(0);
+  const groupItems = groups?.organizationId === organizationId ? groups.items : null;
+
+  useEffect(() => {
+    if (audience !== "PARENT_GROUP") return;
+    let current = true;
+    listParentGroups(organizationId).then(
+      (items) => { if (current) setGroups({ organizationId, items }); },
+      () => { if (current) setGroupsFailed(true); },
+    );
+    return () => { current = false; };
+  }, [audience, organizationId, groupsAttempt]);
 
   const submitShare = async () => {
     if (!gate.allowed) return;
@@ -189,6 +210,7 @@ export function TeacherPrivateSharePanel({ organizationId, lesson }: Props) {
                 const next = event.target.value as PrivateShareAudience;
                 setAudience(next);
                 setAudienceRef(next === "ORGANIZATION" ? organizationId : "");
+                setGroupsFailed(false);
                 setCreateError(null);
               }}
             >
@@ -197,13 +219,49 @@ export function TeacherPrivateSharePanel({ organizationId, lesson }: Props) {
               <option value="PRINCIPAL">Tài khoản phụ huynh</option>
             </Select>
           </FormField>
-          {audience !== "ORGANIZATION" && (
+          {audience === "PARENT_GROUP" && (
             <FormField
               className="cozy-span-3"
-              label={audience === "PARENT_GROUP" ? "ID nhóm phụ huynh" : "ID tài khoản phụ huynh"}
+              label="Nhóm phụ huynh"
+              htmlFor="private-share-parent-group"
+              required
+              help={groupsFailed
+                ? "Chưa tải được danh sách nhóm."
+                : groupItems === null
+                  ? "Đang tải danh sách nhóm…"
+                  : groupItems.length === 0
+                    ? "Trường chưa có nhóm phụ huynh nào."
+                    : "Số thành viên là phụ huynh đã nhận lời mời."}
+              labelAction={groupsFailed ? (
+                <Button type="button" size="sm" onClick={() => { setGroupsFailed(false); setGroupsAttempt((count) => count + 1); }}>
+                  Tải lại
+                </Button>
+              ) : undefined}
+            >
+              <Select
+                id="private-share-parent-group"
+                aria-label="Nhóm phụ huynh"
+                required
+                disabled={!gate.allowed || creating || !groupItems?.length}
+                value={audienceRef}
+                onChange={(event) => { setAudienceRef(event.target.value); setCreateError(null); }}
+              >
+                <option value="">Chọn nhóm phụ huynh</option>
+                {groupItems?.map((group) => (
+                  <option key={group.parent_group_id} value={group.parent_group_id} disabled={group.state !== "ACTIVE"}>
+                    {groupLabel(group)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
+          {audience === "PRINCIPAL" && (
+            <FormField
+              className="cozy-span-3"
+              label="ID tài khoản phụ huynh"
               htmlFor="private-share-audience-ref"
               required
-              help={audience === "PARENT_GROUP" ? "Dán mã nhóm phụ huynh đã được tạo trong trường." : "Dán mã tài khoản phụ huynh cần nhận lời mời."}
+              help="Dán mã tài khoản phụ huynh cần nhận lời mời."
             >
               <input
                 id="private-share-audience-ref"

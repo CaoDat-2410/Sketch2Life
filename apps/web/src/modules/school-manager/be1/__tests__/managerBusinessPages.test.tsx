@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AdminBe1Error } from "../services/be1Client";
+import * as be1Client from "../services/be1Client";
 import { ClassesPage } from "../pages/ClassesPage";
 import { ParentGroupsPage } from "../pages/ParentGroupsPage";
 import { RosterConsentPage } from "../pages/RosterConsentPage";
@@ -120,7 +121,7 @@ describe("School Manager SRS-compatible business pages", () => {
     expect(disclosure?.querySelector("summary")?.contains(longRef)).toBe(true);
     expect(disclosure?.textContent).toContain(reference);
     expect(screen.getByText(shortReference).closest("details")).toBeNull();
-    expect(screen.getByText(/Tên và tuổi bị ẩn khỏi Quản lý trường theo thiết kế/)).toBeTruthy();
+    expect(screen.getByText("Hồ sơ được hiển thị bằng mã ẩn danh để bảo vệ thông tin trẻ.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("display_name");
     expect(document.body.textContent).not.toContain("age_months");
     fireEvent.click(screen.getByRole("combobox", { name: "Lớp đích" }));
@@ -504,7 +505,7 @@ describe("School Manager SRS-compatible business pages", () => {
       .mockRejectedValueOnce(new AdminBe1Error("Không kết nối được dịch vụ.", 0, "NETWORK_ERROR"))
       .mockResolvedValueOnce({ contract: "Be1ClassV1", class_id: "class-new", display_name: "Lớp Hoa", state: "active", assignment_revision: 1 });
     const user = { uid: "manager-one" } as never;
-    vi.stubEnv("VITE_BE1_ORGANIZATION_ID", "org-qa");
+    vi.spyOn(be1Client, "adminOrganizationId").mockReturnValue("org-qa");
     vi.spyOn(authService, "getCurrentUser").mockReturnValue(user);
     vi.spyOn(authService, "observe").mockImplementation((callback) => { callback(user); return () => undefined; });
 
@@ -516,6 +517,7 @@ describe("School Manager SRS-compatible business pages", () => {
       expect(create).toHaveBeenCalledTimes(1);
       return create.mock.calls[0][1];
     });
+    await screen.findByRole("alert");
     firstView.unmount();
 
     render(<MemoryRouter><ClassesPage /></MemoryRouter>);
@@ -646,7 +648,7 @@ describe("Parent group memberships", () => {
     render(<MemoryRouter><ParentGroupsPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: /Nhóm Lá/ }));
     const input = await screen.findByLabelText("Mã tài khoản phụ huynh") as HTMLTextAreaElement;
-    expect(screen.getByText("Không tra cứu bằng email. Nhập một mã mỗi dòng; dấu phẩy, chấm phẩy hoặc khoảng trắng cũng được tính là dấu ngăn cách.")).toBeTruthy();
+    expect(screen.getByText("Nhập mã tài khoản phụ huynh, mỗi mã một dòng. Không dùng email.")).toBeTruthy();
     fireEvent.change(input, { target: { value: "parent:opaque-ref" } });
     fireEvent.click(screen.getByRole("button", { name: "Mời phụ huynh" }));
 

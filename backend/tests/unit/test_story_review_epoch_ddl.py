@@ -79,20 +79,20 @@ def test_the_revision_is_the_only_child_of_the_story_head_and_precedes_svg_catal
     }
 
 
-def test_revision_graph_has_thirteen_raw_and_nine_effective_heads() -> None:
-    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
-    # 9 rows in alembic_version.
+def test_revision_graph_has_fourteen_raw_and_ten_effective_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     graph = _graph()
     # T-12a: 20261121_pce_0001 (Parent root); T-12b: 20261121_bpr_0001; T-12c: psn_0001, psn_0002;
     # T-SLD1 adds 20261126_sl_0001 after the notification-chain head; T-SHARE1 follows it and
     # depends on the Parent head. Phase D adds t6b_0001 and t6c_0001 as down-only leaves;
     # t6b_0002 consumes the as_0002 head. AIPORT1 stays a parallel down-only head.
-    assert len(graph) == 89
+    assert len(graph) == 91
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
+    assert (len(heads_down_only), len(heads_with_depends)) == (14, 10)
     assert "20261122_parent_activity_selection" in heads_down_only
     assert _REVISION not in heads_down_only and _PARENT not in heads_down_only
     assert "20261121_bpr_0001" not in heads_down_only

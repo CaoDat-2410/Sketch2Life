@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TeacherActivitiesPage } from "../TeacherActivitiesPage";
 import { TeacherHistoryPage } from "../TeacherHistoryPage";
@@ -49,13 +49,16 @@ describe("Teacher workspace pages", () => {
     expect(screen.getByRole("button", { name: "Tải lại" }).className).not.toContain("is-primary");
   });
 
-  it("shows the read-only identity profile without edit controls", async () => {
-    vi.spyOn(teacherWorkspaceApi, "profile").mockResolvedValue({ contract: "TeacherProfileV1", account_ref: "account-1", display_name: "Cô An", email: "an@example.test" });
+  it("lets a teacher update their display name", async () => {
+    const profile = { contract: "TeacherProfileV1" as const, account_ref: "a", display_name: null, email: null };
+    vi.spyOn(teacherWorkspaceApi, "profile").mockResolvedValue(profile);
+    const save = vi.spyOn(teacherWorkspaceApi, "updateProfile").mockResolvedValue({ ...profile, display_name: "Cô An" });
     render(<TeacherProfilePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Đặt tên" }));
+    fireEvent.change(screen.getByLabelText("Họ tên"), { target: { value: "Cô An" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("Cô An"));
     expect(await screen.findByText("Cô An")).toBeTruthy();
-    expect(screen.getByText("an@example.test")).toBeTruthy();
-    expect(screen.getByText("Thông tin tài khoản của bạn.")).toBeTruthy();
-    expect(document.body.textContent?.match(/Giáo viên/g)).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Sửa|Chỉnh sửa/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Đổi tên" })).toBeTruthy();
   });
 });

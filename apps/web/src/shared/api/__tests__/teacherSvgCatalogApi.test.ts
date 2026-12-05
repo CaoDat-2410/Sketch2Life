@@ -6,8 +6,7 @@ import {
   getSvgCatalogAsset,
   listSvgCatalogAssets,
   listSvgGuideRevisions,
-  reviewSvgCatalogSource,
-  reviewSvgGuide,
+  submitSvgCatalogAsset,
   type SvgCatalogAssetCreateRequestV1,
   type SketchStrokeGuideV3,
 } from "../teacherSvgCatalogApi";
@@ -94,36 +93,25 @@ describe("Teacher SVG catalog routes", () => {
     expect([...fetcher.mock.calls]).toHaveLength(3);
   });
 
-  it("POSTs create and review requests without write-only concurrency headers", async () => {
+  it("POSTs create, guide, and submission requests without write-only concurrency headers", async () => {
     const fetcher = setup([
       response(201, { catalog_entry_id: "asset-1" }),
       response(201, { guide_revision_id: "rev-1", review_state: "PENDING" }),
-      response(200, { review_id: "source-review" }),
-      response(200, { review_id: "guide-review" }),
+      response(200, { catalog_entry_id: "asset-1", review_state: "PENDING_REVIEW" }),
     ]);
-    const sourceReview = { contract: "SvgSourceReviewRequestV1" as const, source_sha256: "a".repeat(64), decision: "APPROVE" as const };
-    const guideReview = {
-      contract: "SvgGuideReviewRequestV1" as const,
-      source_sha256: "a".repeat(64),
-      guide_sha256: "b".repeat(64),
-      decision: "REJECT" as const,
-      reason: "Cần chỉnh lại hướng dẫn.",
-    };
+    const submission = { contract: "SvgSubmissionRequestV1" as const, source_sha256: "a".repeat(64), guide_sha256: "b".repeat(64) };
 
     await createSvgCatalogAsset("org", assetBody);
     await createSvgGuideRevision("org", "asset", { contract: "CreateSvgGuideRevisionRequestV1", guide });
-    await reviewSvgCatalogSource("org", "asset", sourceReview);
-    await reviewSvgGuide("org", "asset", "rev/1", guideReview);
+    await submitSvgCatalogAsset("org", "asset/1", submission);
 
     expect(call(fetcher).url.pathname).toBe("/api/svg-catalog/v1/organizations/org/assets");
     expect(call(fetcher).init.method).toBe("POST");
     expect(call(fetcher).body).toEqual(assetBody);
     expect(call(fetcher, 1).url.pathname).toBe("/api/svg-catalog/v1/organizations/org/assets/asset/guide-revisions");
     expect(call(fetcher, 1).body).toEqual({ contract: "CreateSvgGuideRevisionRequestV1", guide });
-    expect(call(fetcher, 2).url.pathname).toBe("/api/svg-catalog/v1/organizations/org/assets/asset/source-reviews");
-    expect(call(fetcher, 2).body).toEqual(sourceReview);
-    expect(call(fetcher, 3).url.pathname).toBe("/api/svg-catalog/v1/organizations/org/assets/asset/guide-revisions/rev%2F1/educator-reviews");
-    expect(call(fetcher, 3).body).toEqual(guideReview);
+    expect(call(fetcher, 2).url.pathname).toBe("/api/svg-catalog/v1/organizations/org/assets/asset%2F1/submissions");
+    expect(call(fetcher, 2).body).toEqual(submission);
 
     for (let index = 0; index < fetcher.mock.calls.length; index += 1) {
       const headers = call(fetcher, index).headers;
@@ -132,6 +120,18 @@ describe("Teacher SVG catalog routes", () => {
       expect(headers.has("If-None-Match")).toBe(false);
       expect(headers.has("ETag")).toBe(false);
     }
+  });
+
+  it("sends search and filter parameters only when set", async () => {
+    const fetcher = setup([response(200, { items: [], total: 0 })]);
+    await listSvgCatalogAssets("org", { limit: 20, query: " sen ", reviewState: "APPROVED", source: "PLATFORM" });
+    expect(call(fetcher).url.search).toBe("?limit=20&q=sen&review_state=APPROVED&source=PLATFORM");
+  });
+
+  it("sends the page offset only past the first page", async () => {
+    const fetcher = setup([response(200, { items: [], total: 0 })]);
+    await listSvgCatalogAssets("org", { limit: 20, offset: 40 });
+    expect(call(fetcher).url.search).toBe("?limit=20&offset=40");
   });
 
   it("bounds page limits to 1 through 100", async () => {
@@ -143,7 +143,7 @@ describe("Teacher SVG catalog routes", () => {
     const fetcher = setup([
       response(404, { detail: { code: "SVG_CATALOG_ITEM_NOT_FOUND", message: "not found" } }),
       response(403, { detail: { code: "TEACHER_ASSIGNMENT_REQUIRED", message: "assignment required" } }),
-      response(403, { detail: { code: "INDEPENDENT_REVIEW_REQUIRED", message: "self review" } }),
+      response(409, { detail: { code: "SVG_ALREADY_APPROVED", message: "done" } }),
       response(422, { detail: { code: "SVG_PROVENANCE_URL_INVALID", message: "bad source" } }),
       response(503, { detail: { code: "DEPENDENCY_UNAVAILABLE", message: "offline" } }),
     ]);
@@ -158,12 +158,12 @@ describe("Teacher SVG catalog routes", () => {
       code: "TEACHER_ASSIGNMENT_REQUIRED",
       message: "Bạn cần được phân công vào lớp trước khi tạo buổi dạy.",
     });
-    await expect(reviewSvgCatalogSource("org", "asset", {
-      contract: "SvgSourceReviewRequestV1", source_sha256: "a".repeat(64), decision: "APPROVE",
+    await expect(submitSvgCatalogAsset("org", "asset", {
+      contract: "SvgSubmissionRequestV1", source_sha256: "a".repeat(64), guide_sha256: null,
     })).rejects.toMatchObject({
-      status: 403,
-      code: "INDEPENDENT_REVIEW_REQUIRED",
-      message: "Người tạo nội dung không thể tự duyệt. Hãy nhờ một giáo viên khác.",
+      status: 409,
+      code: "SVG_ALREADY_APPROVED",
+      message: "Hình này đã được duyệt.",
     });
     await expect(createSvgCatalogAsset("org", assetBody)).rejects.toMatchObject({
       status: 422,

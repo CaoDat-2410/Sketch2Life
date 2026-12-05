@@ -88,19 +88,19 @@ def test_the_revision_is_the_only_child_of_the_parent_root_and_declares_no_label
     }
 
 
-def test_the_graph_has_89_revisions_and_thirteen_raw_and_nine_effective_heads() -> None:
-    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
-    # 9 rows in alembic_version.
+def test_the_graph_has_91_revisions_and_fourteen_raw_and_ten_effective_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     graph = _graph()
     # V4-B T-12b adds 20261121_bpr_0001 on the Story branch; T-12c adds 20261121_psn_0001
     # here (the Parent head) and 20261121_psn_0002 on the Story branch (53 before them).
     # T-SHARE1 adds one migration after T-SLD1 and depends on the Parent head; Phase D adds three.
-    assert len(graph) == 89
+    assert len(graph) == 91
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
+    assert (len(heads_down_only), len(heads_with_depends)) == (14, 10)
     assert {"20261122_t6b_0001", "20261203_pm_0001"} <= heads_down_only
     assert "20261122_t6b_0001" in heads_down_only
     assert "20261122_t6b_0001" in heads_with_depends

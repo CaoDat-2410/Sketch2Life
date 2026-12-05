@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, NoReturn, cast
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sketch2life.application.ports.identity import VerifiedPrincipal
@@ -24,7 +25,9 @@ from sketch2life.contracts.schemas.teacher_invitations import (
     TeacherInvitationRequest,
     TeacherInvitationResponse,
 )
-from sketch2life.infrastructure.persistence.be1_models import OrganizationModel
+from sketch2life.infrastructure.persistence.be1_models import AdultIdentityModel, ClassroomModel, OrganizationAssignmentModel, OrganizationModel
+from sketch2life.application.ports.identity import IdentityAccountProvisioningUnavailable
+from sketch2life.infrastructure.identity.identity_labels import masked_email, safe_display_name
 from sketch2life.interfaces.http.api_conventions import parse_idempotency_key
 from sketch2life.interfaces.http.be1_runtime import get_db, get_verified_adult
 from sketch2life.interfaces.http.routers.be1_common import (
@@ -65,6 +68,64 @@ def require_teacher_invitation_manager(
     if organization is None or organization.state != "active":
         raise failure(404, "RESOURCE_NOT_FOUND", "The requested resource was not found")
     return principal
+
+
+@router.get("/organizations/{organization_id}/teachers")
+def list_school_teachers(
+    organization_id: str,
+    request: Request,
+    response: Response,
+    limit: int = Query(default=25, ge=1, le=100),
+    cursor: str | None = Query(default=None, min_length=1, max_length=128),
+    principal: VerifiedPrincipal = Depends(require_teacher_invitation_manager),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List only teachers with active or pending membership in the manager's school."""
+    response.headers.update(_NO_STORE)
+    membership = select(OrganizationAssignmentModel.subject).where(
+        OrganizationAssignmentModel.organization_id == organization_id,
+        OrganizationAssignmentModel.role == "teacher",
+        (OrganizationAssignmentModel.active.is_(True) | OrganizationAssignmentModel.pending_activation.is_(True)),
+    )
+    query = select(AdultIdentityModel).where(
+        AdultIdentityModel.subject.in_(membership), AdultIdentityModel.account_role == "teacher",
+    ).order_by(AdultIdentityModel.account_id)
+    if cursor is not None:
+        query = query.where(AdultIdentityModel.account_id > cursor)
+    teachers = list(db.scalars(query.limit(limit + 1)))
+    has_more = len(teachers) > limit
+    teachers = teachers[:limit]
+    provisioner = getattr(request.app.state, "identity_account_provisioner", None)
+    if provisioner is None:
+        raise failure(503, "IDENTITY_PROVIDER_UNAVAILABLE", "Identity service is temporarily unavailable")
+    try:
+        profiles = provisioner.get_account_profiles([item.subject for item in teachers]) if teachers else {}
+    except IdentityAccountProvisioningUnavailable:
+        raise failure(503, "IDENTITY_PROVIDER_UNAVAILABLE", "Identity service is temporarily unavailable") from None
+    assignments = list(db.scalars(select(OrganizationAssignmentModel).where(
+        OrganizationAssignmentModel.organization_id == organization_id,
+        OrganizationAssignmentModel.role == "teacher",
+        OrganizationAssignmentModel.active.is_(True),
+        OrganizationAssignmentModel.pending_activation.is_(False),
+        OrganizationAssignmentModel.subject.in_([item.subject for item in teachers]),
+    ))) if teachers else []
+    class_ids = {item.class_id for item in assignments if item.class_id is not None}
+    classes = {item.class_id: item for item in db.scalars(select(ClassroomModel).where(
+        ClassroomModel.organization_id == organization_id, ClassroomModel.class_id.in_(class_ids),
+    ))} if class_ids else {}
+    items = []
+    for teacher in teachers:
+        profile = profiles.get(teacher.subject)
+        state = "pending_verification" if teacher.email_verification_required or teacher.state == "pending_verification" else teacher.state
+        items.append({
+            "account_ref": teacher.account_id,
+            "display_name": safe_display_name(profile.display_name, subject=profile.subject) if profile else None,
+            "email_masked": masked_email(profile.email if profile else None),
+            "state": state,
+            "classes": [{"class_id": class_id, "display_name": classes[class_id].display_name}
+                        for class_id in sorted({row.class_id for row in assignments if row.subject == teacher.subject and row.class_id in classes})],
+        })
+    return {"items": items, "next_cursor": teachers[-1].account_id if has_more else None}
 
 
 def get_teacher_invitation_service(

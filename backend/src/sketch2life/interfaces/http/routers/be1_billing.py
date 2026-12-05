@@ -173,7 +173,7 @@ def cancel_personal_invoice(
         invoice = commerce.invoice(invoice_id)
         if invoice.owner_kind != kind or invoice.owner_ref != ref:
             raise AdminError("INVOICE_NOT_FOUND", 404)
-        return commerce.cancel_expired_vnpay_invoice(invoice_id)
+        return commerce.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)
 
     return _run(execute)
 
@@ -319,7 +319,7 @@ def cancel_school_invoice(
         invoice = commerce.invoice(invoice_id)
         if invoice.owner_kind != "ORGANIZATION" or invoice.owner_ref != organization_id:
             raise AdminError("INVOICE_NOT_FOUND", 404)
-        return commerce.cancel_expired_vnpay_invoice(invoice_id)
+        return commerce.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)
 
     return _run(execute)
 
@@ -534,7 +534,7 @@ def _capacity_purchase_action(
         service = CapacityCommerceService(db, principal.subject, get_settings())
         service.scoped_purchase(organization_id, invoice_id)
         return (
-            service.cancel_expired_vnpay_invoice(invoice_id)
+            service.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)
             if cancel
             else service.reconcile_invoice(invoice_id)
         )

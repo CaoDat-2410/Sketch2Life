@@ -191,6 +191,20 @@ function svgDocumentDataUrl(document: SvgDocumentV1): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+const CATALOG_PAGE_SIZE = 100;
+const CATALOG_MAX_PAGES = 5;
+
+/** The picker needs every approved drawing; the list is read page by page up to a fixed bound. */
+async function listCatalogPages(organizationId: string) {
+  const first = await teacherSvgCatalogApi.listAssets(organizationId, { limit: CATALOG_PAGE_SIZE });
+  const items = [...first.items];
+  for (let index = 1; index < CATALOG_MAX_PAGES && index * CATALOG_PAGE_SIZE < (first.total ?? 0); index += 1) {
+    const next = await teacherSvgCatalogApi.listAssets(organizationId, { limit: CATALOG_PAGE_SIZE, offset: index * CATALOG_PAGE_SIZE });
+    items.push(...next.items);
+  }
+  return { items };
+}
+
 type CatalogPreviewEntry = { id: string; title: string; alt: string; document: SvgDocumentV1 | null };
 
 function CatalogSvgPreview({ media, entries, loading, unavailable, isPresentation }: {
@@ -311,7 +325,8 @@ export function TeacherSlidesPage() {
     return [...entries.values()];
   }, [catalogEntries, catalogDetailEntries]);
   const previewCatalogEntryIds = useMemo(
-    () => new Set(previewCatalogEntries.map((entry) => entry.id)),
+    // A list row carries no drawing; only an entry with one counts as ready to preview.
+    () => new Set(previewCatalogEntries.filter((entry) => entry.document).map((entry) => entry.id)),
     [previewCatalogEntries],
   );
   const catalogNeeded = mediaKind === "SVG_CATALOG" || previewHasCatalogSvg;
@@ -468,7 +483,7 @@ export function TeacherSlidesPage() {
   useEffect(() => {
     let active = true;
     if (!catalogNeeded || !organizationId || catalogLoaded) return () => { active = false; };
-    teacherSvgCatalogApi.listAssets(organizationId, { limit: 100 })
+    listCatalogPages(organizationId)
       .then((page) => {
         if (!active) return;
         setCatalogEntries(page.items.filter((item) => item.review_state === "APPROVED" && typeof item.catalog_entry_id === "string")
@@ -863,7 +878,7 @@ export function TeacherSlidesPage() {
                   {catalogEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
                 </select>
               </FormField>
-              {!catalogLoading && catalogEntries.length === 0 && <p className="s2l-note">Chỉ SVG đã được duyệt xuất hiện ở đây. Nhờ giáo viên khác duyệt trong Danh mục SVG.</p>}
+              {!catalogLoading && catalogEntries.length === 0 && <p className="s2l-note">Chỉ SVG đã được duyệt xuất hiện ở đây. Hãy gửi duyệt hình của trường trong Danh mục SVG.</p>}
               <FormField className="cozy-span-3" label="Mã SVG trong danh mục" htmlFor="slide-catalog-id">
                 <input id="slide-catalog-id" className="cozy-input" value={catalogId} maxLength={128} onChange={(event) => setCatalogId(event.target.value)} />
               </FormField>

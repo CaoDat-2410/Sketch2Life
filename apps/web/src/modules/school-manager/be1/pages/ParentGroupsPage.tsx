@@ -457,7 +457,7 @@ export function ParentGroupsPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Nhóm phụ huynh"
-        description="Danh sách và tạo nhóm phụ huynh trong phạm vi nhà trường."
+        description="Tạo nhóm, mời phụ huynh và quản lý thành viên."
         action={
           <button
             type="button"
@@ -493,7 +493,7 @@ export function ParentGroupsPage() {
               label="Tên nhóm phụ huynh"
               htmlFor="parent-group-name"
               required
-              help="Nếu mạng ngắt và kết quả chưa rõ, gửi lại sẽ dùng cùng mã yêu cầu để tránh tạo trùng."
+              help="Đặt tên dễ nhận biết, chẳng hạn tên lớp."
             >
               <input
                 ref={nameRef}
@@ -638,7 +638,7 @@ export function ParentGroupsPage() {
                 label="Mã tài khoản phụ huynh"
                 htmlFor="parent-group-principal-refs"
                 required
-                help="Không tra cứu bằng email. Nhập một mã mỗi dòng; dấu phẩy, chấm phẩy hoặc khoảng trắng cũng được tính là dấu ngăn cách."
+                help="Nhập mã tài khoản phụ huynh, mỗi mã một dòng. Không dùng email."
               >
                 <textarea
                   id="parent-group-principal-refs"

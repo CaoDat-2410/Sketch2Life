@@ -12782,8 +12782,9 @@ MOUNTED_OPERATIONS[("post", "/api/be1/v1/organizations/{organization_id}/classes
                '`INVALID_FORMAT`, a reused key with another request 400 '
                '`INVALID_IDEMPOTENCY_KEY`); creating a profile does not change the class '
                'revision. A class that is not active is 409 `INVALID_STATE_TRANSITION`; a '
-               'School Manager is 403 and any other caller outside the class is 404; with the '
-               'pilot off the answer is 409 `SYNTHETIC_PROFILE_CREATION_UNAVAILABLE`. '
+               'School Manager is 403 and any other caller outside the class is 404; with '
+               'synthetic creation off (neither the local/test pilot nor the staging opt-in) '
+               'the answer is 409 `SYNTHETIC_PROFILE_CREATION_UNAVAILABLE`. '
                '`display_name` must start with `Synthetic `. `consent_id` is refused (400) '
                'while real data is off and, when on, answered with 409 `CONSENT_NOT_EFFECTIVE` '
                'until a valid consent state exists; that real-data gate is rate limited per '
@@ -14290,6 +14291,22 @@ MOUNTED_OPERATIONS[("get", "/api/teacher/v1/me/profile")] = {
         {"status": "401", "description": "Authentication is required or invalid", "media_type": "application/json", "schema_name": "Be1Error"},
         {"status": "403", "description": "The active identity is not a Teacher or its issuer does not match", "media_type": "application/json", "schema_name": "Be1Error"},
         {"status": "503", "description": "The identity provider or database is unavailable", "media_type": "application/json", "schema_name": "Be1Error"},
+    ),
+}
+
+MOUNTED_OPERATIONS[("patch", "/api/teacher/v1/me/profile")] = {
+    "purpose": "Update the active Teacher's own display name.",
+    "request_inputs": "application/json (required): TeacherProfileUpdateV1",
+    "surface": "Teacher workspace",
+    "tag": "BE1 — Organizations & Classes",
+    "handler": "teacher_workspace.py::update_teacher_profile",
+    "authentication": "HTTPBearer (bearer)",
+    "verification": "The verified subject must have an active Teacher identity; the response is private, no-store.",
+    "responses": (
+        {"status": "200", "description": "Updated profile", "media_type": "application/json", "schema_name": "TeacherProfileV1"},
+        {"status": "403", "description": "Not an active Teacher", "media_type": "application/json", "schema_name": "Be1Error"},
+        {"status": "422", "description": "Invalid name", "media_type": "application/json", "schema_name": "object"},
+        {"status": "503", "description": "Identity provider or database unavailable", "media_type": "application/json", "schema_name": "Be1Error"},
     ),
 }
 

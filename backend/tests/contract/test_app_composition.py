@@ -193,6 +193,8 @@ def test_compatibility_app_preserves_baseline_route_surface() -> None:
         "/api/be1/v1/organizations/{organization_id}/capacity",
         # FEAT-066 M9-B: same-organization Teacher candidates for the first assignment.
         "/api/be1/v1/organizations/{organization_id}/teacher-candidates",
+        # School Manager teacher listing for active and pending memberships.
+        "/api/be1/v1/organizations/{organization_id}/teachers",
         "/api/be1/v1/device-grants/{grant_id}/join-status",
         "/api/be1/v1/organizations/{organization_id}/sessions/{session_id}/completion",
         "/api/be1/v1/organizations/{organization_id}/sessions/{session_id}/learning-stage",
@@ -295,6 +297,11 @@ def test_compatibility_app_preserves_baseline_route_surface() -> None:
         "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews",
         "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/source-reviews",
         "/api/svg-catalog/v1/platform/assets",
+        "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}",
+        "/api/svg-catalog/v1/platform/sample-assets/import",
+        "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/decision",
+        "/api/svg-catalog/v1/platform/bulk-approvals",
+        "/api/svg-catalog/v1/organizations/{organization_id}/assets/{catalog_entry_id}/submissions",
         "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/curation",
         "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions",
         "/api/svg-catalog/v1/platform/assets/{catalog_entry_id}/guide-revisions/{guide_revision_id}/educator-reviews",

@@ -60,11 +60,25 @@ class SvgRuleError(ValueError):
         super().__init__(code)
 
 
+class SvgSubmissionAudience(StrEnum):
+    ORGANIZATION = "ORGANIZATION"
+    PUBLIC = "PUBLIC"
+
+
 class SvgReadiness(StrEnum):
     STROKE_READY = "STROKE_READY"
     REQUIRES_MANUAL_AUTHORING = "REQUIRES_MANUAL_AUTHORING"
     STATIC_ONLY = "STATIC_ONLY"
     REJECTED = "REJECTED"
+
+
+def source_review_kinds(visibility_scope: str) -> tuple[str, ...]:
+    """Review kinds that decide a source drawing.
+
+    A content admin records CURATOR rows. Organization drawings approved earlier by
+    a second teacher keep their EDUCATOR rows.
+    """
+    return ("CURATOR",) if visibility_scope == "PLATFORM" else ("CURATOR", "EDUCATOR")
 
 
 def classify_svg_source(

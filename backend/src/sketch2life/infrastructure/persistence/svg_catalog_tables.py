@@ -176,9 +176,51 @@ SVG_CATALOG_REVIEWS = sa.Table(
     sa.Index("ix_svg_review_exact_guide", "guide_revision_id", "review_kind", "guide_sha256", "created_at"),
 )
 
+# Append-only requests by a teacher to have an organization drawing reviewed.
+SVG_CATALOG_SUBMISSIONS = sa.Table(
+    "core_svg_catalog_submissions",
+    METADATA,
+    sa.Column("submission_id", sa.String(36), primary_key=True),
+    sa.Column("asset_ref", sa.String(256), nullable=False),
+    sa.Column("asset_version", sa.Integer(), nullable=False),
+    sa.Column("organization_id", sa.String(128), nullable=False),
+    sa.Column("source_sha256", sa.String(64), nullable=False),
+    sa.Column("guide_revision_id", sa.String(36)),
+    sa.Column("guide_sha256", sa.String(64)),
+    sa.Column("submitted_by", sa.String(256), nullable=False),
+    sa.Column("audience", sa.String(16), nullable=False, server_default="ORGANIZATION"),
+    sa.CheckConstraint(
+        "audience IN ('ORGANIZATION','PUBLIC')", name="ck_svg_submission_audience"
+    ),
+    sa.Column(
+        "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    ),
+    sa.CheckConstraint("length(source_sha256) = 64", name="ck_svg_submission_source_hash"),
+    sa.CheckConstraint(
+        "(guide_revision_id IS NULL AND guide_sha256 IS NULL) OR "
+        "(guide_revision_id IS NOT NULL AND guide_sha256 IS NOT NULL "
+        "AND length(guide_sha256) = 64)",
+        name="ck_svg_submission_guide_fields",
+    ),
+    sa.ForeignKeyConstraint(
+        ["asset_ref", "asset_version"],
+        ["core_svg_catalog_assets.asset_ref", "core_svg_catalog_assets.asset_version"],
+        ondelete="RESTRICT",
+        name="fk_svg_submission_catalog_asset",
+    ),
+    sa.ForeignKeyConstraint(
+        ["guide_revision_id"],
+        ["core_svg_catalog_guide_revisions.guide_revision_id"],
+        ondelete="RESTRICT",
+        name="fk_svg_submission_guide_revision",
+    ),
+    sa.Index("ix_svg_submission_asset", "asset_ref", "asset_version", "created_at"),
+)
+
 
 __all__ = [
     "CORE_ASSET_LINEAGE",
+    "SVG_CATALOG_SUBMISSIONS",
     "SVG_CATALOG_ASSETS",
     "SVG_CATALOG_GUIDE_REVISIONS",
     "SVG_CATALOG_REVIEWS",

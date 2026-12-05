@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./app/App";
+import { installStaleAssetReload } from "./app/staleAssetReload";
 import { authService } from "./modules/school-manager/be1/services/authService";
 // One design system: tokens, then Tailwind utilities for shared/ui, then base, components, shell.
 import "./shared/styles/tokens.css";
@@ -17,6 +18,8 @@ window.sketch2lifeAuth = {
   signOut: () => authService.logout(),
   getIdToken: () => authService.getIdToken(),
 };
+
+installStaleAssetReload();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

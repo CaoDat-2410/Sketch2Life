@@ -3,6 +3,12 @@ set -eu
 
 python -m alembic upgrade heads
 
+# FEAT-108: the staging story pipeline runs its video and sweep workers beside the API.
+case "${SKETCH2LIFE_STAGING_STORY_PIPELINE_ENABLED:-false}" in
+  true|True|TRUE|1) story_workers=true ;;
+  *) story_workers=false ;;
+esac
+
 if [ "${SKETCH2LIFE_EMAIL_WORKER_ENABLED:-false}" = "true" ]; then
   case "${SKETCH2LIFE_EMAIL_PROVIDER:-smtp}" in
     resend)
@@ -17,6 +23,9 @@ if [ "${SKETCH2LIFE_EMAIL_WORKER_ENABLED:-false}" = "true" ]; then
       fi ;;
     *) echo "Unsupported email provider" >&2; exit 1 ;;
   esac
+fi
+
+if [ "${SKETCH2LIFE_EMAIL_WORKER_ENABLED:-false}" = "true" ] || [ "$story_workers" = "true" ]; then
   exec python /app/backend/service_processes.py
 fi
 

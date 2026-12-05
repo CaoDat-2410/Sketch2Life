@@ -2235,9 +2235,31 @@ class LessonLibraryService:
         if len(rows) > limit:
             rows = rows[:limit]
             next_cursor = self._encode_cursor(rows[-1]["created_at"], rows[-1]["parent_group_id"])
+        member_counts: dict[str, int] = {
+            row["parent_group_id"]: int(row["member_count"])
+            for row in self.db.execute(
+                select(
+                    PARENT_GROUP_MEMBERS.c.parent_group_id.label("parent_group_id"),
+                    func.count().label("member_count"),
+                )
+                .where(
+                    PARENT_GROUP_MEMBERS.c.parent_group_id.in_(
+                        [row["parent_group_id"] for row in rows]
+                    ),
+                    PARENT_GROUP_MEMBERS.c.state == "active",
+                )
+                .group_by(PARENT_GROUP_MEMBERS.c.parent_group_id)
+            ).mappings()
+        }
         return {
             "contract": "ParentGroupPageV1",
-            "items": [self._group_response(row) for row in rows],
+            "items": [
+                {
+                    **self._group_response(row),
+                    "member_count": member_counts.get(row["parent_group_id"], 0),
+                }
+                for row in rows
+            ],
             "next_cursor": next_cursor,
         }
 
@@ -3693,7 +3715,33 @@ class LessonLibraryService:
         limit: int,
         cursor: str | None,
     ) -> dict[str, Any]:
-        """List activities from current approved versions the caller may read."""
+        """List approved activities: the school's current versions and published platform ones."""
+        # A platform lesson belongs to no school: its live PUBLIC VIEW grant names the
+        # published version, which a newer unpublished draft does not replace.
+        now = datetime.now(UTC)
+        published_to_everyone = (
+            select(ACCESS_GRANTS.c.access_grant_id)
+            .where(
+                ACCESS_GRANTS.c.lesson_id == LIBRARY_ITEMS.c.lesson_id,
+                ACCESS_GRANTS.c.version_id == LIBRARY_VERSIONS.c.version_id,
+                ACCESS_GRANTS.c.audience_kind == "PUBLIC",
+                ACCESS_GRANTS.c.capability == "VIEW",
+                ACCESS_GRANTS.c.state == "ACTIVE",
+                or_(ACCESS_GRANTS.c.expires_at.is_(None), ACCESS_GRANTS.c.expires_at > now),
+            )
+            .exists()
+        )
+        school_lesson = [
+            LIBRARY_ITEMS.c.organization_id == organization_id,
+            LIBRARY_VERSIONS.c.version_id == LIBRARY_ITEMS.c.current_version_id,
+        ]
+        if not manager:
+            school_lesson.append(
+                or_(
+                    LIBRARY_ITEMS.c.created_by == actor,
+                    LIBRARY_ITEMS.c.visibility != "PRIVATE",
+                )
+            )
         statement = select(
             LIBRARY_ITEMS.c.lesson_id.label("lesson_id"),
             LIBRARY_ITEMS.c.created_by.label("created_by"),
@@ -3709,24 +3757,20 @@ class LessonLibraryService:
         ).select_from(
             LIBRARY_ITEMS.join(
                 LIBRARY_VERSIONS,
-                LIBRARY_VERSIONS.c.version_id == LIBRARY_ITEMS.c.current_version_id,
+                LIBRARY_VERSIONS.c.lesson_id == LIBRARY_ITEMS.c.lesson_id,
             ).join(
                 VERSION_ACTIVITIES,
                 VERSION_ACTIVITIES.c.version_id == LIBRARY_VERSIONS.c.version_id,
             )
         ).where(
-            LIBRARY_ITEMS.c.organization_id == organization_id,
+            or_(
+                and_(*school_lesson),
+                and_(LIBRARY_ITEMS.c.owner_kind == "PLATFORM", published_to_everyone),
+            ),
             LIBRARY_ITEMS.c.state == "ACTIVE",
             LIBRARY_ITEMS.c.moderation_state == "VISIBLE",
             LIBRARY_VERSIONS.c.review_state == "APPROVED",
         )
-        if not manager:
-            statement = statement.where(
-                or_(
-                    LIBRARY_ITEMS.c.created_by == actor,
-                    LIBRARY_ITEMS.c.visibility != "PRIVATE",
-                )
-            )
         statement = self._teacher_activity_cursor_filter(
             statement,
             cursor,

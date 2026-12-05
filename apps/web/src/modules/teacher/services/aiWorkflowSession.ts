@@ -4,7 +4,7 @@ import { authService } from '../../school-manager/be1/services/authService'
 import { clearAiWorkflowTaskStatuses } from './aiTaskStatus'
 
 const STORAGE_KEY_PREFIX = 'sketch2life:teacher-ai-workflow:v1:'
-const RELOAD_MESSAGE = 'Trang đã tải lại khi yêu cầu đang xử lý. Không thể tiếp tục kiểm tra yêu cầu đó; hãy chọn “Soạn mới” nếu muốn gửi lại.'
+const RELOAD_MESSAGE = 'Trang đã tải lại khi yêu cầu đang xử lý. Không thể tiếp tục kiểm tra yêu cầu đó; hãy gửi lại yêu cầu nếu cần.'
 const SAVE_RELOAD_MESSAGE = 'Lượt lưu trước có thể đã hoàn tất. Bản nháp vẫn được giữ; hãy lưu lại để kiểm tra bằng cùng một mã yêu cầu.'
 const valuesByScope = new Map<string, Map<string, unknown>>()
 const loadedScopes = new Set<string>()

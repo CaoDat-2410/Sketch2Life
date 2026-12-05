@@ -97,9 +97,9 @@ def test_revision_is_a_short_unlabelled_child_of_part_one_and_the_only_one() -> 
     assert graph[_REVISION] == (_PARENT,)
 
 
-def test_the_migration_graph_has_thirteen_down_only_and_nine_dependency_aware_heads() -> None:
-    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
-    # 9 rows in alembic_version.
+def test_the_migration_graph_has_fourteen_down_only_and_ten_dependency_aware_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     # Keep the graph contract aligned with the current repository migration set. Earlier feature
     # revisions asserted 15/10 after branches were consolidated; those counts are no longer true.
     graph: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
@@ -114,7 +114,7 @@ def test_the_migration_graph_has_thirteen_down_only_and_nine_dependency_aware_he
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
+    assert (len(heads_down_only), len(heads_with_depends)) == (14, 10)
     # T-4b2: ``20261120_b2_0001`` (DDL-B2) follows this revision; T-2e-a: ``20261123_as_0001``
     # (DDL-B3) follows that one; V4-A T-1b-fix: ``20261123_rv_0001`` (DDL-B1c) follows it and is the
     # head of the branch now.

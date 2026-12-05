@@ -47,7 +47,7 @@ function saveSessionInvitation(
     .slice(0, MAX_SESSION_INVITATIONS);
 }
 
-export function TeacherInvitationsPanel() {
+export function TeacherInvitationsPanel({ onInvited }: { onInvited?: () => void } = {}) {
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,6 +81,7 @@ export function TeacherInvitationsPanel() {
       setEmail("");
       setEmailTouched(false);
       const invitation = successInvitation(response, submittedEmail);
+      onInvited?.();
       setSentInvitations((current) => saveSessionInvitation(current, invitation));
       setNotice({
         tone: "success",
@@ -132,18 +133,18 @@ export function TeacherInvitationsPanel() {
 
   return (
     <section
-      className="manager-business-card cozy-form-card cozy-form-card--wide"
+      className="manager-business-card cozy-form-card cozy-form-card--wide manager-teacher-invitation"
       aria-labelledby="teacher-invitations-title"
     >
       <div className="cozy-form-stack">
         <h2 id="teacher-invitations-title" style={{ margin: 0 }}>Mời giáo viên mới</h2>
-        <form className="cozy-form-stack" onSubmit={(event) => void handleInvite(event)} noValidate>
+        <form className="cozy-form-stack manager-teacher-invitation-form" onSubmit={(event) => void handleInvite(event)} noValidate>
           <FormField
             label="Email giáo viên"
             htmlFor="teacher-invitation-email"
             required
             error={emailError}
-            help="Lời mời đang chờ xác minh. Giáo viên cần đăng nhập một lần trước khi được phân công lớp."
+            help="Giáo viên cần kích hoạt tài khoản trước khi được phân công lớp."
           >
             <input
               id="teacher-invitation-email"

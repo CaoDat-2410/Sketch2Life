@@ -2126,6 +2126,7 @@ html[data-portal="platform"] .pa-lessons .pa-section-heading:has(+ .pa-reading) 
 html[data-portal="platform"] .pa-lessons .pa-lesson-editor {
   container-type: inline-size;
   background: var(--pa-surface);
+  box-shadow: var(--s2l-ui-shadow-hover);
   > .pa-section-heading {
     min-height: 0;
     margin: 0;
@@ -2144,13 +2145,40 @@ html[data-portal="platform"] .pa-lessons .pa-lesson-editor {
   .pa-field { align-content: start; gap: 6px; }
   .pa-form-grid { align-items: start; gap: 12px 18px; }
   .lesson-basics { grid-template-columns: 2fr 1.4fr 1fr; }
-  .lesson-basics > :last-child, .lesson-drawing > :first-child { grid-column: 1 / -1; }
-  .pa-activity { min-width: 0; margin: 0; padding: 16px; background: var(--pa-canvas); border-color: var(--pa-border); }
+  .lesson-basics > :nth-child(n + 4) { grid-column: 1 / -1; }
+  .pa-activity .pa-form-grid > :is(:nth-child(3), :nth-child(6)) { grid-column: 1 / -1; }
+  .pa-form .s2l-admin-field textarea {
+    box-sizing: border-box;
+    width: 100%;
+    field-sizing: content;
+    min-height: 96px;
+    max-height: 480px;
+    resize: vertical;
+    line-height: 1.55;
+  }
+  .pa-form .lesson-basics .s2l-admin-field textarea { min-height: 80px; }
+  .pa-form .lesson-drawing .s2l-admin-field textarea { min-height: 220px; }
+  .lesson-ai {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px;
+    background: var(--pa-primary-soft);
+    border: 1px solid color-mix(in srgb, var(--pa-primary) 28%, transparent);
+    border-radius: 10px;
+    box-shadow: var(--s2l-ui-shadow);
+  }
+  .lesson-ai-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; }
+  .lesson-ai-row p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--pa-ink-strong); }
+  .lesson-ai-row p.lesson-ai-count { color: var(--pa-muted-strong); font-size: 12px; }
+  .lesson-ai-row > button { flex-shrink: 0; }
+  .lesson-activity-remove { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .pa-activity { min-width: 0; margin: 0; padding: 16px; background: var(--pa-canvas); border-color: var(--pa-border); box-shadow: var(--s2l-ui-shadow); }
   .pa-activity legend { padding: 3px 9px; background: var(--pa-primary-soft); border-radius: 5px; color: var(--pa-primary-hover); }
   .pa-form > .pa-actions { justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--pa-border); }
   input:focus-visible, textarea:focus-visible { outline: 2px solid var(--pa-primary); outline-offset: 0; }
   @container (max-width: 620px) {
     .lesson-basics, .lesson-drawing, .pa-activity .pa-form-grid { grid-template-columns: 1fr; }
+    .lesson-ai-row { flex-direction: column; align-items: stretch; }
   }
 }
 

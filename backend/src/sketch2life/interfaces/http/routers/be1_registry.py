@@ -1075,6 +1075,7 @@ def _capacity_response(
     active_count = effective_active_class_count(active_refs, due_refs)
     scheduled = adapter.scheduled_change(row, view)
     return Be1OrganizationCapacityV1(
+        contract="Be1OrganizationCapacityV1",
         organization_id=organization_id,
         subscription_id=row.subscription_id if row is not None else None,
         capacity=int(view["capacity"]),
@@ -2059,15 +2060,23 @@ def _replayed_profile(
 
 
 def _profile_create_mode(
-    *, env: str, synthetic_pilot_enabled: bool, real_enabled: bool, consent_id: str | None
+    *,
+    env: str,
+    synthetic_pilot_enabled: bool,
+    staging_synthetic_enabled: bool,
+    real_enabled: bool,
+    consent_id: str | None,
 ) -> Literal["synthetic", "real_gate"]:
     """The mode matrix of T-7c-DEC-4. The server decides the origin, never the client.
 
-    ``consent_id`` absent: synthetic when the pilot is on in local/test, else 409 (as before),
-    and 400 when only real data is on. ``consent_id`` present: 400 ``UNKNOWN_FIELD`` while real
-    data is off, otherwise the refusing real gate.
+    ``consent_id`` absent: synthetic when the pilot is on in local/test or the FEAT-107
+    opt-in is on in staging, else 409 (as before), and 400 when only real data is on.
+    ``consent_id`` present: 400 ``UNKNOWN_FIELD`` while real data is off, otherwise the refusing
+    real gate.
     """
-    synthetic_on = env in {"local", "test"} and synthetic_pilot_enabled
+    synthetic_on = (env in {"local", "test"} and synthetic_pilot_enabled) or (
+        env == "staging" and staging_synthetic_enabled
+    )
     if consent_id is None:
         if synthetic_on:
             return "synthetic"
@@ -2239,6 +2248,7 @@ def create_profile(
     mode = _profile_create_mode(
         env=runtime.settings.env,
         synthetic_pilot_enabled=runtime.settings.synthetic_pilot_enabled,
+        staging_synthetic_enabled=runtime.settings.staging_synthetic_profiles_enabled,
         real_enabled=runtime.settings.real_profile_data_enabled,
         consent_id=payload.consent_id,
     )

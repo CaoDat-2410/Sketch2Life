@@ -126,7 +126,7 @@ describe('School Manager BE1 organization gate', () => {
 
     expect(await screen.findByRole('heading', { name: 'Sức chứa lớp' })).toBeTruthy()
     expect(await screen.findByText('Trường chưa có gói sức chứa. Sức chứa mặc định gồm 10 lớp.')).toBeTruthy()
-    const capacityLink = screen.getByRole('link', { name: /^Sức chứa$/ })
+    const capacityLink = screen.getByRole('link', { name: /^Hạn mức & thanh toán$/ })
     expect(capacityLink.getAttribute('href')).toBe('/school/capacity')
     expect(capacityLink.getAttribute('aria-current')).toBe('page')
     expect(capacityLink.textContent).not.toContain('Chờ dịch vụ')

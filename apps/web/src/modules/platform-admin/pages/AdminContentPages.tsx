@@ -1,9 +1,11 @@
 import { AdminSelect } from '../components/AdminSelect'
-import { useState } from "react";
-import { BookOpen, FilePlus2, Plus, X } from "lucide-react";
+import { useUnsavedDraftGuard } from '../../../shared/hooks/useUnsavedDraftGuard'
+import { Fragment, useEffect, useState } from "react";
+import { BookOpen, FilePlus2, Plus, Sparkles, X } from "lucide-react";
 import {
   read,
   query,
+  suggestLessonPlan,
   type Lesson,
   type Catalog,
   type LessonContent,
@@ -11,7 +13,7 @@ import {
   type Page,
   type AdminSession,
 } from "../services/adminService";
-import { useAdminQuery, useAdminCommand, useAdminCursor, label } from '../components/adminHooks'
+import { useAdminQuery, useAdminCommand, useAdminCursor, label, adminError } from '../components/adminHooks'
 import { Heading, Button, Field, Form, Feedback, LoadBoundary, Empty, Refresh, CursorPager, Status } from '../components/AdminUI'
 
 const blankActivity = (): Activity => ({
@@ -36,6 +38,73 @@ const blankLesson = (): LessonContent => ({
   subject_learning_notes: "",
   activities: [blankActivity()],
 });
+const AGE_BAND_MIDPOINT: Record<string, number> = {
+  "36-71": 54,
+  "72-107": 90,
+  "108-120": 114,
+};
+const aiActivityCount = (blocks: number) => Math.min(Math.max(blocks, 1), 6);
+function useLessonSuggestion(
+  content: LessonContent,
+  setContent: (update: (current: LessonContent) => LessonContent) => void,
+) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  async function suggest() {
+    setError("");
+    setNotice("");
+    const topic = content.topic.trim();
+    const drawingSubject = content.drawing_subject.trim();
+    const objectives = content.objectives.map((o) => o.trim()).filter(Boolean);
+    if (!topic || !drawingSubject || objectives.length < 1 || objectives.length > 4) {
+      setError("Nhập chủ đề, chủ thể vẽ và từ 1 đến 4 mục tiêu trước khi nhờ AI gợi ý.");
+      return;
+    }
+    const written =
+      content.drawing_steps_text.trim() ||
+      content.subject_learning_notes.trim() ||
+      content.activities.some((a) => a.title.trim() || a.objective.trim() || a.instructions_text.trim());
+    if (written && !window.confirm("AI sẽ thay các bước vẽ, kiến thức và hoạt động đang nhập. Tiếp tục?"))
+      return;
+    const kind = content.activities[0]?.activity_kind ?? "indoor";
+    setBusy(true);
+    try {
+      const { suggestion } = await suggestLessonPlan({
+        topic,
+        target_age_months: AGE_BAND_MIDPOINT[content.target_age_band_ref] ?? 54,
+        objectives,
+        drawing_subject: drawingSubject,
+        activity_count: aiActivityCount(content.activities.length),
+        activity_kind: kind,
+        script_following_allowed: false,
+        script_direction: null,
+      });
+      if (!suggestion?.drawing_steps_text || !suggestion.subject_learning_notes || !suggestion.activities?.length) {
+        setError("Chưa nhận được bản nháp đầy đủ từ AI. Hãy thử lại.");
+        return;
+      }
+      const { title, drawing_steps_text, subject_learning_notes, activities } = suggestion;
+      setContent((current) => ({
+        ...current,
+        title: current.title.trim() ? current.title : (title ?? ""),
+        drawing_steps_text,
+        subject_learning_notes,
+        activities: activities.map((a) => ({
+          ...blankActivity(),
+          ...a,
+          activity_kind: a.activity_kind ?? kind,
+        })),
+      }));
+      setNotice("AI đã điền bản nháp. Hãy rà soát, chỉnh sửa rồi bấm Lưu bản nháp.");
+    } catch (cause) {
+      setError(adminError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, notice, suggest };
+}
 function AgeField({
   value,
   onChange,
@@ -60,6 +129,23 @@ function ActivityFields({
   value: Activity;
   onChange: (value: Activity) => void;
 }) {
+  const space = (
+    <Field label="Không gian">
+      <AdminSelect
+        value={value.activity_kind ?? "indoor"}
+        onChange={(e) =>
+          onChange({
+            ...value,
+            activity_kind: e.target.value as Activity["activity_kind"],
+          })
+        }
+      >
+        <option value="indoor">Trong nhà</option>
+        <option value="outdoor">Ngoài trời</option>
+        <option value="mixed">Kết hợp</option>
+      </AdminSelect>
+    </Field>
+  );
   return (
     <div className="pa-form-grid">
       {(
@@ -77,7 +163,8 @@ function ActivityFields({
           { key: "observation_notes", title: "Ghi chú quan sát", limit: 3000 },
         ] as const
       ).map((f) => (
-        <Field key={f.key} label={f.title}>
+        <Fragment key={f.key}>
+        <Field label={f.title}>
           {f.key === "title" ? (
             <input
               required
@@ -94,22 +181,9 @@ function ActivityFields({
             />
           )}
         </Field>
+        {f.key === "title" && space}
+        </Fragment>
       ))}
-      <Field label="Không gian">
-        <AdminSelect
-          value={value.activity_kind ?? "indoor"}
-          onChange={(e) =>
-            onChange({
-              ...value,
-              activity_kind: e.target.value as Activity["activity_kind"],
-            })
-          }
-        >
-          <option value="indoor">Trong nhà</option>
-          <option value="outdoor">Ngoài trời</option>
-          <option value="mixed">Kết hợp</option>
-        </AdminSelect>
-      </Field>
     </div>
   );
 }
@@ -117,15 +191,25 @@ function LessonEditor({
   item,
   onSaved,
   onCancel,
+  onDirtyChange,
 }: {
   item?: Lesson;
   onSaved: (ref: string) => void;
   onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
-  const [content, setContent] = useState<LessonContent>(
+  const [initial] = useState<LessonContent>(() =>
       item ? structuredClone(item.content) : blankLesson(),
     ),
-    cmd = useAdminCommand();
+    [content, setContent] = useState<LessonContent>(initial),
+    cmd = useAdminCommand(),
+    ai = useLessonSuggestion(content, setContent);
+  // A running AI request counts too: leaving would throw its result away.
+  const dirty = ai.busy || JSON.stringify(content) !== JSON.stringify(initial);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
   function change<K extends keyof LessonContent>(
     key: K,
     value: LessonContent[K],
@@ -179,16 +263,6 @@ function LessonEditor({
             value={content.target_age_band_ref}
             onChange={(v) => change("target_age_band_ref", v)}
           />
-          <Field label="Mục tiêu (mỗi dòng một mục tiêu)">
-            <textarea
-              required
-              value={content.objectives.join("\n")}
-              onChange={(e) => change("objectives", e.target.value.split("\n"))}
-            />
-          </Field>
-          </div>
-        <h3>Nội dung vẽ</h3>
-        <div className="pa-form-grid lesson-drawing">
           <Field label="Chủ thể vẽ">
             <input
               required
@@ -197,6 +271,31 @@ function LessonEditor({
               onChange={(e) => change("drawing_subject", e.target.value)}
             />
           </Field>
+          <Field label="Mục tiêu (mỗi dòng một mục tiêu)">
+            <textarea
+              required
+              value={content.objectives.join("\n")}
+              onChange={(e) => change("objectives", e.target.value.split("\n"))}
+            />
+          </Field>
+        </div>
+        <div className="lesson-ai">
+          <div className="lesson-ai-row">
+            <div>
+              <p>AI soạn bước vẽ, kiến thức và hoạt động từ thông tin phía trên.</p>
+              <p className="lesson-ai-count">
+                Số hoạt động AI soạn: {aiActivityCount(content.activities.length)}
+              </p>
+            </div>
+            <Button disabled={ai.busy || cmd.busy} onClick={() => void ai.suggest()}>
+              <Sparkles size={16} />
+              {ai.busy ? "AI đang soạn, có thể mất vài phút…" : "Gợi ý bằng AI"}
+            </Button>
+          </div>
+          <Feedback error={ai.error} notice={ai.notice} />
+        </div>
+        <h3>Nội dung vẽ</h3>
+        <div className="pa-form-grid lesson-drawing">
           <Field label="Các bước hướng dẫn vẽ">
             <textarea
               required
@@ -228,16 +327,18 @@ function LessonEditor({
               }
             />
             {content.activities.length > 1 && (
-              <Button
-                onClick={() =>
-                  change(
-                    "activities",
-                    content.activities.filter((_, i) => i !== index),
-                  )
-                }
-              >
-                Bỏ hoạt động
-              </Button>
+              <div className="lesson-activity-remove">
+                <Button
+                  onClick={() =>
+                    change(
+                      "activities",
+                      content.activities.filter((_, i) => i !== index),
+                    )
+                  }
+                >
+                  Bỏ hoạt động
+                </Button>
+              </div>
             )}
           </fieldset>
         ))}
@@ -251,7 +352,7 @@ function LessonEditor({
             <Plus size={16} />
             Thêm hoạt động
           </Button>
-          <Button primary type="submit" disabled={cmd.busy}>
+          <Button primary type="submit" disabled={cmd.busy || ai.busy}>
             {cmd.busy ? "Đang lưu…" : "Lưu bản nháp"}
           </Button>
         </div>
@@ -329,6 +430,8 @@ export function LessonsPage() {
       "lesson-session",
     ),
     cmd = useAdminCommand();
+  const [draftDirty, setDraftDirty] = useState(false);
+  const leave = useUnsavedDraftGuard(draftDirty);
   const canReview = session.data?.items.some(
       (g) => g.permission === "content_admin" && g.effective,
     ),
@@ -367,20 +470,21 @@ export function LessonsPage() {
       >
         {!creating && <Button
           primary
-          onClick={() => {
+          onClick={() => leave.ask(() => {
             setCreating(true);
             setEditing(false);
-          }}
+          })}
         >
           <FilePlus2 size={16} />
           Soạn học liệu
         </Button>}
-        <Refresh onClick={refresh} />
+        <Refresh onClick={() => leave.ask(() => { setEditing(false); refresh(); })} />
       </Heading>
       <Feedback {...cmd} />
       {creating ? (
         <LessonEditor
-          onCancel={() => setCreating(false)}
+          onDirtyChange={setDraftDirty}
+          onCancel={() => leave.ask(() => setCreating(false))}
           onSaved={(id) => {
             setCreating(false);
             setSelected(id);
@@ -397,9 +501,12 @@ export function LessonsPage() {
             <AdminSelect
               value={state}
               onChange={(e) => {
-                setState(e.target.value);
-                setSelected("");
-                setEditing(false);
+                const next = e.target.value;
+                leave.ask(() => {
+                  setState(next);
+                  setSelected("");
+                  setEditing(false);
+                });
               }}
             >
               <option value="">Tất cả học liệu</option>
@@ -421,11 +528,11 @@ export function LessonsPage() {
                         (selected === r.lesson_id ? " is-selected" : "")
                       }
                       aria-pressed={selected === r.lesson_id} key={r.lesson_id}
-                      onClick={() => {
+                      onClick={() => leave.ask(() => {
                         setSelected(r.lesson_id);
                         setEditing(false);
                         setReason("");
-                      }}
+                      })}
                     >
                       <span className="pa-book-icon">
                         <BookOpen size={20} />
@@ -468,7 +575,8 @@ export function LessonsPage() {
                       <LessonEditor
                         key={item.version_id}
                         item={item}
-                        onCancel={() => setEditing(false)}
+                        onDirtyChange={setDraftDirty}
+                        onCancel={() => leave.ask(() => setEditing(false))}
                         onSaved={() => {
                           setEditing(false);
                           refresh();
@@ -618,6 +726,7 @@ export function LessonsPage() {
           </div>
         </>
       )}
+      {leave.dialog}
     </div>
   );
 }

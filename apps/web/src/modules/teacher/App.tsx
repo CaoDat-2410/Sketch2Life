@@ -14,9 +14,9 @@ import { T05ClassDetailPage, TeacherApiClassesPage } from "./pages/T05ClassesScr
 import { TeacherWorkbenchPage } from "./pages/TeacherWorkbenchPage";
 import { TeacherPresentationPage } from "./pages/TeacherPresentationPage";
 import { TeacherHistoryPage } from "./pages/TeacherHistoryPage";
+import { TeacherNamePopup } from "./components/TeacherNamePopup";
 import { TeacherProfilePage } from "./pages/TeacherProfilePage";
 import { TeacherActivitiesPage } from "./pages/TeacherActivitiesPage";
-import { TeacherAiLessonWorkflowPage } from "./pages/TeacherAiLessonWorkflowPage";
 import { TeacherSampleRunPage } from "./pages/TeacherSampleRunPage";
 import { TeacherProjectionPage } from "./pages/TeacherProjectionPage";
 import { TeacherFeedbackPage } from "./pages/TeacherFeedbackPage";
@@ -42,7 +42,8 @@ function renderTeacherPage(pathname: string) {
   if (pathname === "/teacher/t02-lesson-authoring") return <TeacherApiLessonPage />;
   if (pathname === "/teacher/t03-document-import-review") return <TeacherApiImportPage />;
   if (pathname === "/teacher/t02-presentation") return <TeacherPresentationPage />;
-  if (pathname === "/teacher/t13-ai-lesson-workflow") return <TeacherAiLessonWorkflowPage />;
+  // The AI suggestion moved into the new-lesson form; old links keep working.
+  if (pathname === "/teacher/t13-ai-lesson-workflow") return <Navigate to="/teacher/t02-lesson-authoring" replace />;
   if (pathname === "/teacher/svg-catalog") return <TeacherSvgCatalogPage />;
   if (pathname === "/teacher/t04-session-sketch-deck") return <TeacherOccurrencePage />;
   if (pathname === "/teacher/t06-sample-story-run") return <TeacherSampleRunPage />;
@@ -87,12 +88,13 @@ export function TeacherPortalApp() {
       roleLabel="Giáo viên"
       roleSubtitle="Lớp được phân công · học liệu · buổi dạy"
       navigation={TEACHER_NAVIGATION}
-      navStatus={{ "/teacher/t13-ai-lesson-workflow": navAiStatus }}
+      navStatus={{ "/teacher/t02-lesson-authoring": navAiStatus }}
       loginHref="/login?role=teacher"
       modeLabel="Phiên đã xác minh"
       toast={toast}
       onLogout={() => { logoutAndClearAiState(); navigate("/login?role=teacher"); }}
     >
+      <TeacherNamePopup hidden={location.pathname === "/teacher/t11-profile" || location.pathname === "/teacher/t08-settings"} />
       {renderTeacherPage(location.pathname)}
     </WebAppShell>
   );

@@ -88,16 +88,16 @@ def test_the_revision_is_the_only_child_of_its_parent_and_the_review_epoch_follo
     }
 
 
-def test_revision_graph_has_thirteen_raw_and_nine_effective_heads() -> None:
-    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
-    # 9 rows in alembic_version.
+def test_revision_graph_has_fourteen_raw_and_ten_effective_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     graph = _graph()
-    assert len(graph) == 89
+    assert len(graph) == 91
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
+    assert (len(heads_down_only), len(heads_with_depends)) == (14, 10)
     assert _REVISION not in heads_down_only and _PARENT not in heads_down_only
     assert "20261122_parent_activity_selection" in heads_down_only
     assert "20261123_rv_0001" not in heads_down_only

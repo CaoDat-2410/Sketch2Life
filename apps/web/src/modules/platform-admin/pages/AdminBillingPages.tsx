@@ -21,6 +21,7 @@ import {
   type Subscription,
   readAllPages,
 } from "../services/adminService";
+import { PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS } from "../../../shared/api/paymentTimeout";
 import { useAdminQuery, useAdminCommand, useAdminCursor, money, date, short } from '../components/adminHooks'
 import { Heading, Button, Field, Form, Feedback, LoadBoundary, Table, Refresh, CursorPager, Status, Empty } from '../components/AdminUI'
 import { StatusBadge } from "../../../shared/ui";
@@ -203,7 +204,7 @@ function RealBillingMonitor() {
               { title: "Số tiền", render: (row) => money(row.amount_vnd) },
               { title: "Đối soát", render: (row) => row.provider === "VNPAY" && row.state === "PENDING"
                 ? <Button disabled={reconcile.busy} onClick={() => void reconcile.run(
-                    () => reconcile.send<{ state: string; reconciled: boolean }>(`/billing/quota-invoices/${encodeURIComponent(row.invoice_id)}/reconcile`),
+                    () => reconcile.send<{ state: string; reconciled: boolean }>(`/billing/quota-invoices/${encodeURIComponent(row.invoice_id)}/reconcile`, {}, undefined, "POST", undefined, { timeoutMs: PAYMENT_PROVIDER_REQUEST_TIMEOUT_MS }),
                     (result) => {
                       setReconcileMessage(result.reconciled
                         ? `Đã đối soát hóa đơn: ${result.state === "PAID" ? "đã thanh toán" : "thanh toán thất bại"}.`

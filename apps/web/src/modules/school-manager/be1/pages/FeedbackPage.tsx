@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { ChevronRight, MessageSquareText } from "lucide-react";
+import "../styles/manager-feedback.css";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { feedbackAuthorLabel } from "../../../../shared/api/feedbackLabels";
 import { Alert, Button, FormField } from "../../../../shared/ui";
@@ -100,18 +102,17 @@ export function FeedbackPage() {
     } finally { setBusy(false); }
   };
 
-  return <div className="s2l-page manager-business-page">
+  return <div className="s2l-page manager-business-page manager-feedback-page">
     <PageHeading eyebrow="Quản lý trường" title="Phản hồi trong trường" description="Xem và trả lời phản hồi về giáo án trong trường." />
-    <p>Đây là luồng phản hồi về giáo án, không phải chat; không có đánh dấu hoàn thành hay tải ảnh.</p>
-    <section className="manager-business-card">
-      <h2>Danh sách phản hồi</h2>
+    <section className="manager-business-card manager-feedback-panel">
+      <div className="manager-feedback-panel-heading"><h2><MessageSquareText size={21} aria-hidden="true" />Danh sách phản hồi</h2>{!listLoading && !listError && <span className="manager-feedback-count">{threads.length}{next ? "+" : ""} phản hồi</span>}</div>
       {listError && <p role="alert" className="manager-business-alert">{listError} <button className="manager-business-button" onClick={() => void loadList()}>Tải lại</button></p>}
       {listLoading && <p role="status">Đang tải phản hồi…</p>}
-      {!listLoading && !listError && threads.length === 0 && <p>Chưa có phản hồi nào trong trường.</p>}
-      <ul className="manager-feedback-threads">{threads.map((item) => <li key={item.thread_id}><button type="button" className="manager-business-button" style={{ width: "100%", justifyContent: "flex-start", textAlign: "left" }} aria-pressed={selected === item.thread_id} onClick={() => select(item.thread_id)}>Giáo án {item.lesson_title?.trim() || "Chưa rõ tiêu đề"}{item.version_no ? ` · Phiên bản ${item.version_no}` : ""} · {Number.isNaN(Date.parse(item.created_at)) ? "Không rõ ngày" : new Date(item.created_at).toLocaleDateString("vi-VN")}</button></li>)}</ul>
+      {!listLoading && !listError && threads.length === 0 && <div className="manager-feedback-empty"><span className="manager-feedback-empty-icon"><MessageSquareText size={30} strokeWidth={1.6} aria-hidden="true" /></span><h3>Chưa có phản hồi nào trong trường.</h3><p>Phản hồi về giáo án sẽ xuất hiện tại đây để bạn xem và trả lời.</p></div>}
+      {threads.length > 0 && <ul className="manager-feedback-threads">{threads.map((item) => <li key={item.thread_id}><button type="button" className="manager-feedback-thread" aria-pressed={selected === item.thread_id} onClick={() => select(item.thread_id)}><span><strong>Giáo án {item.lesson_title?.trim() || "Chưa rõ tiêu đề"}</strong><span className="manager-feedback-thread-meta">{item.version_no ? `Phiên bản ${item.version_no} · ` : ""}{Number.isNaN(Date.parse(item.created_at)) ? "Không rõ ngày" : new Date(item.created_at).toLocaleDateString("vi-VN")}</span></span><ChevronRight size={19} aria-hidden="true" /></button></li>)}</ul>}
       {next && <button className="manager-business-button" disabled={listLoading} onClick={() => void loadList(next)}>Tải thêm</button>}
     </section>
-    {selected && <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack">
+    {selected && <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack manager-feedback-detail">
       <h2>Nội dung phản hồi</h2>
       {threadLoading && <p role="status">Đang tải nội dung…</p>}
       {threadError && <p role="alert" className="manager-business-alert">{threadError} <button className="manager-business-button" onClick={() => void loadThread(selected)}>Tải lại</button></p>}

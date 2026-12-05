@@ -94,7 +94,7 @@ def _candidate_v2() -> dict[str, Any]:
     )
 
 
-def _repository(monkeypatch: pytest.MonkeyPatch, candidate: dict[str, Any]):
+def _repository(monkeypatch: pytest.MonkeyPatch, candidate: dict[str, Any], age_months: int = 60):
     session = _Session()
     repository = SqlParentStoryRunRepository(session)  # type: ignore[arg-type]
     stored: dict[str, Any] = {}
@@ -116,6 +116,9 @@ def _repository(monkeypatch: pytest.MonkeyPatch, candidate: dict[str, Any]):
             "raw_body_sha256": "a" * 64,
             "result_snapshot": {"result": candidate},
         },
+    )
+    monkeypatch.setattr(
+        repository, "_current_input", lambda _run: {"context_snapshot": {"age_months": age_months}}
     )
     return repository, session, stored
 
@@ -191,6 +194,24 @@ def test_invalid_roles_are_refused_before_any_write(monkeypatch) -> None:
     with pytest.raises(ParentStoryRunError) as refused:
         _confirm(repository, subject_roles=bad)
     assert (refused.value.status_code, refused.value.code) == (422, "PARENT_SUBJECT_ROLES_INVALID")
+    assert session.writes_to("understanding_revisions") == []
+
+
+@pytest.mark.parametrize(("age_months", "accepted"), [(60, False), (84, True)])
+def test_other_objects_are_bounded_by_the_age(monkeypatch, age_months: int, accepted: bool) -> None:
+    candidate = _candidate_v2()
+    candidate["secondary_subjects"].append(
+        {"entity_id": "sec-2", "label": "con bướm", "visible_features": [], "box": [1, 1, 5, 5]}
+    )
+    repository, session, _ = _repository(monkeypatch, candidate, age_months)
+    roles = [*_ROLES, {"entity_id": "sec-2", "label": "con bướm", "role": "secondary"}]
+    if accepted:
+        assert _confirm(repository, subject_roles=roles).understanding_revision == 2
+        return
+    with pytest.raises(ParentStoryRunError) as refused:
+        _confirm(repository, subject_roles=roles)
+    assert refused.value.status_code == 422
+    assert refused.value.code == "PARENT_SUBJECT_SECONDARY_LIMIT"
     assert session.writes_to("understanding_revisions") == []
 
 

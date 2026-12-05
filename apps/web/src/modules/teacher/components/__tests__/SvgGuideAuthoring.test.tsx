@@ -27,6 +27,7 @@ const asset: SvgCatalogAssetResponseV1 = {
   license_uri: "https://example.test/license",
   visibility_scope: "ORGANIZATION",
   organization_id: "org-1",
+  source_label: "Trường Mầm Non A",
   created_by: "teacher-1",
   readiness: "STROKE_READY",
   readiness_reasons: [],
