@@ -1,6 +1,8 @@
-import { getApp, getApps, initializeApp } from 'firebase/app'
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
 import {
-  getAuth,
+  initializeAuth,
+  browserSessionPersistence,
+  inMemoryPersistence,
   connectAuthEmulator,
   EmailAuthProvider,
   onAuthStateChanged,
@@ -9,12 +11,14 @@ import {
   signOut,
   updatePassword,
   type User,
+  type Auth,
 } from 'firebase/auth'
 import { apiBaseUrl, BackendApiError } from '../../../../shared/api/backendApi'
 import { parseApiError } from '../../../../shared/api/errorEnvelope'
 import { clearSessionScopedDrafts } from '../../../../shared/hooks/useSessionScopedDraft'
 
 const emulatorConnectedAuths = new WeakSet<object>()
+const tabAuths = new WeakMap<FirebaseApp, Auth>()
 
 function localAuthEmulatorUrl(): string | undefined {
   if (!import.meta.env.DEV) return undefined
@@ -44,7 +48,15 @@ function configuredAuth() {
     throw new Error('Firebase Authentication is not configured for this app.')
   }
   const app = getApps().length ? getApp() : initializeApp(config)
-  const auth = getAuth(app)
+  let auth = tabAuths.get(app)
+  if (!auth) {
+    // Portal roles and drafts already live in sessionStorage. Keep Firebase's
+    // identity in the same tab so another role's login/logout cannot replace it.
+    auth = initializeAuth(app, {
+      persistence: [browserSessionPersistence, inMemoryPersistence],
+    })
+    tabAuths.set(app, auth)
+  }
   if (emulatorUrl && !emulatorConnectedAuths.has(auth)) {
     emulatorConnectedAuths.add(auth)
     connectAuthEmulator(auth, emulatorUrl, { disableWarnings: true })

@@ -9,7 +9,9 @@ const firebaseMocks = vi.hoisted(() => {
     connectAuthEmulator: vi.fn(),
     getApp: vi.fn(() => app),
     getApps: vi.fn(() => [app]),
-    getAuth: vi.fn(() => auth),
+    initializeAuth: vi.fn(() => auth),
+    browserSessionPersistence: { type: 'SESSION' },
+    inMemoryPersistence: { type: 'NONE' },
     initializeApp: vi.fn(() => app),
   }
 })
@@ -22,7 +24,9 @@ vi.mock('firebase/app', () => ({
 
 vi.mock('firebase/auth', () => ({
   connectAuthEmulator: firebaseMocks.connectAuthEmulator,
-  getAuth: firebaseMocks.getAuth,
+  initializeAuth: firebaseMocks.initializeAuth,
+  browserSessionPersistence: firebaseMocks.browserSessionPersistence,
+  inMemoryPersistence: firebaseMocks.inMemoryPersistence,
   EmailAuthProvider: { credential: vi.fn() },
   onAuthStateChanged: vi.fn(() => vi.fn()),
   reauthenticateWithCredential: vi.fn(),
@@ -61,6 +65,21 @@ describe('Firebase Auth Emulator configuration', () => {
     authService.getCurrentUser()
 
     expect(firebaseMocks.connectAuthEmulator).not.toHaveBeenCalled()
+  })
+
+  it('initializes one tab-scoped identity before observing or reading tokens', async () => {
+    vi.stubEnv('DEV', false)
+    const { authService } = await loadAuthService()
+
+    authService.observe(() => undefined)
+    authService.getCurrentUser()
+    await expect(authService.getIdToken()).rejects.toThrow('Sign in')
+
+    expect(firebaseMocks.initializeAuth).toHaveBeenCalledTimes(1)
+    expect(firebaseMocks.initializeAuth).toHaveBeenCalledWith(firebaseMocks.app, {
+      persistence: [firebaseMocks.browserSessionPersistence, firebaseMocks.inMemoryPersistence],
+    })
+    expect(firebaseMocks.auth.authStateReady).toHaveBeenCalled()
   })
 
   it('connects once in dev and reuses the same auth instance', async () => {
