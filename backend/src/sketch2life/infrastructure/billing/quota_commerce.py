@@ -51,6 +51,22 @@ def capacity_invoice_filter() -> Exists:
     ).exists()
 
 
+def checkout_still_active(now: datetime) -> Any:
+    """Expiry closes a checkout link, not its unresolved financial outcome."""
+    return or_(
+        BillingPaymentAttemptModel.expires_at.is_(None),
+        BillingPaymentAttemptModel.expires_at > now,
+    )
+
+
+def checkout_expired(expires_at: datetime | None, now: datetime) -> bool:
+    if expires_at is None:
+        return False
+    expiry = expires_at.replace(tzinfo=UTC) if expires_at.tzinfo is None else expires_at
+    current = now.replace(tzinfo=UTC) if now.tzinfo is None else now
+    return expiry <= current
+
+
 class QuotaCommerceService:
     def __init__(
         self,
@@ -313,6 +329,7 @@ class QuotaCommerceService:
                     BillingPaymentAttemptModel.provider == "VNPAY",
                     ~capacity_invoice_filter(),
                     BillingPaymentAttemptModel.state.in_(("REQUESTING", "OPEN", "UNKNOWN")),
+                    checkout_still_active(self.clock()),
                 )
                 .limit(1)
             )
@@ -348,6 +365,7 @@ class QuotaCommerceService:
                 provider_transaction_date=transaction_date,
                 provider_order_info=order_info,
                 state="REQUESTING",
+                expires_at=checkout_now + timedelta(minutes=15),
                 revision=1,
             )
             self.db.add_all([invoice, attempt])
@@ -677,7 +695,11 @@ class QuotaCommerceService:
                 {
                     "provider": item.provider,
                     "state": item.state,
-                    "checkout_url": item.checkout_url if item.provider == "VNPAY" else None,
+                    "checkout_url": item.checkout_url if (
+                        item.provider == "VNPAY" and invoice.state == "PENDING"
+                        and item.state in {"REQUESTING", "OPEN", "UNKNOWN"}
+                        and not checkout_expired(item.expires_at, self.clock())
+                    ) else None,
                     "expires_at": item.expires_at.isoformat() if item.expires_at else None,
                 }
                 for item in attempts

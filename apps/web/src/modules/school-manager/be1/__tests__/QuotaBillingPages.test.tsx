@@ -133,6 +133,18 @@ describe("School billing payment lifecycle", () => {
     expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
   });
 
+  it("prioritizes a live checkout over an older expired invoice", async () => {
+    mockOrganization();
+    const request = vi.mocked(adminBe1Request);
+    mockInitialLoad(request, [
+      pendingInvoice({ attempts: [{ provider: "VNPAY", state: "OPEN", checkout_url: null, expires_at: new Date(Date.now() - 1000).toISOString() }] }),
+      pendingInvoice({ invoice_id: "invoice-new", attempts: [{ provider: "VNPAY", state: "OPEN", checkout_url: "https://sandbox.vnpayment.vn/checkout/new", expires_at: new Date(Date.now() + 60_000).toISOString() }] }),
+    ]);
+    render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
+    expect(await screen.findByText("Có hóa đơn đang chờ thanh toán")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
+  });
+
   it("reconciles the invoice with the provider and tells the manager when a fresh order is safe", async () => {
     mockOrganization();
     const request = vi.mocked(adminBe1Request);
@@ -160,14 +172,14 @@ describe("School billing payment lifecycle", () => {
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
 
     expect(await screen.findByText("Chờ xác minh")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("Đừng thanh toán lại");
+    expect(screen.getByRole("alert").textContent).toContain("Bạn có thể tạo đơn mới");
     const reconcile = await screen.findByRole("button", { name: "Kiểm tra trạng thái" });
     fireEvent.click(reconcile);
 
     expect(await screen.findByText(/VNPay chưa trả phản hồi đối soát có chữ ký hợp lệ/)).toBeTruthy();
     expect(await screen.findByText(/Hóa đơn chưa chuyển trạng thái và hạn mức chưa thay đổi/)).toBeTruthy();
     await waitFor(() => expect(reconcile).toHaveProperty("disabled", true));
-    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", false);
   });
 
   it("lets the manager cancel an expired VNPay invoice and start a new one", async () => {
@@ -177,7 +189,10 @@ describe("School billing payment lifecycle", () => {
       provider: "VNPAY",
       attempts: [{ provider: "VNPAY", state: "OPEN", checkout_url: "https://sandbox.vnpayment.vn/expired", expires_at: new Date(Date.now() - 1000).toISOString() }],
     })]);
-    request.mockResolvedValueOnce({ invoice_id: "invoice-pending-1", state: "CANCELED", canceled: true, reconciled: true } as never);
+    let finishCancel = () => {};
+    request.mockImplementationOnce(() => new Promise((resolve) => {
+      finishCancel = () => resolve({ invoice_id: "invoice-pending-1", state: "CANCELED", canceled: true, reconciled: true } as never);
+    }));
     mockInitialLoad(request, [pendingInvoice({
       provider: "VNPAY",
       state: "CANCELED",
@@ -186,6 +201,9 @@ describe("School billing payment lifecycle", () => {
 
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Hủy đơn đã hết hạn" }));
+    expect(screen.getByRole("button", { name: "Đang xử lý…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Đang kiểm tra…" })).toBeNull();
+    finishCancel();
 
     expect(await screen.findByText("Đã hủy hóa đơn hết hạn. Bạn có thể thanh toán qua VNPay để tạo đơn mới.")).toBeTruthy();
     await waitFor(() => expect(request).toHaveBeenCalledWith(
