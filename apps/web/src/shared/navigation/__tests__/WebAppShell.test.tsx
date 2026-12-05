@@ -305,9 +305,22 @@ describe("Teacher AI navigation status", () => {
 
 
 describe("inbox navigation badge", () => {
+  it("moves manager inbox to the topbar and groups related routes", async () => {
+    vi.spyOn(notificationsApi, "listNotifications").mockResolvedValue({ contract: "NotificationPageV1", items: [], next_cursor: null, unread_count: 3 });
+    renderRoleShell("Quản lý trường", SCHOOL_MANAGER_NAVIGATION, "manager", "/school/teacher-assignments");
+    const inbox = await screen.findByRole("link", { name: "Hộp thư, 3 thông báo chưa đọc" });
+    expect(inbox.closest("header")).toBeTruthy();
+    expect(inbox.querySelector(".s2l-nav-unread")?.textContent).toBe("3");
+    const sidebar = screen.getByRole("navigation", { name: "Điều hướng Quản lý trường" });
+    expect(within(sidebar).getAllByRole("link")).toHaveLength(7);
+    expect(within(sidebar).getByRole("link", { name: "Giáo viên" }).getAttribute("aria-current")).toBe("page");
+    const tabs = screen.getByRole("navigation", { name: "Giáo viên" });
+    expect(within(tabs).getByRole("link", { name: "Phân công lớp" }).getAttribute("aria-current")).toBe("page");
+    expect(within(tabs).getByRole("link", { name: "Danh sách giáo viên" }).getAttribute("href")).toBe("/school/teacher-directory");
+  });
+
   it.each([
     ["teacher", TEACHER_NAVIGATION, "/teacher/t01-lesson-workspace", "Tài khoản"],
-    ["manager", SCHOOL_MANAGER_NAVIGATION, "/school", "Thông báo"],
   ] as const)("shows the collapsed and expanded badge for %s", async (portal, navigation, route, group) => {
     vi.spyOn(notificationsApi, "listNotifications").mockResolvedValue({ contract: "NotificationPageV1", items: [], next_cursor: null, unread_count: 3 });
     renderRoleShell("Role", navigation, portal, route);

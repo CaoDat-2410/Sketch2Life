@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  Bell,
   ArrowUpRight,
   BookOpen,
   BookOpenCheck,
@@ -144,6 +145,26 @@ export const SCHOOL_MANAGER_NAVIGATION: PortalNavigationGroup[] = [
     ],
   },
 ];
+export const SCHOOL_MANAGER_SECTIONS = [
+  { href: "/school/classes", label: "Lớp học", tabs: [
+    { href: "/school/classes", label: "Danh sách lớp" },
+    { href: "/school/teachers", label: "Hồ sơ & đồng ý" },
+  ] },
+  { href: "/school/teacher-directory", label: "Giáo viên", tabs: [
+    { href: "/school/teacher-directory", label: "Danh sách giáo viên" },
+    { href: "/school/teacher-assignments", label: "Phân công lớp" },
+  ] },
+  { href: "/school/review-content", label: "Học liệu", tabs: [
+    { href: "/school/review-content", label: "Duyệt công khai" },
+    { href: "/school/feedback", label: "Phản hồi" },
+  ] },
+  { href: "/school/capacity", label: "Hạn mức & thanh toán", tabs: [
+    { href: "/school/capacity", label: "Sức chứa lớp" },
+    { href: "/school/quota", label: "Hạn mức video" },
+    { href: "/school/billing", label: "Gói & hóa đơn" },
+  ] },
+];
+
 export const PLATFORM_ADMIN_NAVIGATION: PortalNavigationGroup[] = [
   { label: "", items: [
     { href: "/platform/a02-platform-operations", label: "Tổng quan", icon: LayoutDashboard, state: "available" },
@@ -251,6 +272,12 @@ export function WebAppShell({
   }, [hasAccountMenu]);
   const accountRoleName = isSchoolManager ? "Quản lý trường" : "Quản trị viên";
   const accountDisplayName = account.displayName || accountRoleName;
+  const managerSection = SCHOOL_MANAGER_SECTIONS.find((section) => section.tabs.some((tab) => tab.href === location.pathname));
+  const managerMenuOrder = ["/school", "/school/classes", "/school/teacher-directory", "/school/parent-groups", "/school/review-content", "/school/capacity", "/school/data-requests"];
+  const sidebarNavigation = isSchoolManager ? [{ label: "Nhà trường", items: navigation.flatMap((group) => group.items)
+    .filter((item) => managerMenuOrder.includes(item.href))
+    .sort((a, b) => managerMenuOrder.indexOf(a.href) - managerMenuOrder.indexOf(b.href))
+    .map((item) => ({ ...item, label: SCHOOL_MANAGER_SECTIONS.find((section) => section.href === item.href)?.label ?? item.label })) }] : navigation;
   const activeGroup = navigation.find((group) =>
     group.items.some((item) => navigationMatches(item.href, location.pathname, location.search, item.matchPrefix)),
   )?.label ?? navigation[0]?.label;
@@ -347,12 +374,12 @@ export function WebAppShell({
           <button type="button" className="s2l-close-menu" aria-label="Đóng điều hướng" onClick={closeMenu}><X size={19} /></button>
         </div>
         <nav className="s2l-nav" aria-label={"Điều hướng " + roleLabel}>
-          {navigation.map((group) => isSchoolManager ? { ...group, items: group.items.filter((item) => item.href !== "/school/account") } : group).filter((group) => group.items.length > 0).map((group, groupIndex) => {
+          {sidebarNavigation.map((group, groupIndex) => {
             const groupId = `s2l-nav-group-${groupIndex}`;
             const preference = expandedGroups[group.label];
             const defaultOpen = group.label === "Quản lý" || group.label === "Nội dung"
               || (portal === "teacher" && (group.label === "Học liệu" || group.label === "Lên lớp"))
-              || activeGroup === group.label;
+              || isSchoolManager || activeGroup === group.label;
             const isActiveGroup = activeGroup === group.label;
             const groupHasInbox = group.items.some((item) => item.href === "/teacher/t10-inbox" || item.href === "/school/inbox");
             const isCollapsed = !!group.label && !isActiveGroup && !(preference ?? defaultOpen);
@@ -377,7 +404,7 @@ export function WebAppShell({
               ) : null}
               <div className="s2l-nav-group-items" id={groupId} hidden={isCollapsed}>
               {group.items.map((item, index) => {
-                const active = navigationMatches(item.href, location.pathname, location.search, item.matchPrefix);
+                const active = navigationMatches(item.href, location.pathname, location.search, item.matchPrefix) || (isSchoolManager && managerSection?.href === item.href);
                 const Icon = item.icon;
                 const isInbox = item.href === "/teacher/t10-inbox" || item.href === "/school/inbox";
                 const hasNavStatus = navStatus !== undefined && Object.prototype.hasOwnProperty.call(navStatus, item.href);
@@ -385,9 +412,9 @@ export function WebAppShell({
                 const statusText = taskStatus ? NAV_STATUS_LABELS[taskStatus] : undefined;
                 const StatusIcon = taskStatus === "pending" ? LoaderCircle : taskStatus === "done" ? Check : taskStatus === "failed" ? TriangleAlert : null;
                 return (
-                  <NavLink
+                  <Link
                     key={item.href}
-                    ref={group === navigation[0] && index === 0 ? firstLink : undefined}
+                    ref={groupIndex === 0 && index === 0 ? firstLink : undefined}
                     to={item.href}
                     className={"s2l-nav-link" + (active ? " is-active" : "") + (hasNavStatus ? " has-ai-status" : "")}
                     aria-current={active ? "page" : false}
@@ -405,7 +432,7 @@ export function WebAppShell({
                         {StatusIcon && <StatusIcon size={18} strokeWidth={2} aria-hidden="true" />}
                       </span>
                     )}
-                  </NavLink>
+                  </Link>
                 );
               })}
               </div>
@@ -432,6 +459,10 @@ export function WebAppShell({
             </nav>
           </div>
           <div className="s2l-topbar-tools">
+            {isSchoolManager && <Link className="s2l-manager-inbox" to="/school/inbox" aria-label={unreadLabel ? `Hộp thư, ${unreadLabel}` : "Hộp thư"} aria-current={location.pathname === "/school/inbox" ? "page" : undefined}>
+              <Bell size={20} aria-hidden="true" />
+              {badge}
+            </Link>}
             {hasAccountMenu ? <details className="s2l-topbar-account" ref={topAccountDetails}>
               <summary aria-label={isSchoolManager ? "Mở tài khoản quản lý trường" : "Mở tài khoản quản trị viên"}>
                 <span className="s2l-account-avatar" aria-hidden="true">{isSchoolManager ? "QL" : "PA"}</span>
@@ -459,6 +490,9 @@ export function WebAppShell({
         </header>
         {toast && <div className={"s2l-toast is-" + toast.kind} role="status" aria-live="polite">{toast.text}</div>}
         <main className="s2l-main" id="s2l-main" tabIndex={-1} key={location.pathname + location.search}>
+          {isSchoolManager && managerSection && <nav className="s2l-manager-section-tabs" aria-label={managerSection.label}>
+            {managerSection.tabs.map((tab) => <Link key={tab.href} to={tab.href} aria-current={tab.href === location.pathname ? "page" : undefined}>{tab.label}</Link>)}
+          </nav>}
           {children}
         </main>
       </div>

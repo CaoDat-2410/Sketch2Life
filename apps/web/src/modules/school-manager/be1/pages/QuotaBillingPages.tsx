@@ -442,10 +442,7 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
         description={data?.organization.display_name ?? "Hạn mức và giao dịch trong phạm vi trường được xác minh."}
         action={<button type="button" className="manager-business-button" onClick={refresh} disabled={loading}><RefreshCw size={16} aria-hidden="true" />Tải lại</button>}
       />
-      <nav className="manager-quota-tabs" aria-label="Hạn mức và thanh toán">
-        <Link className={focus === "quota" ? "is-active" : ""} to="/school/quota"><Gauge size={16} />Hạn mức & phân bổ</Link>
-        <Link className={focus === "billing" ? "is-active" : ""} to="/school/billing"><CreditCard size={16} />Gói & hóa đơn</Link>
-      </nav>
+
       {error && <section className="manager-quota-alert" role="alert"><strong>Không tải được dữ liệu</strong><span>{error}</span><button type="button" onClick={refresh}>Thử lại</button></section>}
       {commandError && <p className="manager-business-alert" role="alert">{commandError}</p>}
       {notice && <p className="manager-quota-notice" role="status">{notice}</p>}

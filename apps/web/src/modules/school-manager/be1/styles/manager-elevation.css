@@ -16,3 +16,50 @@ html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.s2l-inbox-empt
 html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .school-manager-overview-grid .school-manager-overview-card:hover {
   box-shadow: 0 10px 26px rgb(65 30 100 / 12%), 0 2px 6px rgb(65 30 100 / 6%);
 }
+
+/* Related manager screens share one compact secondary navigation. */
+html[data-portal="school-be1"] .s2l-manager-section-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 24px 32px 0;
+  padding: 6px;
+  width: fit-content;
+  max-width: calc(100% - 64px);
+  border: 1px solid #e4d8f5;
+  border-radius: 16px;
+  background: #f3edfc;
+}
+html[data-portal="school-be1"] .s2l-manager-section-tabs a {
+  padding: 11px 18px;
+  border-radius: 11px;
+  color: #605075;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 650;
+}
+html[data-portal="school-be1"] .s2l-manager-section-tabs a[aria-current="page"] {
+  color: #6024bc;
+  background: white;
+  box-shadow: 0 3px 9px rgb(65 30 100 / 12%);
+}
+html[data-portal="school-be1"] .s2l-manager-section-tabs a:hover { color: #6024bc; background: #fff; }
+html[data-portal="school-be1"] .s2l-manager-inbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid #e4d8f5;
+  border-radius: 14px;
+  background: white;
+  color: #6024bc;
+  text-decoration: none;
+}
+html[data-portal="school-be1"] .s2l-manager-inbox .s2l-nav-unread { position: absolute; top: -6px; right: -6px; }
+html[data-portal="school-be1"] :is(.s2l-manager-section-tabs a, .s2l-manager-inbox):focus-visible { outline: 3px solid #945de3; outline-offset: 3px; }
+@media (max-width: 650px) {
+  html[data-portal="school-be1"] .s2l-manager-section-tabs { margin: 16px 16px 0; max-width: calc(100% - 32px); }
+  html[data-portal="school-be1"] .s2l-manager-section-tabs a { padding: 10px 12px; }
+}
