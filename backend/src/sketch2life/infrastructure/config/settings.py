@@ -58,7 +58,9 @@ class Settings(BaseSettings):
     clamav_port: int = Field(default=3310, ge=1, le=65535)
     # T-2z (TD-29): "local_test_allowlist" swaps ClamAV for a fixture-hash allowlist scanner and a
     # signature media validator. Refused outside local/test (see the policy validator below).
-    scanner_adapter: Literal["clamav", "local_test_allowlist"] = "clamav"
+    # FEAT-108: "modal_clamav" sends the upload to ClamAV on Modal; local/test and the staging story
+    # pipeline only (synthetic data).
+    scanner_adapter: Literal["clamav", "modal_clamav", "local_test_allowlist"] = "clamav"
     local_scanner_allowlist_file: Path | None = None
     # T-1a (OD-03): "local_test" composes the accept-all local/test pair of the Parent video
     # admission ports. Refused outside local/test (see the policy validator below). "unconfigured"
@@ -154,6 +156,9 @@ class Settings(BaseSettings):
     # FEAT-107: opt-in for synthetic Teacher child profile creation on `staging`, and nothing
     # else (no sample child selection, no pilot route). It needs a configured profile receipt key.
     staging_synthetic_profiles_enabled: bool = False
+    # FEAT-108: opt-in for the Modal drawing, speech and story workers on `staging`, for invented
+    # data only. It needs the synthetic opt-in, `modal_dev`, object storage and the playback secret.
+    staging_story_pipeline_enabled: bool = False
     # FEAT-066 T-4b1 (OPEN-3, owner-visible): the most draws (one draw, one stale reselect) a
     # lesson occurrence ever gets. A product deviation that goes beyond SRS l.346; 1 forbids the
     # reselect, 2 is the shipped default, and a higher cap needs a migration (draw_no is 1 or 2).
@@ -336,11 +341,29 @@ class Settings(BaseSettings):
             if self.profile_receipt_hmac_key is None:
                 raise ValueError("staging synthetic profiles require the profile receipt key")
 
+        if self.staging_story_pipeline_enabled:
+            required = {
+                "env=staging": self.env == "staging",
+                "ai_provider=modal_dev": self.ai_provider == "modal_dev",
+                "staging_synthetic_profiles_enabled": self.staging_synthetic_profiles_enabled,
+                "s3_endpoint": bool(self.s3_endpoint),
+                "story_playback_signing_secret": self.story_playback_signing_secret is not None,
+                "scanner_adapter=modal_clamav": self.scanner_adapter == "modal_clamav",
+            }
+            missing = [name for name, present in required.items() if not present]
+            if missing:
+                raise ValueError("the staging story pipeline requires: " + ", ".join(missing))
+
         # Checked first so staging/production fail on this reason before any other policy reason.
         if self.parent_self_registration_enabled and self.env not in {"local", "test"}:
             raise ValueError("Parent self-registration is available only in local/test")
-        if self.scanner_adapter != "clamav" and self.env not in {"local", "test"}:
+        if self.scanner_adapter == "local_test_allowlist" and self.env not in {"local", "test"}:
             raise ValueError("the local test scanner adapter is available only in local/test")
+        if self.scanner_adapter == "modal_clamav" and not modal_story_workers_allowed(self):
+            raise ValueError(
+                "the Modal scanner adapter is available only in local/test "
+                "and the staging story pipeline"
+            )
         if self.story_video_adapters == "local_test" and self.env not in {"local", "test"}:
             raise ValueError("the local test video adapters are available only in local/test")
 
@@ -428,6 +451,13 @@ class CoreDatabaseSettings(BaseSettings):
     )
 
     database_url: SecretStr | None = None
+
+
+def modal_story_workers_allowed(settings: object) -> bool:
+    """Local/test, or staging with the FEAT-108 opt-in; the provider is checked by the caller."""
+    env = getattr(settings, "env", None)
+    opted_in = getattr(settings, "staging_story_pipeline_enabled", False) is True
+    return env in {"local", "test"} or (env == "staging" and opted_in)
 
 
 @lru_cache

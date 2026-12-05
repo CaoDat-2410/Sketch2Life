@@ -93,7 +93,11 @@ from sketch2life.infrastructure.catalog.pixi_show_assets import (
     PixiShowAssetUnavailable,
 )
 from sketch2life.infrastructure.catalog.workflow_metadata import FileWorkflowCatalogMetadata
-from sketch2life.infrastructure.config.settings import Settings, get_settings
+from sketch2life.infrastructure.config.settings import (
+    Settings,
+    get_settings,
+    modal_story_workers_allowed,
+)
 from sketch2life.infrastructure.documents.factory import (
     build_document_scanner,
     build_upload_media_validator,
@@ -436,7 +440,7 @@ def _build_speech_transcriber(settings: Settings, storage: Any | None) -> Any | 
     if (
         storage is None
         or settings.ai_provider != "modal_dev"
-        or settings.env not in {"local", "test"}
+        or not modal_story_workers_allowed(settings)
     ):
         return None
 
@@ -449,7 +453,7 @@ def _build_drawing_analyzer(settings: Settings, storage: Any | None) -> Any | No
     if (
         storage is None
         or settings.ai_provider != "modal_dev"
-        or settings.env not in {"local", "test"}
+        or not modal_story_workers_allowed(settings)
     ):
         return None
 
@@ -460,7 +464,7 @@ def _build_drawing_analyzer(settings: Settings, storage: Any | None) -> Any | No
 
 
 def _build_story_generator(settings: Settings) -> Any | None:
-    if settings.ai_provider != "modal_dev" or settings.env not in {"local", "test"}:
+    if settings.ai_provider != "modal_dev" or not modal_story_workers_allowed(settings):
         return None
 
     return ModalParentStoryGenerator()
@@ -1399,7 +1403,7 @@ def create_app(
     application.state.parent_drawing_recovery_enabled = False
     if (
         _composition_profile == "combined"
-        and storage_example_settings.env in {"local", "test"}
+        and modal_story_workers_allowed(storage_example_settings)
         and storage_example_settings.ai_provider == "modal_dev"
     ):
         runtime = application.state.be1_runtime

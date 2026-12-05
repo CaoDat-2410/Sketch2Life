@@ -1,6 +1,7 @@
 """Composition factories for the document scanner and the optional upload media validator.
 
-Default behaviour is unchanged: the ClamAV adapter and no media validator. The local test pair is
+Default behaviour is unchanged: the ClamAV adapter and no media validator. ``modal_clamav`` runs
+ClamAV on Modal for the staging story pipeline (FEAT-108). The local test pair is
 selected only by ``scanner_adapter == "local_test_allowlist"``; settings and both local
 constructors refuse that choice outside local/test (T-2z-DEC-3).
 """
@@ -17,6 +18,7 @@ from sketch2life.infrastructure.documents.local_test_adapters import (
     LocalTestSignatureMediaValidator,
     load_allowlist_file,
 )
+from sketch2life.infrastructure.documents.modal_clamav_scanner import ModalClamAvScanner
 
 
 def build_document_scanner(settings: Settings) -> MalwareScanner:
@@ -27,6 +29,8 @@ def build_document_scanner(settings: Settings) -> MalwareScanner:
             env=settings.env,
             allowed_sha256=load_allowlist_file(settings.local_scanner_allowlist_file),
         )
+    if settings.scanner_adapter == "modal_clamav":
+        return ModalClamAvScanner()
     return ClamAvScanner(host=settings.clamav_host, port=settings.clamav_port)
 
 
