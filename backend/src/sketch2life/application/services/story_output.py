@@ -27,9 +27,18 @@ from sketch2life.application.ports.parent_story_runs import (
     ParentStoryRunRepositoryPort,
     TeacherStoryRunRecord,
 )
+from sketch2life.application.video_pipeline.planned_length import check_planned_length
 from sketch2life.application.video_pipeline.story_timeline import TimelineError, check_line_text
-from sketch2life.contracts.schemas.ai_story import StoryRevisionDraftV1
-from sketch2life.domain.learning_script import LearningScriptError, check_learning_script
+from sketch2life.contracts.schemas.ai_story import (
+    VI_SENTENCE_COMPLETE_V1,
+    StoryRevisionDraftV1,
+    validate_story_sentence_completeness_v1,
+)
+from sketch2life.domain.learning_script import (
+    LearningScriptError,
+    check_learning_script,
+    voice_tempo_of,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -45,11 +54,19 @@ class StoryOutputInvalid(RuntimeError):
 
 
 def normalize_story_output(
-    raw_story: Mapping[str, Any], *, confirmed_subject: str
+    raw_story: Mapping[str, Any],
+    *,
+    confirmed_subject: str,
+    completeness_rules: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """The validated draft as plain JSON and its canonical SHA-256, or ``StoryOutputInvalid``."""
     try:
         story = StoryRevisionDraftV1.model_validate(raw_story)
+        if completeness_rules is not None:
+            # An extra check on top of the schema's own; an unknown rule set is refused.
+            if completeness_rules != VI_SENTENCE_COMPLETE_V1:
+                raise ValueError("STORY_INPUT_CONTRACT_INVALID")
+            validate_story_sentence_completeness_v1(story)
     except (ValidationError, ValueError) as error:
         _LOG.warning(
             "story_output_rejected step=normalize_story_output reason=%s", type(error).__name__
@@ -79,6 +96,7 @@ def complete_generated_story(
     staging: dict[str, Any] | None = None,
     staging_issue: str | None = None,
     fact_sources: Mapping[str, Mapping[str, str]] | None = None,
+    completeness_rules: str | None = None,
 ) -> ParentStoryRunRecord | TeacherStoryRunRecord:
     """Validate the draft and store it, or record the failure and raise ``StoryOutputInvalid``.
 
@@ -87,11 +105,14 @@ def complete_generated_story(
     """
     draft = dict(raw_story)
     answered_learning = draft.pop("_learning", None)
+    safety_checker = draft.pop("_safety_checker", None)
     requested = reservation.worker_input.get("learning")
     learning: dict[str, Any] | None = None
     try:
         subject = str(reservation.worker_input["confirmed_subject"])
-        normalized, story_hash = normalize_story_output(draft, confirmed_subject=subject)
+        normalized, story_hash = normalize_story_output(
+            draft, confirmed_subject=subject, completeness_rules=completeness_rules
+        )
         if requested is not None:
             step = "check_learning_script"
             try:
@@ -108,6 +129,13 @@ def complete_generated_story(
                 step = "check_line_text"
                 for scene in normalized["scenes"]:
                     check_line_text(scene["narration"])
+                # Check 1 (story plan Rev7 F): before any video request and quota use.
+                step = "check_planned_length"
+                check_planned_length(
+                    [scene["narration"] for scene in normalized["scenes"]],
+                    target_seconds=requested["scene_count"] * requested["scene_seconds"],
+                    voice_tempo=voice_tempo_of(learning),
+                )
             except (LearningScriptError, TimelineError) as error:
                 code = error.code
                 reason = (
@@ -135,6 +163,7 @@ def complete_generated_story(
         staging=staging,
         staging_issue=staging_issue,
         learning=learning,
+        safety_checker=safety_checker,
     )
     if isinstance(record, ParentStoryLifecycleRecord):
         # complete_story_revision refuses a purged run; a projection here is never served.

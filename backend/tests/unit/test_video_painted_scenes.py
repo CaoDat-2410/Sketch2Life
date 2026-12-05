@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,7 +16,8 @@ from sketch2life.infrastructure.story_video.layers.engine import (
     setting_of,
     subject_of,
 )
-from sketch2life.infrastructure.story_video.layers.painted import PictureStudio
+from sketch2life.infrastructure.story_video.layers.painted import PictureStudio, _Wanted
+from sketch2life.infrastructure.story_video.layers.things import prop_picture
 from test_video_layers_engine import Reader, job, png
 from test_video_pipeline_orchestrator import _learning_source, _pipeline, _Prep
 
@@ -78,30 +80,53 @@ def made(painter: Painter, check: Check, direction=DIRECTION, light="day"):
     return PictureStudio(painter, check).scene("d" * 64, direction, light)
 
 
-def test_a_scene_gets_its_background_and_its_cut_props() -> None:
+def painted_things(studio: PictureStudio, codes: tuple[str, ...] = ("flower",)):
+    """A background and painted props asked for by approved code.
+
+    A scene no longer asks for a painted prop (G3: the engine draws every approved code); the
+    painter's look, cut and retry rules for a code are exercised here.
+    """
+
+    wanted = [
+        _Wanted(("d" * 64, kind, code, "day"), code)
+        for kind, code in (("background", "garden"), *(("prop", code) for code in codes))
+    ]
+    found = studio._pictures(wanted)
+    return SimpleNamespace(
+        background=found[wanted[0].key],
+        props=tuple(
+            SimpleNamespace(picture=found[item.key])
+            for item in wanted[1:]
+            if found[item.key] is not None
+        ),
+    )
+
+
+def test_a_scene_gets_its_painted_background_and_its_drawn_props() -> None:
     painter, check = Painter(), Check()
 
     pictures = made(painter, check)
 
     assert pictures.background.getpixel((10, 10)) == GREEN
     (prop,) = pictures.props
-    assert (prop.name, prop.side, prop.size) == ("red flower", "left", "large")
+    assert (prop.name, prop.side, prop.size) == ("flower", "left", "large")
     assert prop.picture.mode == "RGBA" and prop.picture.getchannel("A").getextrema() == (0, 255)
-    assert [item.kind for item in painter.batches[0]] == ["background", "prop"]
-    assert check.seen == [
-        ("background", DIRECTION["background_en"]), ("prop", "red flower"),
+    assert prop.picture.tobytes() == prop_picture("flower", prop.picture.height).tobytes()
+    assert [[(item.kind, item.text) for item in batch] for batch in painter.batches] == [
+        [("background", "garden")]
     ]
+    assert check.seen == [("background", "garden")]
 
 
 def test_a_rejected_prop_is_painted_again_with_another_seed() -> None:
     painter = Painter()
 
-    pictures = made(painter, Check({"prop": 1}))
+    pictures = painted_things(PictureStudio(painter, Check({"prop": 1})))
 
     assert len(pictures.props) == 1 and len(painter.batches) == 2
     first, second = painter.batches[0][1], painter.batches[1][0]
     assert [item.kind for item in painter.batches[1]] == ["prop"]
-    assert first.seed != second.seed and first.text == second.text
+    assert first.seed != second.seed and first.text == second.text == "flower"
 
 
 def test_a_background_with_no_accepted_alternative_does_not_retry() -> None:
@@ -116,7 +141,9 @@ def test_a_background_with_no_accepted_alternative_does_not_retry() -> None:
 def test_a_refused_closing_background_reuses_accepted_paint_without_retrying() -> None:
     class RefusesTheCove(Check):
         def check_picture(self, picture, kind, asked):
-            return ("OFF_REQUEST",) if "cove" in asked else super().check_picture(picture, kind, asked)
+            if asked == "lake_bottom":
+                return ("OFF_REQUEST",)
+            return super().check_picture(picture, kind, asked)
 
     painter = Painter()
     studio = PictureStudio(painter, RefusesTheCove())
@@ -136,14 +163,15 @@ def test_a_refused_closing_background_reuses_accepted_paint_without_retrying() -
 def test_without_a_painter_or_a_look_nothing_painted_is_used(painter, check) -> None:
     pictures = made(painter, check)
 
-    assert pictures.background is None and pictures.props == ()
+    assert pictures.background is None and [prop.name for prop in pictures.props] == ["flower"]
     assert len(painter.batches) == 1
+    assert painted_things(PictureStudio(painter, check)).props == ()
 
 
 def test_a_prop_that_cannot_be_cut_from_its_paper_is_left_out() -> None:
     painter = Painter(prop=painting((90, 90, 90)))
 
-    pictures = made(painter, Check())
+    pictures = painted_things(PictureStudio(painter, Check()))
 
     assert pictures.props == () and pictures.background is not None
 
@@ -155,7 +183,7 @@ def test_the_same_background_is_painted_and_looked_at_once_for_two_scenes() -> N
     studio.scene("d" * 64, DIRECTION, "day")
     studio.scene("d" * 64, DIRECTION, "day")
 
-    assert len(painter.batches) == 1 and len(check.seen) == 2
+    assert len(painter.batches) == 1 and check.seen == [("background", "garden")]
 
 
 def test_another_light_or_drawing_paints_another_background() -> None:
@@ -201,12 +229,18 @@ def test_the_painted_background_and_prop_are_drawn_behind_the_child_drawing() ->
     _preparation, result = prepared(Painter())
 
     shown = still_of(result)
+    _preparation, bare = prepared(Painter(), direction={**DIRECTION, "props": []})
 
     assert result.background == "AI"
     assert shown.getpixel((5, 5)) == GREEN
-    colours = shown.crop((860, 200, 1280, 600)).getcolors(maxcolors=420 * 400)
-    red = sum(count for count, pixel in colours if pixel == RED)
-    assert red > 2_000, "the prop stands opposite the subject"
+    opposite = (860, 200, 1280, 600)
+    changed = sum(
+        one != other
+        for one, other in zip(
+            shown.crop(opposite).getdata(), still_of(bare).crop(opposite).getdata(), strict=True
+        )
+    )
+    assert changed > 2_000, "the prop stands opposite the subject"
 
 
 def test_a_scene_without_a_direction_or_a_painter_keeps_its_drawn_place() -> None:
@@ -244,7 +278,9 @@ def test_preparing_ahead_sends_the_paintings_of_a_directed_scene() -> None:
     preparation.prepare_ahead(replace(job(), direction=DIRECTION, light="night"))
     preparation.prepare_ahead(job())
 
-    assert [[item.light for item in batch] for batch in painter.ahead] == [["night", "day"]]
+    assert [[(item.kind, item.text, item.light) for item in batch] for batch in painter.ahead] == [
+        [("background", "garden", "night")]
+    ]
 
 
 def test_painted_scenes_may_be_prepared_at_the_same_time() -> None:
@@ -299,7 +335,7 @@ def test_a_png_of_the_wrong_shape_is_not_used() -> None:
         def paint(self, requests):
             return [b"not a picture" for _item in requests]
 
-    pictures = made(Odd(), Check())
+    pictures = painted_things(PictureStudio(Odd(), Check()))
 
     assert pictures.background is None and pictures.props == ()
 
@@ -308,7 +344,7 @@ def test_a_prop_picture_that_is_a_whole_scene_is_left_out() -> None:
     full = Image.new("RGB", (768, 768), (255, 255, 255))
     ImageDraw.Draw(full).rectangle((4, 4, 763, 763), fill=(60, 90, 200))
 
-    pictures = made(Painter(prop=png(full)), Check())
+    pictures = painted_things(PictureStudio(Painter(prop=png(full)), Check()))
 
     assert pictures.props == ()
 
@@ -326,7 +362,7 @@ def test_two_props_asked_for_the_same_side_do_not_stand_on_each_other() -> None:
 
     setting = setting_of(assets, WORDS, 1, assets.renderer.size)
 
-    assert [thing.name for thing in setting.things] == ["red flower", "grey rock"]
+    assert [thing.name for thing in setting.things] == ["flower", "white_pebble"]
     first, second = setting.things
     assert abs(first.corner[0] - second.corner[0]) > first.picture.width
 
@@ -362,9 +398,9 @@ class Cutter:
         return [self.mask for _item in items]
 
 
-def cut_by(cutter: Cutter, picture: bytes, direction=DIRECTION):
+def cut_by(cutter: Cutter, picture: bytes, codes: tuple[str, ...] = ("flower",)):
     painter = Painter(prop=picture)
-    return painter, PictureStudio(painter, Check(), cutter).scene("d" * 64, direction, "day")
+    return painter, painted_things(PictureStudio(painter, Check(), cutter), codes)
 
 
 def opaque(image: Image.Image) -> int:
@@ -377,23 +413,16 @@ def test_a_prop_the_paper_cannot_separate_is_cut_by_name() -> None:
     _painter, pictures = cut_by(cutter, prop_on_grey())
 
     (prop,) = pictures.props
-    assert prop.picture.size == (361, 551) and cutter.calls == [["red flower"]]
+    assert prop.picture.size == (361, 551) and cutter.calls == [["flower"]]
     assert 150_000 < opaque(prop.picture) < 160_000
 
 
 def test_all_props_of_a_scene_are_cut_in_one_call_and_no_background() -> None:
-    direction = {
-        "background_en": DIRECTION["background_en"],
-        "props": [
-            {"name_en": "red flower", "side": "left", "size": "large"},
-            {"name_en": "grey rock", "side": "right", "size": "small"},
-        ],
-    }
     cutter = Cutter(oval())
 
-    _painter, pictures = cut_by(cutter, prop_on_paper(), direction)
+    _painter, pictures = cut_by(cutter, prop_on_paper(), ("flower", "white_pebble"))
 
-    assert cutter.calls == [["red flower", "grey rock"]] and len(pictures.props) == 2
+    assert cutter.calls == [["flower", "white_pebble"]] and len(pictures.props) == 2
 
 
 @pytest.mark.parametrize(
@@ -501,11 +530,7 @@ def test_picture_check_failure_stops_other_checks_and_rejected_prop_retries():
             raise VideoPipelineError("VIDEO_PICTURE_CHECK_FAILED")
 
     painter, check = Painter(), FailingSecond()
-    direction = {"background_en": "A sunny garden.", "props": [
-        {"name_en": "red flower", "side": "left", "size": "large"},
-        {"name_en": "blue flower", "side": "right", "size": "large"},
-    ]}
-    PictureStudio(painter, check).scene("d" * 64, direction, "day")
+    painted_things(PictureStudio(painter, check), ("flower", "flower_bush"))
     assert len(check.seen) == 2
     assert len(painter.batches) == 1
 

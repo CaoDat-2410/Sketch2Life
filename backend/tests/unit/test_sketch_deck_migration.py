@@ -30,6 +30,8 @@ def _module_constants() -> dict[str, object]:
 
 
 def test_revision_is_one_new_child_of_current_lesson_library_head() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     constants = _module_constants()
     assert constants["revision"] == "20261126_dc_0001"
     assert constants["down_revision"] == "20261126_sh_0001"
@@ -40,8 +42,8 @@ def test_revision_is_one_new_child_of_current_lesson_library_head() -> None:
     revision = scripts.get_revision("20261126_dc_0001")
     assert revision is not None and revision.down_revision == "20261126_sh_0001"
     assert "20261126_dc_0001" in scripts.get_heads()
-    assert len(list(scripts.walk_revisions())) == 83
-    assert len(scripts.get_heads()) == 12
+    assert len(list(scripts.walk_revisions())) == 89
+    assert len(scripts.get_heads()) == 13
 
 
 def test_table_mirrors_pin_revision_and_step_contracts() -> None:

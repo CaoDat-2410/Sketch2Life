@@ -76,9 +76,13 @@ def _tokens(text: str) -> str:
 def _obfuscation_forms(text: str) -> tuple[str, ...]:
     joined = _LETTERS.sub(lambda match: match[0].replace(".", "").replace(" ", ""), text)
     dotted = _DOTTED_LETTERS.sub(lambda match: match[0].replace(".", ""), text)
+    dotted_plain = _DOTTED_LETTERS.sub(lambda match: _plain(match[0].replace(".", "")), text)
     return tuple(
         f" {_tokens(form)} "
-        for form in (text, joined, dotted, _REPEAT.sub(r"\1", text), _REPEAT.sub(r"\1", joined))
+        for form in (
+            text, joined, dotted, dotted_plain, _REPEAT.sub(r"\1", text),
+            _REPEAT.sub(r"\1", joined),
+        )
     )
 
 
@@ -88,13 +92,18 @@ def hard_rule_categories(text: str) -> tuple[str, ...]:
     plain = _plain(text)
     typed_plain = text == plain
     forms = _obfuscation_forms(text)
+    # The plain dotted form serves multi-word phrases only; single words and abbreviations skip it.
+    marked_forms = forms[:3] + forms[4:]
     categories = set()
     for category, phrases in _PHRASES.items():
-        # A multi-word phrase typed without diacritics counts wherever it appears: the match
-        # itself shows that those words carry none, whatever the rest of the text carries.
-        allowed_phrases = tuple(_plain(phrase) for phrase in phrases if " " in phrase)
-        if not typed_plain:
-            allowed_phrases += phrases
+        single_words = tuple(phrase for phrase in phrases if " " not in phrase)
+        phrase_patterns = tuple(
+            re.compile(" " + " ".join(
+                f"(?:{re.escape(word)}|{re.escape(_plain(word))})"
+                for word in phrase.split()
+            ) + " ")
+            for phrase in phrases if " " in phrase
+        )
         if category == "C2":
             searched = tuple(
                 form.replace(" hoa súng ", " ").replace(" bông súng ", " ")
@@ -102,16 +111,18 @@ def hard_rule_categories(text: str) -> tuple[str, ...]:
             )
         else:
             searched = forms
-        plain_phrases = tuple(_plain(phrase) for phrase in phrases if " " in phrase)
         if (
-            any(f" {phrase} " in form for phrase in allowed_phrases for form in searched)
-            or any(f" {phrase} " in _plain(form) for phrase in plain_phrases for form in searched)
+            any(pattern.search(form) for pattern in phrase_patterns for form in searched)
+            or (not typed_plain and any(
+                f" {word} " in form for word in single_words for form in marked_forms
+            ))
             or any(
-                f" {word} " in form for word in _PLAIN_WORDS.get(category, ()) for form in searched
+                f" {word} " in form
+                for word in _PLAIN_WORDS.get(category, ()) for form in marked_forms
             )
         ):
             categories.add(category)
-    if any(f" {abbreviation} " in form for abbreviation in _ABBREVIATIONS for form in forms):
+    if any(f" {abbreviation} " in form for abbreviation in _ABBREVIATIONS for form in marked_forms):
         categories.add("C1")
     if _AMBIGUOUS_ADDRESS.search(original) or any(
         pattern.search(text) for pattern in (_EMAIL, _LINK, _PHONE, _DISTRICT_ADDRESS)

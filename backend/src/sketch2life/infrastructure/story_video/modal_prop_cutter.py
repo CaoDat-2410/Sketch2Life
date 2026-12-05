@@ -15,6 +15,7 @@ from typing import Any, Final
 from PIL import Image
 
 from sketch2life.application.video_pipeline.ports import PropCutterPort, VideoPipelineError
+from sketch2life.infrastructure.story_video.modal_asset_integrity import received_sha256
 from sketch2life.infrastructure.story_video.modal_part_cutter import (
     APP_NAME,
     FUNCTION_NAME,
@@ -66,6 +67,9 @@ class ModalPropCutter:
             answers = self._wait(call)["things"]
             if len(answers) != len(items):
                 raise VideoPipelineError(FAILED)
+            for answer in answers:
+                if answer["png"] is not None:
+                    received_sha256(answer["png"], answer.get("sha256"))
             return [
                 None if answer["png"] is None else _mask(answer["png"], picture)
                 for (picture, _name), answer in zip(items, answers, strict=True)

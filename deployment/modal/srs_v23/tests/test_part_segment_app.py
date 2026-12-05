@@ -95,42 +95,22 @@ def test_the_painted_drawings_are_asked_for_in_the_words_the_backend_scores() ->
     ) == part_benchmark_prompts.PROMPTS
 
 
-def test_every_place_has_its_own_words_for_the_background_set() -> None:
-    sys.path.insert(0, str(MODAL_DIR.parents[2] / "backend" / "src"))
-    import background_prompts
-    from sketch2life.domain.layer_places import PLACES
+def test_the_free_worded_draft_bank_painters_are_retired() -> None:
+    """Scenery and props are painted from approved codes only (``video_pictures``)."""
 
-    assert tuple(background_prompts.PROMPTS) == PLACES
-    for words in background_prompts.PROMPTS.values():
-        assert "crayon" in words and "nothing alive" in words
-        assert "lower" in words and "no text" in words
     source = (MODAL_DIR / "flux_image_app.py").read_text(encoding="utf-8")
-    painter = next(
-        node for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.FunctionDef) and node.name == "paint_background_set"
-    )
-    assert [argument.arg for argument in painter.args.args] == []
-    assert source.count('"/root/background_prompts.py"') == 1
-
-
-def test_the_library_batch_paints_the_new_places_and_every_thing_on_paper() -> None:
-    sys.path.insert(0, str(MODAL_DIR.parents[2] / "backend" / "src"))
-    import background_prompts
-    from sketch2life.domain.layer_places import PLACES
-    from sketch2life.domain.layer_stage import THINGS
-
-    assert tuple(background_prompts.THING_PROMPTS) == THINGS
-    assert set(background_prompts.NEW_PLACES) == {"forest", "farm", "pond"} <= set(PLACES)
-    for words in background_prompts.THING_PROMPTS.values():
-        assert "crayon" in words and "plain white paper" in words and "no text" in words
-    source = (MODAL_DIR / "flux_image_app.py").read_text(encoding="utf-8")
-    painter = next(
-        node for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.FunctionDef) and node.name == "paint_library_additions"
-    )
-    body = ast.get_source_segment(source, painter)
-    assert [argument.arg for argument in painter.args.args] == []
-    assert "NEW_PLACES" in body and "THING_PROMPTS" in body
+    functions = {
+        node.name: ast.get_source_segment(source, node)
+        for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)
+    }
+    assert not {"paint_background_set", "paint_library_additions"} & set(functions)
+    assert "background_prompts" not in source
+    assert not (MODAL_DIR / "background_prompts.py").exists()
+    # The only other fixed-words painter left is the benchmark of invented drawings.
+    assert [name for name, body in functions.items()
+            if "_paint_fixed(" in body and name != "_paint_fixed"] == [
+        "paint_part_benchmark_drawings"
+    ]
 
 
 def test_the_painting_takes_no_words_from_its_caller() -> None:

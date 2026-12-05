@@ -15,6 +15,7 @@ from sketch2life.infrastructure.config.settings import Settings
 from sketch2life.infrastructure.identity.firebase_admin_app import (
     FirebaseAdminUnavailable,
     get_firebase_admin_app,
+    provider_error_code,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,9 +62,10 @@ class FirebaseAdminAccountProvisioner:
         except FirebaseAdminUnavailable as exc:
             cause = exc.__cause__
             _LOGGER.error(
-                "firebase_account_create_failed error_type=%s error_module=%s "
+                "firebase_account_create_failed error_type=%s error_code=%s error_module=%s "
                 "cause_type=%s cause_module=%s",
                 type(exc).__name__,
+                provider_error_code(exc),
                 type(exc).__module__,
                 type(cause).__name__ if cause is not None else "unknown",
                 type(cause).__module__ if cause is not None else "unknown",
@@ -81,8 +83,9 @@ class FirebaseAdminAccountProvisioner:
             except ImportError:
                 pass
             _LOGGER.error(
-                "firebase_account_create_failed error_type=%s error_module=%s",
+                "firebase_account_create_failed error_type=%s error_code=%s error_module=%s",
                 type(exc).__name__,
+                provider_error_code(exc),
                 type(exc).__module__,
             )
             raise IdentityAccountProvisioningUnavailable from None
@@ -95,9 +98,10 @@ class FirebaseAdminAccountProvisioner:
         except FirebaseAdminUnavailable as exc:
             cause = exc.__cause__
             _LOGGER.error(
-                "firebase_account_delete_failed error_type=%s error_module=%s "
+                "firebase_account_delete_failed error_type=%s error_code=%s error_module=%s "
                 "cause_type=%s cause_module=%s",
                 type(exc).__name__,
+                provider_error_code(exc),
                 type(exc).__module__,
                 type(cause).__name__ if cause is not None else "unknown",
                 type(cause).__module__ if cause is not None else "unknown",
@@ -115,8 +119,9 @@ class FirebaseAdminAccountProvisioner:
             except ImportError:
                 pass
             _LOGGER.error(
-                "firebase_account_delete_failed error_type=%s error_module=%s",
+                "firebase_account_delete_failed error_type=%s error_code=%s error_module=%s",
                 type(exc).__name__,
+                provider_error_code(exc),
                 type(exc).__module__,
             )
             raise IdentityAccountProvisioningUnavailable from None

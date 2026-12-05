@@ -31,11 +31,49 @@ DRAWING_ANALYSIS_UNAVAILABLE: Final = "DRAWING_ANALYSIS_UNAVAILABLE"
 MAX_VISIBLE_FEATURES: Final = 4
 
 
+@dataclass(frozen=True, slots=True)
+class DrawingCheckEvidence:
+    """What the backend verified about one G1 decision: hashes and a bounded code, no content.
+
+    ``upload_sha256`` is the hash of the stored drawing bytes the backend read and verified;
+    ``model_input_sha256`` is the hash the backend computed over the exact bytes sent to the model
+    (the converted PNG). ``attempt_id`` is generated per analysis so a retried write is idempotent
+    and a fresh check gets fresh rows. ``verdict`` is PASS, UNSAFE or UNKNOWN.
+    """
+
+    attempt_id: str
+    upload_sha256: str
+    model_input_sha256: str
+    verdict: str
+    reason_code: str
+    checker_version: str
+
+
+def drawing_check_evidence(
+    *, upload_sha256: str, model_input_png: bytes, verdict: str, reason_code: str,
+    checker_version: str,
+) -> DrawingCheckEvidence:
+    """Backend-side evidence: the model-input hash is computed here over the bytes sent."""
+    from hashlib import sha256
+    from uuid import uuid4
+
+    return DrawingCheckEvidence(
+        attempt_id=str(uuid4()), upload_sha256=upload_sha256,
+        model_input_sha256=sha256(model_input_png).hexdigest(), verdict=verdict,
+        reason_code=reason_code, checker_version=checker_version,
+    )
+
+
 class DrawingAnalysisFailure(RuntimeError):
     """The analyzer could not answer, and a retake or a later retry can fix it (recoverable)."""
 
-    def __init__(self, code: str = DRAWING_ANALYSIS_UNAVAILABLE) -> None:
+    def __init__(
+        self,
+        code: str = DRAWING_ANALYSIS_UNAVAILABLE,
+        evidence: DrawingCheckEvidence | None = None,
+    ) -> None:
         self.code = code
+        self.evidence = evidence
         super().__init__(code)
 
 
@@ -72,6 +110,8 @@ class DrawingAnalysisResult:
     raw_candidate: dict[str, Any] | None = None
     # G1: the version of the input check this answer passed (None for an unchecked analyzer).
     safety_checker_version: str | None = None
+    # G1: the backend-verified hashes and verdict of that check (None for an unchecked analyzer).
+    check_evidence: DrawingCheckEvidence | None = None
 
 
 class DrawingAnalyzerPort(Protocol):
@@ -290,6 +330,8 @@ __all__ = [
     "TRANSCRIPT_EMPTY",
     "TRANSCRIPT_TOO_LONG",
     "DrawingAnalysisFailure",
+    "DrawingCheckEvidence",
+    "drawing_check_evidence",
     "DrawingAnalysisOutcomeUnknown",
     "DrawingAnalysisRequest",
     "DrawingAnalysisResult",

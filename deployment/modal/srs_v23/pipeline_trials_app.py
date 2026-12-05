@@ -25,24 +25,30 @@ FLUX2_ID = "black-forest-labs/FLUX.2-klein-4B"
 MODEL_MOUNT = "/models"
 FLUX2_ROOT = f"{MODEL_MOUNT}/trials/flux2-klein-4b"
 _MODULE_DIR = Path(__file__).resolve().parent
+def _approved_catalogue_file(module_dir: Path) -> Path:
+    """The catalogue in the repository; in the container, where /root has no repository above
+    it, the copy mounted next to this module."""
+
+    parents = module_dir.parents
+    if len(parents) > 2:
+        found = parents[2] / "backend/src/sketch2life/domain/story_video/approved_catalogue.py"
+        if found.is_file():
+            return found
+    return module_dir / "approved_catalogue.py"
+
+
 _TRIAL_PICTURES = tuple(
     {"kind": kind, "text": text, "light": "day", "seed": seed}
     for seed, (kind, text) in enumerate(
         (
-            ("background", "A quiet pond with reeds and water lilies."),
-            ("background", "A sunny meadow with small yellow flowers."),
-            ("background", "A sandy sea floor with soft weeds."),
-            ("background", "A village road with green fields."),
-            ("background", "A night sky above dark hills."),
-            ("background", "A farm yard with a wooden fence."),
-            ("background", "A forest clearing with tall trees."),
-            ("background", "A garden with round bushes."),
-            ("background", "A snowy hill with pine trees."),
-            ("background", "A desert with soft sand dunes."),
-            ("prop", "water lily"), ("prop", "red mushroom"), ("prop", "sea shell"),
-            ("prop", "yellow moon"), ("prop", "wooden bucket"), ("prop", "tree stump"),
-            ("prop", "watering can"), ("prop", "wooden sled"), ("prop", "green cactus"),
-            ("prop", "beehive"),
+            *(("background", code) for code in (
+                "garden_pond", "meadow", "lake_bottom", "village_road", "sky_clouds", "yard",
+                "garden", "garden_path", "village_market", "classroom",
+            )),
+            *(("prop", code) for code in (
+                "flower", "flower_bush", "puddle", "dry_branch", "white_pebble", "perch_branch",
+                "seaweed", "rainbow", "market_stall", "ball",
+            )),
         ),
         start=1,
     )
@@ -69,6 +75,7 @@ _paint_image = (
     )
     .env({"HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_OFFLINE": "1"})
     .add_local_file(str(_MODULE_DIR / "video_pictures.py"), "/root/video_pictures.py")
+    .add_local_file(str(_approved_catalogue_file(_MODULE_DIR)), "/root/approved_catalogue.py")
     .add_local_file(str(_MODULE_DIR / "pipeline_trials.py"), "/root/pipeline_trials.py")
 )
 

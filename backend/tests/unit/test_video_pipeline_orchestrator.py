@@ -12,6 +12,7 @@ from dataclasses import replace
 
 import pytest
 
+from sketch2life.application.video_pipeline import age_profile
 from sketch2life.application.video_pipeline.orchestrator import (
     STAGE_ASSEMBLING,
     STAGE_CHECKING,
@@ -671,6 +672,14 @@ def test_a_short_voice_leaves_every_scene_at_its_narration_length() -> None:
     assert all(scene.hold_frames == 0 for scene in result.plan.scenes)
 
 
+@pytest.fixture
+def no_band_hard_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Long voices that test scene lengthening; the band's hard maximum is tested on its own."""
+
+    monkeypatch.setitem(age_profile.BAND_HARD_MAX_SECONDS, "36-71", 90)
+
+
+@pytest.mark.usefixtures("no_band_hard_maximum")
 def test_a_longer_voice_is_rendered_as_longer_motion_not_a_frozen_frame() -> None:
     result, jobs, order = _run_learning(0.19)
 
@@ -686,6 +695,7 @@ def test_a_longer_voice_is_rendered_as_longer_motion_not_a_frozen_frame() -> Non
     assert order.index("render") > max(i for i, step in enumerate(order) if step == "voice")
 
 
+@pytest.mark.usefixtures("no_band_hard_maximum")
 def test_only_the_voice_beyond_twelve_seconds_holds_the_last_frame() -> None:
     result, jobs, _order = _run_learning(0.24)
 

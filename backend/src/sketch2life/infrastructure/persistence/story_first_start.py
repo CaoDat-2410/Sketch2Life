@@ -36,10 +36,13 @@ from sketch2life.application.ports.parent_story_runs import (
     ParentStoryRevisionReservation,
     ParentStoryRunError,
 )
+from sketch2life.application.services.input_safety_receipts import append_text_receipts
 from sketch2life.application.services.story_input_safety import (
     require_story_context_safe,
     require_worker_story_input_safe,
+    worker_story_input_texts,
 )
+from sketch2life.domain.safety_receipt import SafetyVerdict
 from sketch2life.domain.story_teacher import teacher_pin_ready
 from sketch2life.infrastructure.ai.modal_function_client import (
     STORY_MODEL_ID,
@@ -47,6 +50,9 @@ from sketch2life.infrastructure.ai.modal_function_client import (
 )
 from sketch2life.infrastructure.config.settings import get_settings
 from sketch2life.infrastructure.knowledge.learning_request import build_learning_request
+from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+    SqlSafetyReceiptRepository,
+)
 from sketch2life.infrastructure.story_run_lite import tables as story_tables
 from sketch2life.infrastructure.story_teacher.story_activity import (
     pinned_lesson_notes,
@@ -284,9 +290,42 @@ class FirstStoryStarter:
                     }
                     for item in approved_secondaries
                 ]
+        def checked(check: Callable[[], None], texts: tuple[object, ...], attempt: str) -> None:
+            receipts = SqlSafetyReceiptRepository(self._session)
+            try:
+                check()
+                append_text_receipts(receipts, run_id=run_id, attempt=attempt, texts=texts,
+                                     verdict=SafetyVerdict.PASS, reason_code="PASS")
+            except ParentStoryRunError as exc:
+                self._session.rollback()
+                if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                    try:
+                        append_text_receipts(receipts, run_id=run_id, attempt=attempt, texts=texts,
+                                             verdict=SafetyVerdict.UNSAFE, reason_code=exc.code)
+                        self._session.commit()
+                    except Exception:
+                        self._session.rollback()
+                        raise
+                raise
+            except Exception:
+                self._session.rollback()
+                raise
+
         if isinstance(context, Mapping):
-            require_story_context_safe(context)
-        require_worker_story_input_safe(worker_input)
+            fields = ("topic", "interests_summary", "adult_confirmed_idea",
+                      "intended_drawing_subject", "teacher_direction", "activity_title")
+            context_texts = tuple(context.get(field) for field in fields)
+            entries = context.get("selected_entries")
+            if isinstance(entries, list):
+                context_texts += tuple(e.get("text") for e in entries if isinstance(e, Mapping))
+            objectives = context.get("objectives")
+            if isinstance(objectives, list):
+                context_texts += tuple(objectives)
+            checked(lambda: require_story_context_safe(context), context_texts,
+                    f"first:context:{self._sha256_json(context)}")
+        checked(lambda: require_worker_story_input_safe(worker_input),
+                worker_story_input_texts(worker_input),
+                f"first:worker:{self._sha256_json(worker_input)}")
         request_hash = self._sha256_json(worker_input)
         story_revision_id = str(uuid4())
         new_version = int(run["version"]) + 1

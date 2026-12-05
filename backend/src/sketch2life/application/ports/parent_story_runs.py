@@ -12,6 +12,7 @@ from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.application.ports.object_storage import ObjectStoragePort
 from sketch2life.application.ports.parent_story_inputs import (
     DrawingAttachOutcome,
+    DrawingCheckEvidence,
     IdeaOutcome,
     SpeechTranscriptionRequest,
     SubjectConfirmOutcome,
@@ -79,6 +80,7 @@ class ParentStoryRunRecord:
     # V4-A T-1b-fix (DDL-B1c, SRS l.406, l.1728): the adult has to confirm the current story before
     # a video can be requested (a draft, or a confirmed story whose latest review is spent).
     story_confirmation_required: bool = False
+    artwork_retake_available: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +119,7 @@ class TeacherStoryRunRecord:
     video: dict[str, Any] | None = None
     timeline: list[dict[str, Any]] = field(default_factory=list)
     story_confirmation_required: bool = False
+    artwork_retake_available: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,6 +485,7 @@ class ParentStoryRunRepositoryPort(Protocol):
         candidate_subject: str,
         confidence: float,
         expected_input_revision: int | None = None,
+        g1_evidence: DrawingCheckEvidence | None = None,
     ) -> int: ...
 
     def confirm_subject(
@@ -557,6 +561,7 @@ class ParentStoryRunRepositoryPort(Protocol):
         staging: dict[str, Any] | None = None,
         staging_issue: str | None = None,
         learning: dict[str, Any] | None = None,
+        safety_checker: str | None = None,
     ) -> ParentStoryRunView: ...
 
     def fail_story_revision(
@@ -585,8 +590,15 @@ class ParentStoryRunRepositoryPort(Protocol):
         run_id: str,
         error_code: str,
         expected_input_revision: int,
+        g1_evidence: DrawingCheckEvidence | None = None,
     ) -> bool:
         """T-2b: a failure a retake can fix; the run stays INPUT_PROCESSING (False when stale)."""
+        ...
+
+    def drawing_prior_refusal(
+        self, *, principal: VerifiedPrincipal, run_id: str, evidence: DrawingCheckEvidence
+    ) -> str | None:
+        """G1 strictest wins: the reason of an earlier non-PASS decision on the same bytes."""
         ...
 
     def start_drawing_analysis(

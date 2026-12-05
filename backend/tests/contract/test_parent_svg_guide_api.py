@@ -74,7 +74,7 @@ def test_sketch_guide_api_returns_correlated_non_sensitive_no_match_without_moda
 
 def test_sketch_guide_api_logs_only_safe_source_failure_diagnostics(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = _client(monkeypatch)
     monkeypatch.setattr(
@@ -97,7 +97,7 @@ def test_sketch_guide_api_logs_only_safe_source_failure_diagnostics(
     assert response.json()["detail"]["code"] == "CURATED_SVG_GUIDE_UNAVAILABLE"
     assert response.json()["detail"]["request_id"] == "svg-guide-source-error-1"
     assert "private source path" not in response.text
-    safe_log = capsys.readouterr().out
+    safe_log = caplog.text
     assert "private source path" not in safe_log
     assert "svg-guide-source-error-1" in safe_log
     assert "RuntimeError" in safe_log

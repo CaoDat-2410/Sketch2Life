@@ -85,12 +85,16 @@ def _texts(value: Any) -> Iterator[str]:
             yield from _texts(item)
 
 
-def require_worker_story_input_safe(worker_input: Mapping[str, Any]) -> None:
-    require_story_text_safe(
-        worker_input.get("topic"),
-        worker_input.get("confirmed_subject"),
+def worker_story_input_texts(worker_input: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        worker_input.get("topic"), worker_input.get("confirmed_subject"),
         *(text for field in _WORKER_TEXT_FIELDS for text in _texts(worker_input.get(field))),
-        name_fields=tuple(worker_input.get(field) for field in (
+        *(worker_input.get(field) for field in (
             "adult_confirmed_idea", "rewrite_instruction", "adult_rewrite_hint", "lesson_direction",
         )),
     )
+
+
+def require_worker_story_input_safe(worker_input: Mapping[str, Any]) -> None:
+    texts = worker_story_input_texts(worker_input)
+    require_story_text_safe(*texts[:-4], name_fields=texts[-4:])

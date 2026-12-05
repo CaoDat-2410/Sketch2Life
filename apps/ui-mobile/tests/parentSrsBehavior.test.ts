@@ -491,7 +491,7 @@ describe('R2 backend route boundary', () => {
     expect(lessonGallerySource).not.toContain('Nhóm phụ huynh · {item.membership_id}');
     expect(profileControllerSource).toContain('application.learning.getActiveRunV1()');
     expect(profileControllerSource).not.toContain('createRunBeforeDrawingV1');
-    expect(profileControllerSource).toContain('application.learning.listActivitiesV1');
+    expect(profileControllerSource).toContain('application.learning.suggestActivitiesV1');
     expect(parentExpoAppSource).toContain('photoSelected: Boolean(parent.photo)');
   });
 
@@ -590,7 +590,8 @@ describe('M3 concept surfaces and truthful capability states', () => {
     expect(activityScreenSource).toContain('title="Hoạt động cùng bé"');
     expect(activityScreenSource).toContain('Chọn một hoạt động');
     expect(activityScreenSource).toContain('lesson_title');
-    expect(activityScreenSource).toContain('noCandidate');
+    expect(activityScreenSource).toContain('disabled={!hasSelection || props.loading || props.saving}');
+    expect(activityScreenSource).toContain('onPress={props.onRetry}');
     expect(parentExpoAppSource).toContain('activities={parent.activitySuggestions}');
     expect(parentExpoAppSource).toContain('storyBlockedReason');
     expect(parentExpoAppSource).toContain('onContinue={() => void parent.selectActivity()}');
@@ -685,8 +686,9 @@ describe('R3 story workflow safety boundaries', () => {
     expect(parentExpoAppSource).toContain('parent.leaveWait(parent.videoBackStep)');
     expect(profileControllerSource).toContain('createRunAfterPhotoV1');
     expect(profileControllerSource).not.toContain('createRunBeforeDrawingV1(');
-    expect(profileControllerSource).not.toContain('application.learning.generateSketchGuide(');
-    expect(profileControllerSource).toContain('Gợi ý nét vẽ tự động 4–8 bước chưa khả dụng.');
+    expect(profileControllerSource).toContain('if (!guideEnabled || guideBusy) return;');
+    expect(profileControllerSource).toContain('application.learning.generateSketchGuide(guideTopic, sketchGuideRequestSubject(intendedDrawingSubject.trim() || idea))');
+    expect(profileControllerSource).toContain('setGuideError(sketchGuideFailureMessage(cause))');
     expect(learningUseCasesSource).toContain("purpose: 'RUN_ARTWORK'");
     expect(learningUseCasesSource).toContain('uploadRunMedia(');
     expect(parentApiSource).not.toMatch(/generateSketchGuide\([\s\S]*?ordered_steps/);
@@ -706,12 +708,12 @@ describe('R3 story workflow safety boundaries', () => {
     expect(understandingScreenSource).toContain('title="Nhận diện tranh"');
     expect(profileControllerSource).toMatch(/confirmSubjectV1\(\s*runId,\s*understandingRevision,\s*confirmedSubject,\s*actionIdentity,\s*approvedRoles,?\s*\)/);
     expect(profileControllerSource).not.toContain('readRunPinnedLessonActivities');
-    expect(profileControllerSource).toMatch(/application\.learning\.listActivitiesV1\(/);
+    expect(profileControllerSource).toMatch(/application\.learning\.suggestActivitiesV1\(/);
     expect(profileControllerSource).toMatch(/application\.learning\.selectActivityV1\(/);
     expect(activityScreenSource).toContain('Lưu và tiếp tục');
     expect(parentApiSource).toContain('/v1/activities?');
     expect(parentApiSource).toContain('/activity-selection');
-    expect(parentApiSource).not.toContain('activity-suggestions');
+    expect(parentApiSource).toContain('activity-suggestions');
     expect(parentApiSource).toContain('/context-confirmation');
     expect(parentApiSource).toContain('/script-confirmation');
     expect(storyScreenSource).not.toContain('mainActivityConfirmed');
@@ -760,7 +762,9 @@ describe('R3 story workflow safety boundaries', () => {
     const selectionEnd = profileControllerSource.indexOf('async function handleStoryGateResult', selectionStart);
     const selectionSource = profileControllerSource.slice(selectionStart, selectionEnd);
     expect(selectionSource).toContain('expected_revision: latest.run_revision');
-    expect(selectionSource).toContain('activity: selected.activity_ref');
+    expect(selectionSource).toContain('suggestion_set_id: suggestionSet.suggestion_set_id');
+    expect(selectionSource).toContain('expected_understanding_revision: suggestionSet.understanding_revision');
+    expect(selectionSource).toContain('activity_index: selectionIndex');
     expect(selectionSource).toContain('application.learning.selectActivityV1');
     expect(selectionSource).toContain("cause.code === 'STALE_REVISION'");
     expect(selectionSource).toContain("cause.code === 'INVALID_STATE_TRANSITION'");

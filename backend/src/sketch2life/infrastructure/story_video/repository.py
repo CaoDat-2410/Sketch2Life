@@ -93,6 +93,7 @@ from sketch2life.domain.story_video.model import (
 )
 from sketch2life.infrastructure.persistence.parent_models import ParentChildProfileModel
 from sketch2life.infrastructure.story_run_lite import tables as story_tables
+from sketch2life.infrastructure.story_video.pacing_measurements import validated_measurements
 from sketch2life.infrastructure.uploads.resolvers import parent_scope_ref
 
 OPERATION = "CREATE_VIDEO_GENERATION"
@@ -920,9 +921,10 @@ class SqlStoryVideoRepository:
         """``video-unsuitable`` (SRS l.1671): the ready video is rejected, the run reviews again.
 
         One transaction under the run lock: owner-scoped lookup (404), replay, run state, run
-        revision, current ``READY`` generation (409 ``STALE_REVISION``), then the cap (409
-        ``VIDEO_REGENERATION_LIMIT_REACHED``: nothing changes and the video stays). The effect is
-        the generation ``REJECTED_BY_ADULT`` and the run ``SCRIPT_REVIEW`` with a new wait; the
+        revision, current ``READY`` generation (409 ``STALE_REVISION``). There is no cap check: a
+        mark hides the video at once even when the request cap is used up (G5, SRS BR-16); the cap
+        applies to the next accepted request, not to the mark. The effect is the generation
+        ``REJECTED_BY_ADULT`` and the run ``SCRIPT_REVIEW`` with a new wait; the
         compute reservation was settled at ``READY``, so no port is called.
         """
 
@@ -944,9 +946,6 @@ class SqlStoryVideoRepository:
                 self._refuse_read_only_class(access)  # after the replay (SRS l.1697)
                 current_revision = self._require_video_ready(run, expected_revision)
                 generation = self._current_ready_generation(run, generation_id)
-                accepted = self._accepted_count(run_id)
-                if accepted >= MAX_ACCEPTED_REQUESTS:
-                    raise ParentStoryRunError(409, "VIDEO_REGENERATION_LIMIT_REACHED")
                 now = datetime.now(UTC)
                 require_transition(GenerationState.READY, GenerationState.REJECTED_BY_ADULT)
                 self._session.execute(
@@ -1459,9 +1458,15 @@ class SqlStoryVideoRepository:
         elif target is GenerationState.TECHNICAL_VALIDATING:
             scene_state = "READY"
         elif target is GenerationState.SAFETY_VALIDATING:
+            values["technical_validation_measurements"] = validated_measurements(
+                event.technical_validation_measurements, str(generation_id)
+            )
             values["technical_validation_state"] = str(ValidationState.PASSED)
             values["consistency_validation_state"] = str(ValidationState.PASSED)
         elif target is GenerationState.READY:
+            values["technical_validation_measurements"] = validated_measurements(
+                event.technical_validation_measurements, str(generation_id)
+            )
             values.update(
                 safety_validation_state=str(ValidationState.PASSED),
                 output_asset_ref=event.output_asset_ref,

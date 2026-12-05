@@ -180,7 +180,7 @@ def test_purge_story_content_deletes_children_nulls_s10_and_tombstones_in_one_tr
     store, session = _store(monkeypatch, snapshot)
     store.purge_story_content(StoryPurgePlan(RUN, story_plan_ids(snapshot)))
     tables = session.tables()
-    assert tables[:12] == [
+    assert tables[:16] == [
         # FEAT-066 T-1a: video scenes, the run pointer, then the generations go before the reviews.
         "video_generation_scenes",
         "runs",
@@ -190,17 +190,23 @@ def test_purge_story_content_deletes_children_nulls_s10_and_tombstones_in_one_tr
         # FEAT-066 goal v4 T-2e-a: the activity selections (lesson text copied into Story).
         "activity_selections",
         "activity_suggestion_sets",
+        # The suggestion rows of the earlier Parent activity tables hold the same lesson text.
+        "legacy_parent_activity_selections",
+        "legacy_parent_activity_suggestion_sets",
         "story_scenes",
         "story_revisions",
         "understanding_revisions",
         # FEAT-066 T-2c: the transcript text is deleted before its run input (BR-23).
         "transcript_revisions",
         "run_inputs",
+        # The Parent narration audio and its transcripts go as well (BR-23).
+        "parent_audio_transcript_revisions",
+        "run_audio_inputs",
     ]
-    run_update = session.statements[12]
+    run_update = session.statements[16]
     assert run_update.table.name == "runs"
     assert {name for name in run_update._values} == set(S10_RUN_COLUMNS)
-    receipt_updates = session.statements[13:]
+    receipt_updates = session.statements[17:]
     assert len(receipt_updates) == 4  # CREATE_RUN, M2 CANCEL_RUN and both activity-set receipts
     dialect: Any = postgresql.dialect
     params = [dict(update.compile(dialect=dialect()).params) for update in receipt_updates]

@@ -16,6 +16,10 @@ from structlog import get_logger
 from sketch2life.application.story_staging import secondary_subjects_are_valid
 from sketch2life.domain.ai_jobs.completion import canonical_json
 from sketch2life.infrastructure.ai.scratch_input import ScratchInput
+from sketch2life.infrastructure.ai.story_model_identity import (
+    STORY_MODEL_ID,
+    STORY_MODEL_REVISION,
+)
 from sketch2life.infrastructure.config.settings import read_teacher_ai_engine_for_invoke
 
 _SCRATCH_SOURCE = "modal_function_client"
@@ -30,14 +34,12 @@ DRAWING_INPUT_SCHEMA = "sketch2life.modal.drawing-input.v1"
 STORY_INPUT_SCHEMA = "sketch2life.modal.ai-request.v1"
 WORKER_INPUT_SCHEMA = "sketch2life.modal.worker-input.v1"
 WORKER_OUTPUT_SCHEMA = "sketch2life.modal.worker-output.v1"
-QWEN_MODEL_ID = "Qwen/Qwen3.8-27B-FP8"
-QWEN_MODEL_REVISION = "c3a462cc3d38cf351f3b26cbd763469eeb74ef81"
+QWEN_MODEL_ID = STORY_MODEL_ID  # one Qwen3.8 pin serves every workload
+QWEN_MODEL_REVISION = STORY_MODEL_REVISION
 MODEL_ID = QWEN_MODEL_ID
 MODEL_REVISION = QWEN_MODEL_REVISION
 QWEN_TEXT_MODEL_ID = QWEN_MODEL_ID
 QWEN_TEXT_MODEL_REVISION = QWEN_MODEL_REVISION
-STORY_MODEL_ID = QWEN_MODEL_ID
-STORY_MODEL_REVISION = QWEN_MODEL_REVISION
 MAX_INPUT_BYTES = 48 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_IMAGE_PIXELS = 2_000_000
@@ -1338,8 +1340,11 @@ class ModalStoryFunctionClient:
                 staging_issue is not None and not isinstance(staging_issue, str)
             ):
                 raise ModalFunctionExecutionFailed("STORY_OUTPUT_INVALID")
+            checker = output.get("safety_checker_version")
             result = {
                 **result,
+                # G2: the worker's claim of which safety question judged this story.
+                "_safety_checker": checker if isinstance(checker, str) else None,
                 "_staging": staging,
                 "_staging_issue": staging_issue
                 if staging is not None or staging_issue is not None

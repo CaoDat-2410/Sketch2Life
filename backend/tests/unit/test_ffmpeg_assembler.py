@@ -19,6 +19,7 @@ from sketch2life.application.video_pipeline.ports import (
 from sketch2life.application.video_pipeline.story_timeline import parse_timeline
 from sketch2life.application.video_pipeline.timeline_planner import assign_timing
 from sketch2life.application.video_pipeline.video_plan import apply_stretches, build_video_plan
+from sketch2life.domain.drawn_text_check import ExpectedDrawnText
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
 from sketch2life.infrastructure.story_video.typography import story_font
 
@@ -168,6 +169,31 @@ def _labelled(labels: dict[int, str], font: Path) -> tuple[list[str], dict[str, 
     )
     scenes = sorted((c for c in runner.commands if "-vf" in c), key=lambda c: c[-1])
     return [c[c.index("-vf") + 1] for c in scenes], written
+
+
+def test_overlay_records_the_drawn_caption_and_only_the_selected_part() -> None:
+    plan = _plan()
+    runner = _Runner()
+    assembler = FfmpegAssembler(runner=runner)
+    job = replace(
+        _job(plan),
+        part_labels={1: "tai nhỏ", 2: "sừng", 3: "váy"},
+        expected_drawn_text=ExpectedDrawnText(
+            "Rùa con bò đi.", {1: ("tai nhỏ",), 2: ("sừng",), 3: ("váy",)},
+            None, (), "", {"tai"}, {1: "Có tai nhỏ.", 2: "Có sừng.", 3: "Có váy."},
+        ),
+    )
+    assembled = assembler.assemble_recorded(job)
+    assert assembled.dropped_labels == 2
+    part, caption = assembled.drawn_text
+    assert (part.kind, part.text, part.scene) == ("part", "tai", 1)
+    assert 400 <= part.start_ms < part.end_ms <= 4450
+    assert (caption.kind, caption.text, caption.scene) == ("caption", "Rùa con bò đi.", 1)
+    assert (caption.start_ms, caption.end_ms) == (0, 1000)
+    for record in (part, caption):
+        left, top, right, bottom = record.box
+        assert 0 <= left < right <= 1280 and 0 <= top < bottom <= 720
+    assert sum("drawtext=" in arg for command in runner.commands for arg in command) == 1
 
 
 def test_a_part_name_is_written_over_the_start_of_its_scene(tmp_path: Path) -> None:

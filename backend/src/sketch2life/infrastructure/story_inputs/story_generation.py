@@ -54,14 +54,15 @@ from sketch2life.application.services.story_output import (
     StoryOutputInvalid,
     complete_generated_story,
 )
+from sketch2life.infrastructure.ai.story_model_identity import (
+    STORY_MODEL_ID,
+    STORY_MODEL_REVISION,
+)
 from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
     job_side_repository,
 )
-from sketch2life.infrastructure.ai.modal_function_client import (
-    STORY_MODEL_ID,
-    STORY_MODEL_REVISION,
-)
+from sketch2life.infrastructure.story_inputs.step_timing import StepTiming
 
 _LOGGER = logging.getLogger("sketch2life.api")
 
@@ -158,7 +159,8 @@ class ParentStoryRewriteRunner:
             if enriched.sources:
                 added["fact_sources"] = enriched.sources
         try:
-            result = self._generator.generate(reservation.worker_input)
+            with StepTiming("story_generation", reservation.run_id):
+                result = self._generator.generate(reservation.worker_input)
         except StoryGenerationFailure as failure:
             self._fail(
                 repository,
@@ -188,6 +190,12 @@ class ParentStoryRewriteRunner:
                 staging=result.staging,
                 staging_issue=result.staging_issue,
                 **added,
+                completeness_rules=(
+                    reservation.worker_input.get("story_validator_version")
+                    if reservation.worker_input.get("schema_version")
+                    == "sketch2life.story-generation-input.v4"
+                    else None
+                ),
             )
         except StoryOutputInvalid as invalid:
             # The failure is already recorded by the service.

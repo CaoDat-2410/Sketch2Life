@@ -54,7 +54,7 @@ def test_each_family_needs_its_moving_concept_and_what_stays_still() -> None:
     assert needed_concepts("wings") == ("wing", "body")
     assert needed_concepts("swim") == ("tail", "fin", "body")
     assert set(PART_CONCEPTS) == {
-        "leg", "wheel", "wing", "tail", "fin", "antenna", "head", "body"
+        "leg", "wheel", "wing", "tail", "fin", "antenna", "head", "body", "beak", "arm"
     }
 
 
@@ -80,7 +80,8 @@ def test_a_drawing_has_the_pieces_of_each_concept_apart() -> None:
     for part in drawing.parts:
         counts[part.concept] += 1
     assert counts == {
-        "leg": 4, "wheel": 0, "wing": 0, "tail": 1, "fin": 0, "antenna": 0, "head": 1, "body": 1
+        "leg": 4, "wheel": 0, "wing": 0, "tail": 1, "fin": 0, "antenna": 0, "head": 1, "body": 1,
+        "beak": 0, "arm": 0,
     }
 
 

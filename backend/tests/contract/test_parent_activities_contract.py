@@ -57,6 +57,16 @@ REF = {
     "content_sha256": HASH,
     "activity_index": 0,
 }
+PROVENANCE_FIELDS = (
+    "source_lesson_id",
+    "source_lesson_version_id",
+    "source_content_sha256",
+    "source_activity_index",
+    "match_reason",
+    "suggestion_set_id",
+    "suggestion_set_revision",
+    "suggestion_activity_index",
+)
 ACTIVITY = {
     "activity_ref": REF,
     "title": "Tim la cay",
@@ -284,9 +294,13 @@ def test_the_published_contract_has_the_shapes_and_no_storage_words(client: Test
     schemas = spec["components"]["schemas"]
     assert set(schemas["ParentActivityListV1"]["properties"]) == {"request_id", "items", "basis"}
     assert schemas["ParentActivityListV1"]["properties"]["items"]["maxItems"] == 12
+    # Either the catalog reference or the index inside a stored suggestion set (ids and numbers).
     assert set(schemas["ParentActivitySelectionRequestV1"]["properties"]) == {
         "expected_revision",
         "activity",
+        "suggestion_set_id",
+        "expected_understanding_revision",
+        "activity_index",
     }
     assert schemas["ParentActivitySelectionRequestV1"]["additionalProperties"] is False
     assert set(schemas["ParentActivityRefV1"]["properties"]) == set(REF)
@@ -316,7 +330,8 @@ def test_the_list_is_the_bounded_recommendation_with_its_basis(client: TestClien
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"request_id", "items", "basis"}
-    assert body["items"] == [ACTIVITY]
+    # A catalog item carries no suggestion-set provenance: those fields are published as null.
+    assert body["items"] == [{**ACTIVITY, **dict.fromkeys(PROVENANCE_FIELDS)}]
     assert body["basis"] == {"age_band": "36-71", "pinned_lesson": False, "no_candidate": False}
     assert _Service.calls == [("list", {"principal": PRINCIPAL, "run_id": RUN_ID})]
     assert "X-Request-ID" in response.headers

@@ -19,6 +19,7 @@ import { Icon } from "../components/Icon";
 import { FormActionBar } from "../components/FormActionBar";
 import { PageHeading } from "../../../shared/components/FeatureAvailability";
 import { Button, ConfirmDialog, FormField, Select, StatusBadge, Tabs, type TabItem } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { useUnsavedDraftGuard } from "../../../shared/hooks/useUnsavedDraftGuard";
 import { commandSignature, isStaleRevision, keyForCommand } from "../services/commandKeys";
 import { teacherStatusMeta } from "../services/teacherStatus";
@@ -63,6 +64,7 @@ function withoutArchivedLessons(items: LessonSummary[], hiddenIds: ReadonlySet<s
 }
 
 export function TeacherApiLessonPage() {
+  const touchedFields = useTouchedFields();
   const navigate = useNavigate();
   const { showToast } = usePortalSession();
   const [items, setItems] = useState<LessonSummary[]>([]);
@@ -182,6 +184,7 @@ export function TeacherApiLessonPage() {
     }
     setDetail(null);
     setContent(blankContent());
+    touchedFields.reset();
     setActivityDetailsOverrides({});
     setDetailError(null);
     setStaleRevision(false);
@@ -225,6 +228,9 @@ export function TeacherApiLessonPage() {
     }
   };
 
+  const resetTouched = touchedFields.reset;
+  useEffect(() => { resetTouched(); }, [selectedId, resetTouched]);
+
   const updateContent = (change: Partial<LessonContent>) => {
     if (selectedId) {
       setContent((current) => ({ ...current, ...change }));
@@ -242,6 +248,7 @@ export function TeacherApiLessonPage() {
     setSelectedId(null);
     setDetail(null);
     setContent(blankContent());
+    touchedFields.reset();
     setActivityDetailsOverrides({});
     setDetailError(null);
     setStaleRevision(false);
@@ -629,11 +636,11 @@ export function TeacherApiLessonPage() {
                       <p>Tên giáo án, chủ đề, nhóm tuổi, đối tượng trẻ sẽ vẽ và mục tiêu học tập.</p>
                     </div>
                     <div className="cozy-form-grid">
-                      <FormField className="cozy-span-3" label="Tiêu đề" htmlFor="lesson-title" required>
-                        <input id="lesson-title" className="cozy-input" maxLength={160} required value={content.title} onChange={(event) => updateContent({ title: event.target.value })} />
+                      <FormField error={touchedFields.errorFor("title", !content.title.trim(), "Nhập tiêu đề.")} className="cozy-span-3" label="Tiêu đề" htmlFor="lesson-title" required>
+                        <input onBlur={() => touchedFields.touch("title")} id="lesson-title" className="cozy-input" maxLength={160} required value={content.title} onChange={(event) => updateContent({ title: event.target.value })} />
                       </FormField>
-                      <FormField className="cozy-span-3" label="Chủ đề" htmlFor="lesson-topic" required>
-                        <input id="lesson-topic" className="cozy-input" maxLength={120} required value={content.topic} onChange={(event) => updateContent({ topic: event.target.value })} />
+                      <FormField error={touchedFields.errorFor("topic", !content.topic.trim(), "Nhập chủ đề.")} className="cozy-span-3" label="Chủ đề" htmlFor="lesson-topic" required>
+                        <input onBlur={() => touchedFields.touch("topic")} id="lesson-topic" className="cozy-input" maxLength={120} required value={content.topic} onChange={(event) => updateContent({ topic: event.target.value })} />
                       </FormField>
                       <FormField className="cozy-span-3" label="Nhóm tuổi" htmlFor="lesson-age-band" required>
                         <Select
@@ -653,11 +660,11 @@ export function TeacherApiLessonPage() {
                       {detail && !isTeacherAgeBand(content.target_age_band_ref, content.target_age_band_version) && (
                         <p id="lesson-age-band-hint" className="cozy-form-hint cozy-span-6">Nhóm tuổi cũ không còn được dùng, hãy chọn lại.</p>
                       )}
-                      <FormField className="cozy-span-3" label="Đối tượng cần vẽ" htmlFor="lesson-drawing-subject" required>
-                        <input id="lesson-drawing-subject" className="cozy-input" maxLength={160} required value={content.drawing_subject} onChange={(event) => updateContent({ drawing_subject: event.target.value })} />
+                      <FormField error={touchedFields.errorFor("subject", !content.drawing_subject.trim(), "Nhập đối tượng cần vẽ.")} className="cozy-span-3" label="Đối tượng cần vẽ" htmlFor="lesson-drawing-subject" required>
+                        <input onBlur={() => touchedFields.touch("subject")} id="lesson-drawing-subject" className="cozy-input" maxLength={160} required value={content.drawing_subject} onChange={(event) => updateContent({ drawing_subject: event.target.value })} />
                       </FormField>
-                      <FormField className="cozy-span-6" label="Mục tiêu học tập" htmlFor="lesson-objectives" required help="Mỗi dòng một mục tiêu. Tối đa 12 mục, mỗi mục tối đa 1.000 ký tự.">
-                        <AutoGrowTextarea id="lesson-objectives" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={12000} value={content.objectives.join("\n")} onValueChange={(next) => updateContent({ objectives: next.split("\n") })} />
+                      <FormField error={touchedFields.errorFor("objectives", !content.objectives.join("").trim(), "Nhập ít nhất một mục tiêu.")} className="cozy-span-6" label="Mục tiêu học tập" htmlFor="lesson-objectives" required help="Mỗi dòng một mục tiêu. Tối đa 12 mục, mỗi mục tối đa 1.000 ký tự.">
+                        <AutoGrowTextarea onBlur={() => touchedFields.touch("objectives")} id="lesson-objectives"className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={12000} value={content.objectives.join("\n")} onValueChange={(next) => updateContent({ objectives: next.split("\n") })} />
                       </FormField>
                     </div>
                   </section>
@@ -670,11 +677,11 @@ export function TeacherApiLessonPage() {
                       <p>Các bước trẻ thực hiện nét vẽ, ghi chú kiến thức và định hướng lời kể.</p>
                     </div>
                     <div className="cozy-form-grid">
-                      <FormField className="cozy-span-6" label="Các bước hướng dẫn vẽ" htmlFor="lesson-drawing-steps" required>
-                        <AutoGrowTextarea id="lesson-drawing-steps" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={4000} required value={content.drawing_steps_text} onValueChange={(next) => updateContent({ drawing_steps_text: next })} />
+                      <FormField error={touchedFields.errorFor("steps", !content.drawing_steps_text.trim(), "Nhập các bước hướng dẫn vẽ.")} className="cozy-span-6" label="Các bước hướng dẫn vẽ" htmlFor="lesson-drawing-steps" required>
+                        <AutoGrowTextarea onBlur={() => touchedFields.touch("steps")} id="lesson-drawing-steps" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={4000} required value={content.drawing_steps_text} onValueChange={(next) => updateContent({ drawing_steps_text: next })} />
                       </FormField>
-                      <FormField className="cozy-span-3" label="Ghi chú kiến thức" htmlFor="lesson-learning-notes" required>
-                        <AutoGrowTextarea id="lesson-learning-notes" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={content.subject_learning_notes} onValueChange={(next) => updateContent({ subject_learning_notes: next })} />
+                      <FormField error={touchedFields.errorFor("notes", !content.subject_learning_notes.trim(), "Nhập ghi chú kiến thức.")} className="cozy-span-3" label="Ghi chú kiến thức" htmlFor="lesson-learning-notes" required>
+                        <AutoGrowTextarea onBlur={() => touchedFields.touch("notes")} id="lesson-learning-notes" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={content.subject_learning_notes} onValueChange={(next) => updateContent({ subject_learning_notes: next })} />
                       </FormField>
                       <FormField className="cozy-span-3" label="Định hướng kịch bản" htmlFor="lesson-script-direction" labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
                         <AutoGrowTextarea id="lesson-script-direction" className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={2000} value={content.script_direction ?? ""} onValueChange={(next) => updateContent({ script_direction: next || null })} />
@@ -726,19 +733,19 @@ export function TeacherApiLessonPage() {
                                 </Button>
                               )}
                             </div>
-                            <FormField className="cozy-span-4" label="Tên hoạt động" htmlFor={`lesson-activity-title-${index}`} required>
-                              <input id={`lesson-activity-title-${index}`} className="cozy-input" maxLength={160} required value={activity.title} onChange={(event) => updateActivity(index, { title: event.target.value })} />
+                            <FormField error={touchedFields.errorFor(`activity-title-${index}`, !activity.title.trim(), "Nhập tên hoạt động.")} className="cozy-span-4" label="Tên hoạt động" htmlFor={`lesson-activity-title-${index}`} required>
+                              <input onBlur={() => touchedFields.touch(`activity-title-${index}`)} id={`lesson-activity-title-${index}`} className="cozy-input" maxLength={160} required value={activity.title} onChange={(event) => updateActivity(index, { title: event.target.value })} />
                             </FormField>
                             <FormField className="cozy-span-2" label="Loại hoạt động" htmlFor={`lesson-activity-kind-${index}`} required>
                               <Select id={`lesson-activity-kind-${index}`} aria-label="Loại hoạt động" value={activity.activity_kind} onChange={(event) => updateActivity(index, { activity_kind: event.target.value as LessonActivity["activity_kind"] })}>
                                 <option value="outdoor">Ngoài trời</option><option value="indoor">Trong lớp</option><option value="mixed">Kết hợp</option>
                               </Select>
                             </FormField>
-                            <FormField className="cozy-span-3" label="Mục tiêu" htmlFor={`lesson-activity-objective-${index}`} required>
-                              <AutoGrowTextarea id={`lesson-activity-objective-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={1000} required value={activity.objective} onValueChange={(next) => updateActivity(index, { objective: next })} />
+                            <FormField error={touchedFields.errorFor(`activity-objective-${index}`, !activity.objective.trim(), "Nhập mục tiêu.")} className="cozy-span-3" label="Mục tiêu" htmlFor={`lesson-activity-objective-${index}`} required>
+                              <AutoGrowTextarea onBlur={() => touchedFields.touch(`activity-objective-${index}`)} id={`lesson-activity-objective-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={1000} required value={activity.objective} onValueChange={(next) => updateActivity(index, { objective: next })} />
                             </FormField>
-                            <FormField className="cozy-span-3" label="Hướng dẫn" htmlFor={`lesson-activity-instructions-${index}`} required>
-                              <AutoGrowTextarea id={`lesson-activity-instructions-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={activity.instructions_text} onValueChange={(next) => updateActivity(index, { instructions_text: next })} />
+                            <FormField error={touchedFields.errorFor(`activity-instructions-${index}`, !activity.instructions_text.trim(), "Nhập hướng dẫn.")} className="cozy-span-3" label="Hướng dẫn" htmlFor={`lesson-activity-instructions-${index}`} required>
+                              <AutoGrowTextarea onBlur={() => touchedFields.touch(`activity-instructions-${index}`)} id={`lesson-activity-instructions-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={5000} required value={activity.instructions_text} onValueChange={(next) => updateActivity(index, { instructions_text: next })} />
                             </FormField>
                             <FormField className="cozy-span-6" label="An toàn" htmlFor={`lesson-activity-safety-${index}`} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
                               <AutoGrowTextarea id={`lesson-activity-safety-${index}`} className="cozy-textarea" rows={3} style={{ minHeight: 96 }} maxLength={3000} value={activity.safety_notes} onValueChange={(next) => updateActivity(index, { safety_notes: next })} />

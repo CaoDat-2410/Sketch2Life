@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageChops, ImageDraw
 
+from sketch2life.domain.drawn_text_check import ExpectedDrawnText
 from sketch2life.domain.layer_scene import EFFECTS, MOTIONS, Event, LayerScene
 from sketch2life.infrastructure.story_video.layers.art import cut_subject, paper_mask
 from sketch2life.infrastructure.story_video.layers.encoder import encode_mp4
@@ -51,6 +52,39 @@ def _event(template: str, start: int = 0, end: int = 3_000, **values) -> Event:
 
 def _renderer(**changes) -> LayerRenderer:
     return LayerRenderer(_art(), **{"size": (640, 360), "fps": 12, **changes})
+
+
+@pytest.mark.parametrize(("text", "spoken", "selected"), [
+    ("váy", "Có váy.", None),
+    ("sừng", "Có sừng.", None),
+    ("vây ngực", "Có vây ngực.", None),
+    ("chântrước", "Có chântrước.", None),
+    ("chân ngắn", "Có chân ngắn.", "chân"),
+])
+def test_part_overlay_uses_the_selector_before_drawing(text, spoken, selected, monkeypatch) -> None:
+    renderer = _renderer()
+    renderer.text_scene = 1
+    renderer.expected_drawn_text = ExpectedDrawnText(
+        "", {1: [text]}, None, (), "", {"chân", "vây"}, {1: spoken},
+    )
+    original = ImageDraw.ImageDraw.text
+    drawn = []
+
+    def draw_text(draw, point, value, *args, **kwargs):
+        drawn.append(value)
+        return original(draw, point, value, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", draw_text)
+    next(renderer.frames(_scene(_event("part", label=text))))
+
+    assert drawn == ([] if selected is None else [selected])
+    assert [record.text for record in renderer.report.drawn_text] == drawn
+    assert len(renderer.report.dropped_labels) == int(selected is None)
+    if selected is not None:
+        record, = renderer.report.drawn_text
+        assert (record.kind, record.scene) == ("part", 1)
+        assert (record.start_ms, record.end_ms) == (0, 1000 / 12)
+        assert record.box[0] < record.box[2] and record.box[1] < record.box[3]
 
 
 def test_the_paper_is_cut_away_and_closed_outlines_keep_their_inside() -> None:

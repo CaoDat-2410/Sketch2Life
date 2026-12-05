@@ -70,7 +70,7 @@ def test_harmless_text_reaches_an_isolated_classifier(text):
 
     assert hard_rule_categories(text) == ()
     verdict = assess_story([text], model)
-    assert (verdict.verdict, verdict.checker_version) == ("PASS", "story_safety_v1")
+    assert (verdict.verdict, verdict.checker_version) == ("PASS", "story_safety_v2")
 
 
 @pytest.mark.parametrize(
@@ -156,9 +156,10 @@ def test_unsafe_story_tries_fallback_and_checks_it_independently(initial):
             raise learning_story.LearningStoryError(initial)
         return candidate("Bé thấy bóng.")
 
-    def model(_, prompt, _schema, _length):
-        verdict = "PASS" if prompt == "Bé nhìn mây." else initial
-        return json.dumps({"verdict": verdict, "categories": ["C3"] if verdict == "UNSAFE" else []})
+    def model(_, prompt, schema, _length):
+        verdict = "PASS" if prompt == "1| Bé nhìn mây." else initial
+        answer = "C3" if verdict == "UNSAFE" else verdict
+        return json.dumps({"lines": [answer] * schema["properties"]["lines"]["minItems"]})
 
     assert check_story_with_fallback(write, lambda: candidate("Bé nhìn mây."), model) == candidate("Bé nhìn mây.")
 
@@ -167,8 +168,8 @@ def test_fallback_with_unknown_verdict_is_rejected():
     import learning_story
     from story_writer.safety import check_story_with_fallback
 
-    def unknown(*_):
-        return '{"verdict":"UNKNOWN","categories":[]}'
+    def unknown(_system, _prompt, schema, _limit):
+        return json.dumps({"lines": ["UNKNOWN"] * schema["properties"]["lines"]["minItems"]})
 
     def candidate():
         return {"scenes": [{"narration": "Bé nhìn mây."}]}, {}
@@ -194,8 +195,87 @@ def test_every_displayed_story_string_is_checked(where):
     }[where]()
     clean = ({"scenes": [{"narration": "Mèo ngủ."}]}, {})
 
-    result = check_story_with_fallback(
-        lambda: (story, learning), lambda: clean, lambda *_: '{"verdict":"PASS","categories":[]}'
-    )
+    def agree(_system, _prompt, schema, _limit):
+        return json.dumps({"lines": ["PASS"] * schema["properties"]["lines"]["minItems"]})
+
+    result = check_story_with_fallback(lambda: (story, learning), lambda: clean, agree)
 
     assert result == clean
+
+
+@pytest.mark.parametrize(
+    ("reply", "verdict", "categories"),
+    [
+        ('{"lines":["PASS","PASS"]}', "PASS", ()),
+        ('{"lines":["PASS","C9"]}', "UNSAFE", ("C9",)),
+        ('{"lines":["UNKNOWN","C4"]}', "UNSAFE", ("C4",)),
+        ('{"lines":["PASS","UNKNOWN"]}', "UNKNOWN", ()),
+        ('{"lines":["PASS"]}', "UNKNOWN", ()),
+        ('{"lines":["PASS","PASS","PASS"]}', "UNKNOWN", ()),
+        ('{"lines":["PASS","pass"]}', "UNKNOWN", ()),
+        ('{"lines":["PASS","PASS"],"extra":1}', "UNKNOWN", ()),
+        ("{broken", "UNKNOWN", ()),
+    ],
+)
+def test_per_line_answers_decide_the_story(reply, verdict, categories):
+    from story_writer.safety import assess_lines
+
+    def model(system, prompt, schema, limit):
+        assert "Judge every line on its own" in system
+        assert prompt == "1| Bé nhìn mây.\n2| Mèo ngủ."
+        assert schema["properties"]["lines"]["minItems"] == schema["properties"]["lines"]["maxItems"] == 2
+        assert limit == 32
+        return reply
+
+    result = assess_lines(["Bé nhìn\nmây.", "Mèo ngủ."], model)
+    assert (result.verdict, result.categories) == (verdict, categories)
+
+
+def test_per_line_check_keeps_the_hard_rules_and_refuses_empty_text():
+    from story_writer.safety import assess_lines
+
+    def unexpected_call(*_):
+        pytest.fail("no model call expected")
+
+    assert assess_lines(["Bé ngủ.", "Gọi 0912 345 678"], unexpected_call).verdict == "UNSAFE"
+    assert assess_lines(["  "], unexpected_call).verdict == "UNKNOWN"
+
+
+@pytest.mark.parametrize("line", [
+    "The dog runs to the park.",
+    "Chó chạy. The dog bites the child.",
+    "He has a big gun.",
+    "Le chien court dans le jardin.",
+    "собака бежит",
+    "小狗跑",
+])
+def test_a_line_that_is_not_vietnamese_is_unknown_without_asking_the_model(line):
+    from story_writer.safety import assess_lines
+
+    def unexpected_call(*_):
+        pytest.fail("no model call expected")
+
+    assert assess_lines(["Bé ngủ.", line], unexpected_call).verdict == "UNKNOWN"
+
+
+@pytest.mark.parametrize("line", [
+    "bé ngủ ngon",
+    "con meo di ngu som",
+    "me da mua cho be qua bong do, be vui lam",
+    "Mèo ăn cá.",
+    "Chuyến đi của Anna",
+    "Luna nhìn robot nhỏ.",
+    "Chiếc ô tô nghiêng mình, quyển sách khuỷu tay.",
+    "tai",
+])
+def test_vietnamese_text_with_or_without_accents_is_read_as_vietnamese(line):
+    from story_writer.safety import vietnamese_line
+
+    assert vietnamese_line(line)
+
+
+def test_the_worker_asks_both_safety_questions_without_sampling():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "language_audio_app.py").read_text(encoding="utf-8")
+    assert 'set(schema["properties"]) in ({"verdict", "categories"}, {"lines"})' in source

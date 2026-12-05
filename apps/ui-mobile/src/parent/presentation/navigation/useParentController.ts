@@ -41,11 +41,14 @@ import type {
   ParentStoryRunV1,
   ParentUser,
   ParentVideoReasonCodeV1,
+  ParentVideoUnsuitableReasonCodeV1,
   StoryDraft,
 } from '../../domain/types';
 import { requireLiveStoryRun } from '../../application/storyRunResult';
 import {
   BACKGROUND_RUN_STATES,
+  VIDEO_REASON_CODES,
+  VIDEO_REQUEST_REASON_CODES,
   classifyDrawingProgress,
   rewriteRangeForRun,
   classifyRewriteProgress,
@@ -209,7 +212,7 @@ export function useParentController(application: ParentApplicationModule) {
   const [transcriptWaiting, setTranscriptWaiting] = useState(false);
   const [retakeAvailable, setRetakeAvailable] = useState(false);
   const [playback, setPlayback] = useState<ParentPlaybackSourceV1 | null>(null);
-  const [videoReason, setVideoReason] = useState<ParentVideoReasonCodeV1 | null>(null);
+  const [videoReason, setVideoReason] = useState<ParentVideoReasonCodeV1 | ParentVideoUnsuitableReasonCodeV1 | null>(null);
   const [markingUnsuitable, setMarkingUnsuitable] = useState(false);
   const [spentStoryRevisionNo, setSpentStoryRevisionNo] = useState<number | null>(null);
   const [confirmedStoryRevisionNo, setConfirmedStoryRevisionNo] = useState<number | null>(null);
@@ -2471,8 +2474,8 @@ export function useParentController(application: ParentApplicationModule) {
     const sessionKnowledge = { spentRevisionNo: spentStoryRevisionNo, confirmedRevisionNo: confirmedStoryRevisionNo };
     const panel = readVideoPanel(run, sessionKnowledge);
     if (!panel.canRequest) return;
-    if (panel.requiresReason && videoReason === null) return;
-    const reason = panel.requiresReason ? videoReason : null;
+    if (panel.requiresReason && (videoReason === null || !VIDEO_REQUEST_REASON_CODES.includes(videoReason as ParentVideoReasonCodeV1))) return;
+    const reason = panel.requiresReason ? videoReason as ParentVideoReasonCodeV1 : null;
     const busyToken = beginBusy('video-request');
     setVideoQuotaExceeded(false);
     setError('');
@@ -2595,25 +2598,50 @@ export function useParentController(application: ParentApplicationModule) {
 
   async function markVideoUnsuitable(): Promise<void> {
     const run = contextRun;
-    if (busy || !run || videoReason === null) return;
+    if (busy || !run || videoReason === null || !VIDEO_REASON_CODES.includes(videoReason as ParentVideoUnsuitableReasonCodeV1)) return;
+    const reason = videoReason as ParentVideoUnsuitableReasonCodeV1;
     setBusy('video-unsuitable');
     setError('');
     try {
       const latest = await readLiveRun(run.run_id);
       adoptPolledRun(latest);
-      const signature = JSON.stringify([latest.run_id, latest.run_revision, latest.video?.current_generation_id ?? null, videoReason]);
+      if (!readVideoPanel(latest).canMarkUnsuitable) {
+        setPlayback(null);
+        setMarkingUnsuitable(false);
+        setVideoReason(null);
+        videoUnsuitableAction.current = null;
+        return;
+      }
+      const signature = JSON.stringify([latest.run_id, latest.run_revision, latest.video?.current_generation_id ?? null, reason]);
       const key = retainedActionIdentity(videoUnsuitableAction, signature);
-      const envelope = await timeRequest('video-unsuitable', () => application.learning.markVideoUnsuitableV1(latest, videoReason, key));
+      const envelope = await timeRequest('video-unsuitable', () => application.learning.markVideoUnsuitableV1(latest, reason, key));
       videoUnsuitableAction.current = null;
       const updated = envelope.story_run;
       adoptPolledRun(updated);
       adoptServerStory(updated);
       setPlayback(null);
       setMarkingUnsuitable(false);
+      setVideoReason(null);
       setSpentStoryRevisionNo(updated.story_revision_no);
       if (updated.run_state === 'SCRIPT_REVIEW' && updated.story_revision_id) setStep('story');
-      // The reason stays selected: the next request asks for one again (T-1b P3-3).
     } catch (cause) {
+      if (cause instanceof ParentApplicationError && cause.status === 409 && cause.code === 'STALE_REVISION') {
+        videoUnsuitableAction.current = null;
+        try {
+          const latest = await readLiveRun(run.run_id);
+          adoptPolledRun(latest);
+          // The form stays while the reloaded run can still be marked; the adult decides again.
+          if (!readVideoPanel(latest).canMarkUnsuitable) {
+            setPlayback(null);
+            setMarkingUnsuitable(false);
+            setVideoReason(null);
+            adoptServerStory(latest);
+            if (latest.run_state === 'SCRIPT_REVIEW' && latest.story_revision_id) setStep('story');
+          }
+        } catch {
+          // Keep the conflict message and allow a later refresh.
+        }
+      }
       if (cause instanceof ParentApplicationError && cause.status !== undefined && cause.status >= 400 && cause.status < 500
         && cause.code !== 'RATE_LIMITED' && cause.code !== 'REQUEST_TIMEOUT') {
         videoUnsuitableAction.current = null;

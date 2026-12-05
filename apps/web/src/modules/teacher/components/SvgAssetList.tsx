@@ -5,6 +5,7 @@ import {
 } from "../../../shared/api/teacherSvgCatalogApi";
 import { SvgThumbnail } from "../../../shared/components/SvgDrawing";
 import { Button, DataTable, EmptyState, FormField, StatusBadge, type DataTableColumn } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { FormActionBar } from "./FormActionBar";
 import { teacherStatusMeta } from "../services/teacherStatus";
 
@@ -90,6 +91,7 @@ export interface SvgAssetListProps {
 }
 
 export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating = false, loading = false, filtered = false, pagination }: SvgAssetListProps) {
+  const touchedFields = useTouchedFields();
   const [form, setForm] = useState<AssetForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -139,7 +141,7 @@ export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating =
     setError(null);
     try {
       await onCreate({ contract: "SvgCatalogAssetCreateRequestV1", ...normalized });
-      setForm(emptyForm);
+      setForm(emptyForm); touchedFields.reset();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Không thể tạo SVG lúc này.");
     } finally {
@@ -206,18 +208,18 @@ export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating =
             </div>
             <div className="cozy-form-grid">
               <div className="cozy-span-3">
-                <FormField label="Tên tiếng Việt" htmlFor="svg-asset-title" required>
-                  <input id="svg-asset-title" className="cozy-input" required maxLength={300} value={form.title_vi} onChange={(event) => update("title_vi", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("title_vi", !form.title_vi.trim(), "Nhập tên tiếng Việt.")} label="Tên tiếng Việt" htmlFor="svg-asset-title" required>
+                  <input onBlur={() => touchedFields.touch("title_vi")} id="svg-asset-title" className="cozy-input" required maxLength={300} value={form.title_vi} onChange={(event) => update("title_vi", event.currentTarget.value)} />
                 </FormField>
               </div>
               <div className="cozy-span-3">
-                <FormField label="Mã chủ đề" htmlFor="svg-asset-topic" required help="Chữ thường, số và dấu gạch ngang. Ví dụ: dong-vat">
-                  <input id="svg-asset-topic" className="cozy-input" required maxLength={120} pattern="[a-z0-9\-]+" value={form.topic_key} onChange={(event) => update("topic_key", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("topic_key", !/^[a-z0-9-]+$/.test(form.topic_key.trim()), "Chủ đề dùng chữ thường, số hoặc dấu gạch ngang.")} label="Mã chủ đề" htmlFor="svg-asset-topic" required help="Chữ thường, số và dấu gạch ngang. Ví dụ: dong-vat">
+                  <input onBlur={() => touchedFields.touch("topic_key")} id="svg-asset-topic" className="cozy-input" required maxLength={120} pattern="[a-z0-9\-]+" value={form.topic_key} onChange={(event) => update("topic_key", event.currentTarget.value)} />
                 </FormField>
               </div>
               <div className="cozy-span-6">
-                <FormField label="Mô tả thay thế" htmlFor="svg-asset-alt" required>
-                  <textarea id="svg-asset-alt" className="cozy-textarea" rows={3} required maxLength={500} value={form.alt_text_vi} onChange={(event) => update("alt_text_vi", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("alt_text_vi", !form.alt_text_vi.trim(), "Nhập mô tả thay thế.")} label="Mô tả thay thế" htmlFor="svg-asset-alt" required>
+                  <textarea onBlur={() => touchedFields.touch("alt_text_vi")} id="svg-asset-alt" className="cozy-textarea" rows={3} required maxLength={500} value={form.alt_text_vi} onChange={(event) => update("alt_text_vi", event.currentTarget.value)} />
                 </FormField>
               </div>
             </div>
@@ -229,18 +231,18 @@ export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating =
             </div>
             <div className="cozy-form-grid">
               <div className="cozy-span-6">
-                <FormField label="Liên kết nguồn HTTPS" htmlFor="svg-asset-source-uri" required>
-                  <input id="svg-asset-source-uri" className="cozy-input" required type="url" value={form.source_uri} onChange={(event) => update("source_uri", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("source_uri", !isHttpsUrl(form.source_uri), "Nhập liên kết HTTPS hợp lệ.")} label="Liên kết nguồn HTTPS" htmlFor="svg-asset-source-uri" required>
+                  <input onBlur={() => touchedFields.touch("source_uri")} id="svg-asset-source-uri" className="cozy-input" required type="url" value={form.source_uri} onChange={(event) => update("source_uri", event.currentTarget.value)} />
                 </FormField>
               </div>
               <div className="cozy-span-3">
-                <FormField label="Mã giấy phép" htmlFor="svg-asset-license-id" required>
-                  <input id="svg-asset-license-id" className="cozy-input" required maxLength={120} value={form.license_id} onChange={(event) => update("license_id", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("license_id", !form.license_id.trim(), "Nhập mã giấy phép.")} label="Mã giấy phép" htmlFor="svg-asset-license-id" required>
+                  <input onBlur={() => touchedFields.touch("license_id")} id="svg-asset-license-id" className="cozy-input" required maxLength={120} value={form.license_id} onChange={(event) => update("license_id", event.currentTarget.value)} />
                 </FormField>
               </div>
               <div className="cozy-span-3">
-                <FormField label="Liên kết giấy phép HTTPS" htmlFor="svg-asset-license-uri" required>
-                  <input id="svg-asset-license-uri" className="cozy-input" required type="url" value={form.license_uri} onChange={(event) => update("license_uri", event.currentTarget.value)} />
+                <FormField error={touchedFields.errorFor("license_uri", !isHttpsUrl(form.license_uri), "Nhập liên kết HTTPS hợp lệ.")} label="Liên kết giấy phép HTTPS" htmlFor="svg-asset-license-uri" required>
+                  <input onBlur={() => touchedFields.touch("license_uri")} id="svg-asset-license-uri" className="cozy-input" required type="url" value={form.license_uri} onChange={(event) => update("license_uri", event.currentTarget.value)} />
                 </FormField>
               </div>
             </div>
@@ -260,8 +262,8 @@ export function SvgAssetList({ assets, onSelect, onCreate, loadAsset, creating =
                 </label>
               </div>
               <div className="cozy-span-6">
-                <FormField label="Hoặc dán SVG nguồn (tối đa 1.000.000 ký tự)" htmlFor="svg-asset-source-svg" required>
-                  <textarea
+                <FormField error={touchedFields.errorFor("source_svg", !form.source_svg.trim(), "Chọn tệp hoặc dán SVG nguồn.")} label="Hoặc dán SVG nguồn (tối đa 1.000.000 ký tự)" htmlFor="svg-asset-source-svg" required>
+                  <textarea onBlur={() => touchedFields.touch("source_svg")}
                     id="svg-asset-source-svg"
                     className="cozy-textarea"
                     rows={4}

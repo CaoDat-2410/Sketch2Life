@@ -102,6 +102,10 @@ STATUS_DEFAULT_CODES: Mapping[int, str] = {
 
 MESSAGES: Mapping[str, str] = {
     "PARENT_NOT_FOUND": "Không tìm thấy tài khoản phụ huynh.",
+    "SCHOOL_MANAGER_ALREADY_ASSIGNED": (
+        "Trường này đã có quản lý được phân công. "
+        "Hãy gỡ phân công hiện tại trước khi gán người mới."
+    ),
     "AUTH_REQUIRED": "Vui lòng đăng nhập để tiếp tục.",
     "INVALID_TOKEN": "Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.",
     "TOKEN_EXPIRED": "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",

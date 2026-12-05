@@ -11620,8 +11620,8 @@ _RUN_COMMAND_ERROR_DESCRIPTIONS: Final[dict[str, str]] = {
     "Teacher currently responsible for the run",
     "409": "The run is not at `VIDEO_READY` (`INVALID_STATE_TRANSITION`, also a Teacher whose "
     "class is not active), the run revision or the "
-    "generation is stale (`STALE_REVISION` with `current_version`), or, for `video-unsuitable`, the "
-    "regeneration limit was reached (`VIDEO_REGENERATION_LIMIT_REACHED`; the video stays)",
+    "generation is stale (`STALE_REVISION` with `current_version`); `video-unsuitable` has no "
+    "regeneration cap and hides the video at once",
     "422": "Validation uses the standard error envelope",
     "503": "A required service is unavailable",
     "500": "An unexpected error occurred",
@@ -11655,7 +11655,7 @@ MOUNTED_OPERATIONS[("post", "/v1/story-runs/{run_id}/video-unsuitable")] = {
     "request_inputs": "path `run_id*`: uuid; header `Idempotency-Key*`: string; "
     "application/json (required): ParentVideoUnsuitableRequestV1 "
     "{expected_revision*:integer, generation_id*:uuid, "
-    "reason_code*:QUALITY_LOW|NOT_MATCHING_STORY|CONTENT_CONCERN|OTHER}",
+    "reason_code*:SCARY|WRONG_CONTENT|DOES_NOT_MATCH_DRAWING|LOW_QUALITY|OTHER}",
     "surface": "Parent / StoryRun video (SRS l.1671)",
     "tag": "Parent StoryRuns",
     "handler": "story_run_video.py::mark_parent_video_unsuitable",
@@ -12355,7 +12355,7 @@ SKETCH_DECK_OPERATIONS: Final[dict[tuple[str, str], OperationMetadata]] = {
         "verification": _SKETCH_DECK_VERIFICATION,
     },
     ("get", _SKETCH_DECK_BASE): {
-        "purpose": "Read the latest Sketch Deck revision and its steps, with explicit stale and "
+        "purpose": "Read the newest Sketch Deck revision and its steps, with explicit stale and "
         "presentable flags. Only a READY revision pinned to the current approved plan hash is "
         "presentable.",
         "request_inputs": "path `occurrence_id*`: string",

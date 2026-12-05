@@ -56,6 +56,7 @@ from sketch2life.contracts.schemas.parent_profiles import (
     parent_error_payload,
     parent_field_errors,
 )
+from sketch2life.contracts.schemas.parent_story_runs import ParentStoryErrorEnvelopeV1
 from sketch2life.contracts.schemas.scene_exploration import SourceRegionV1
 from sketch2life.domain.story_run_lite import StoryRunLiteError
 from sketch2life.infrastructure.ai.lightning_activity_ranker import LightningActivityRanker
@@ -1475,6 +1476,15 @@ def create_app(
         schemas = components.setdefault("schemas", {})
         # T-4b2: the Teacher body of POST /v1/story-runs (a valid oneOf, no dangling $ref).
         publish_teacher_story_run_create(schema)
+        if story_demo_enabled and isinstance(schemas, dict):
+            # The demo leaves the Parent StoryRun routes unmounted, but the Parent topic routes
+            # that stay mounted name their error envelope in the route catalog.
+            envelope = ParentStoryErrorEnvelopeV1.model_json_schema(
+                ref_template="#/components/schemas/{model}"
+            )
+            for name, nested in envelope.pop("$defs", {}).items():
+                schemas.setdefault(name, nested)
+            schemas.setdefault("ParentStoryErrorEnvelopeV1", envelope)
         if isinstance(schemas, dict):
             for parent_request_model in (
                 CreateParentContextEntryRequest,

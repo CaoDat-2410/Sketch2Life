@@ -89,7 +89,7 @@ def test_revision_is_a_short_unlabelled_child_of_the_story_lifecycle_revision() 
     assert len(_REVISION) <= 32
     assert constants["down_revision"] == _PARENT
     assert constants["branch_labels"] is None  # the frc08_lifecycle label is inherited
-    assert constants["depends_on"] == ("20261112_parent_audio_transcripts",)
+    assert constants["depends_on"] is None
     graph = _graph()
     assert _PARENT in graph
     children = {rev for rev, downs in graph.items() if _PARENT in downs}

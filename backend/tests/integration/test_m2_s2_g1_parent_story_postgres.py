@@ -1120,6 +1120,7 @@ def test_level_r_late_results_are_refused_after_cancel(gate: _Gate, api: _Api) -
         (
             "INVALID_STATE_TRANSITION",
             lambda repository: repository.complete_story_revision(
+                safety_checker="story_safety_v2",
                 reservation=reservation,
                 principal=principal,
                 story={},

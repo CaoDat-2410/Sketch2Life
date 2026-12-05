@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { BackendApiError } from "../../../../shared/api/backendApi";
 import { copy, deleteErrorCopy, errorCopy } from "../teacherRunCopy";
 import { drawingRefusal, storyRefusal } from "../teacherRunLogic";
@@ -32,6 +32,12 @@ describe("drawing input refusal (safety gate G1)", () => {
   it("explains a picture that is not a drawing", () => {
     expect(failed("DRAWING_NOT_A_DRAWING")).toBe(
       "Ảnh chưa phải là tranh vẽ. Vui lòng chụp lại bức tranh, không chụp người thật." + retry,
+    );
+  });
+
+  it("explains an unknown drawing check and recovery", () => {
+    expect(failed("DRAWING_CHECK_UNKNOWN")).toBe(
+      "Chưa thể kiểm tra bức tranh. Vui lòng tải lại ảnh nếu còn lượt thay tranh." + retry,
     );
   });
 

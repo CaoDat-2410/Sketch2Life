@@ -6,9 +6,12 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from starlette.requests import Request
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import Request
 
+import sketch2life.interfaces.http.app as app_module
+import sketch2life.interfaces.http.be1_runtime as runtime_module
+import sketch2life.interfaces.http.routers.parent_ai as parent_ai
 from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
 from sketch2life.infrastructure.config.settings import (
     CoreDatabaseSettings,
@@ -16,9 +19,6 @@ from sketch2life.infrastructure.config.settings import (
     get_core_database_settings,
     get_settings,
 )
-import sketch2life.interfaces.http.app as app_module
-import sketch2life.interfaces.http.be1_runtime as runtime_module
-import sketch2life.interfaces.http.routers.parent_ai as parent_ai
 
 
 @pytest.mark.parametrize("operation", ("drawing", "story"))
@@ -133,14 +133,15 @@ def test_drawing_scanner_failure_is_logged_without_sensitive_exception_text(
         }
     )
 
-    with caplog.at_level(logging.WARNING, logger=parent_ai.__name__):
-        with pytest.raises(HTTPException) as failed:
-            parent_ai.analyze_drawing(
-                payload=payload,
-                request=request,  # type: ignore[arg-type]
-                principal=object(),  # type: ignore[arg-type]
-                db=object(),  # type: ignore[arg-type]
-            )
+    with caplog.at_level(logging.WARNING, logger=parent_ai.__name__), pytest.raises(
+        HTTPException
+    ) as failed:
+        parent_ai.analyze_drawing(
+            payload=payload,
+            request=request,  # type: ignore[arg-type]
+            principal=object(),  # type: ignore[arg-type]
+            db=object(),  # type: ignore[arg-type]
+        )
 
     assert failed.value.status_code == 503
     assert failed.value.detail == {
@@ -212,7 +213,7 @@ def test_artwork_guard_uses_parent_error_envelope_only_on_its_route(
 
 
 def _run_legacy_route(
-    monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], prior_refusal: str | None = None
 ) -> tuple[Any, list[tuple[str, Any]], dict[str, bytes]]:
     from types import SimpleNamespace
 
@@ -227,6 +228,9 @@ def _run_legacy_route(
 
         def ensure_accepting_artwork(self, **_kwargs: Any) -> None:
             return None
+
+        def drawing_prior_refusal(self, **_kwargs: Any) -> str | None:
+            return prior_refusal
 
         def attach_artwork(self, **_kwargs: Any) -> None:
             return None
@@ -345,3 +349,18 @@ def test_the_legacy_route_never_stores_or_returns_the_picture_text(
         assert "invented title" not in repr(surface)
         assert "is_drawing" not in repr(surface) and "has_text" not in repr(surface)
     assert len(objects) == 2
+
+
+def test_the_legacy_route_refuses_a_prior_drawing_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refused, calls, objects = _run_legacy_route(monkeypatch, {}, "DRAWING_PERSONAL_DATA")
+
+    assert refused.status_code == 422
+    assert refused.detail["code"] == "DRAWING_PERSONAL_DATA"
+    assert [name for name, _ in calls] == ["recoverable"]
+    assert calls[0][1]["error_code"] == "DRAWING_PERSONAL_DATA"
+    evidence = calls[0][1]["g1_evidence"]
+    assert evidence.verdict == "UNSAFE"
+    assert evidence.reason_code == "DRAWING_PERSONAL_DATA"
+    assert objects == {}

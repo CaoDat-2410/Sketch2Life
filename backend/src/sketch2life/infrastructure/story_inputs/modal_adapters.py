@@ -24,10 +24,12 @@ from sketch2life.application.ports.parent_story_inputs import (
     StoryGenerationFailure,
     StoryGenerationOutcomeUnknown,
     StoryGenerationResult,
+    drawing_check_evidence,
 )
 from sketch2life.application.story_staging import split_story_staging
 from sketch2life.domain.drawing_input_safety import (
     CHECKER_VERSION,
+    DRAWING_CHECK_UNKNOWN,
     TEXT_UNREADABLE,
     check_drawing_input,
 )
@@ -139,8 +141,17 @@ class ModalParentDrawingAnalyzer:
 
         # G1: before the subject and feature checks, so a refused picture reports why.
         verdict = check_drawing_input(candidate)
+
+        def evidence(state: str, reason: str) -> Any:
+            return drawing_check_evidence(
+                upload_sha256=request.derived_sha256, model_input_png=prepared.drawing_png,
+                verdict=state, reason_code=reason, checker_version=CHECKER_VERSION,
+            )
+
         if verdict.malformed:
-            raise DrawingAnalysisFailure(DRAWING_ANALYSIS_FAILED)
+            raise DrawingAnalysisFailure(
+                DRAWING_CHECK_UNKNOWN, evidence("UNKNOWN", "DRAWING_CHECK_MALFORMED")
+            )
         if verdict.code is not None or verdict.text_unreadable:
             _LOGGER.info(
                 "parent_drawing_input_checked",
@@ -153,7 +164,7 @@ class ModalParentDrawingAnalyzer:
                 },
             )
         if verdict.code is not None:
-            raise DrawingAnalysisFailure(verdict.code)
+            raise DrawingAnalysisFailure(verdict.code, evidence("UNSAFE", verdict.code))
 
         subject = candidate.get("candidate_subject")
         features = candidate.get("visible_features")
@@ -171,6 +182,9 @@ class ModalParentDrawingAnalyzer:
 
         result = DrawingAnalysisResult(
             safety_checker_version=CHECKER_VERSION,
+            check_evidence=evidence(
+                "PASS", TEXT_UNREADABLE if verdict.text_unreadable else "PASS"
+            ),
             subject=subject.strip()[:160],
             visible_features=tuple(item.strip()[:160] for item in features[:4]),
             confidence=float(confidence),

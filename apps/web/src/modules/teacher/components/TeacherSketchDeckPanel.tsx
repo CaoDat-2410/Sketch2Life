@@ -12,6 +12,7 @@ import {
   type TeacherDrawingStep,
 } from "../../../shared/api/teacherOccurrenceApi";
 import { Button, FormField, Select } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { FormActionBar } from "./FormActionBar";
 import { TeacherDeckPresentation } from "./TeacherDeckPresentation";
 import { parseLessonDrawingStep } from "../services/lessonDrawingSteps";
@@ -126,6 +127,7 @@ function stateLabel(state: NonNullable<CurrentSketchDeck["current_revision"]>["s
 }
 
 export function TeacherSketchDeckPanel({ occurrenceId, approvedRevisionNo }: Props) {
+  const touchedFields = useTouchedFields();
   const [plan, setPlan] = useState<PlanRevision | null>(null);
   const [current, setCurrent] = useState<CurrentSketchDeck | null>(null);
   const [topic, setTopic] = useState("");
@@ -414,8 +416,8 @@ export function TeacherSketchDeckPanel({ occurrenceId, approvedRevisionNo }: Pro
               {TEACHER_AGE_BAND_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </Select>
           </FormField>
-          <FormField label="Chủ đề" htmlFor="sketch-deck-topic" required help={`${textLength(topic.trim())} / ${MAX_TOPIC_LENGTH} ký tự`}>
-            <input id="sketch-deck-topic" className="cozy-input" value={topic} onChange={(event) => changeTopic(event.target.value)} />
+          <FormField error={touchedFields.errorFor("topic", !topic.trim() || textLength(topic.trim()) > MAX_TOPIC_LENGTH, `Nhập chủ đề từ 1 đến ${MAX_TOPIC_LENGTH} ký tự.`)} label="Chủ đề" htmlFor="sketch-deck-topic" required help={`${textLength(topic.trim())} / ${MAX_TOPIC_LENGTH} ký tự`}>
+            <input onBlur={() => touchedFields.touch("topic")} id="sketch-deck-topic" className="cozy-input" value={topic} onChange={(event) => changeTopic(event.target.value)} />
           </FormField>
 
           <fieldset className="cozy-form-stack">
@@ -425,11 +427,11 @@ export function TeacherSketchDeckPanel({ occurrenceId, approvedRevisionNo }: Pro
               <div className="sketch-step-columns" aria-hidden="true"><span></span><span>Thao tác</span><span>Vị trí</span><span></span></div>
               {drawingSteps.map((step, index) => <section key={index} className="sketch-step-row">
                 <h3 className="sketch-step-number"><span className="sketch-visually-hidden">Bước </span>{index + 1}</h3>
-                  <FormField className="sketch-step-field" label={`Thao tác bước ${index + 1}`} htmlFor={`sketch-deck-action-${index}`} required help={`${textLength(step.action.trim())} / ${MAX_TEXT_LENGTH}`}>
-                  <textarea id={`sketch-deck-action-${index}`} className="cozy-textarea" rows={2} value={step.action} onChange={(event) => changeStep(index, "action", event.target.value)} />
+                  <FormField error={touchedFields.errorFor(`action-${index}`, !step.action.trim() || textLength(step.action.trim()) > MAX_TEXT_LENGTH, `Nhập thao tác từ 1 đến ${MAX_TEXT_LENGTH} ký tự.`)} className="sketch-step-field" label={`Thao tác bước ${index + 1}`} htmlFor={`sketch-deck-action-${index}`} required help={`${textLength(step.action.trim())} / ${MAX_TEXT_LENGTH}`}>
+                  <textarea onBlur={() => touchedFields.touch(`action-${index}`)} id={`sketch-deck-action-${index}`} className="cozy-textarea" rows={2} value={step.action} onChange={(event) => changeStep(index, "action", event.target.value)} />
                 </FormField>
-                <FormField className="sketch-step-field" label={`Vị trí bước ${index + 1}`} htmlFor={`sketch-deck-placement-${index}`} required help={`${textLength(step.placement.trim())} / ${MAX_TEXT_LENGTH}`}>
-                  <textarea id={`sketch-deck-placement-${index}`} className="cozy-textarea" rows={2} value={step.placement} onChange={(event) => changeStep(index, "placement", event.target.value)} />
+                <FormField error={touchedFields.errorFor(`placement-${index}`, !step.placement.trim() || textLength(step.placement.trim()) > MAX_TEXT_LENGTH, `Nhập vị trí từ 1 đến ${MAX_TEXT_LENGTH} ký tự.`)} className="sketch-step-field" label={`Vị trí bước ${index + 1}`} htmlFor={`sketch-deck-placement-${index}`} required help={`${textLength(step.placement.trim())} / ${MAX_TEXT_LENGTH}`}>
+                  <textarea onBlur={() => touchedFields.touch(`placement-${index}`)} id={`sketch-deck-placement-${index}`} className="cozy-textarea" rows={2} value={step.placement} onChange={(event) => changeStep(index, "placement", event.target.value)} />
                 </FormField>
                 {drawingSteps.length > MIN_STEPS && <Button type="button" variant="ghost" size="sm" aria-label={`Bỏ bước ${index + 1}`} onClick={() => { setDrawingSteps((items) => items.filter((_, itemIndex) => itemIndex !== index)); markEdited(); }}>Bỏ</Button>}
               </section>)}
@@ -441,8 +443,8 @@ export function TeacherSketchDeckPanel({ occurrenceId, approvedRevisionNo }: Pro
             <legend className="cozy-form-label">Ghi chú về chủ đề <span className="cozy-form-required" aria-hidden="true">*</span></legend>
             <p className="cozy-form-hint">Nhập từ 1 đến 8 ghi chú; tổng độ dài tối đa 10.000 ký tự.</p>
             {subjectKnowledge.map((note, index) => <div key={index} className="flex min-w-0 items-start gap-2">
-              <FormField className="min-w-0 flex-1" label={`Ghi chú ${index + 1}`} htmlFor={`sketch-deck-note-${index}`} required help={`${subjectKnowledge.reduce((total, item) => total + textLength(item.trim()), 0)} / ${MAX_KNOWLEDGE_LENGTH} ký tự`}>
-                <textarea id={`sketch-deck-note-${index}`} className="cozy-textarea" rows={2} value={note} onChange={(event) => changeKnowledge(index, event.target.value)} />
+              <FormField error={touchedFields.errorFor(`note-${index}`, !note.trim(), "Nhập ghi chú, không để trống.")} className="min-w-0 flex-1" label={`Ghi chú ${index + 1}`} htmlFor={`sketch-deck-note-${index}`} required help={`${subjectKnowledge.reduce((total, item) => total + textLength(item.trim()), 0)} / ${MAX_KNOWLEDGE_LENGTH} ký tự`}>
+                <textarea onBlur={() => touchedFields.touch(`note-${index}`)} id={`sketch-deck-note-${index}`} className="cozy-textarea" rows={2} value={note} onChange={(event) => changeKnowledge(index, event.target.value)} />
               </FormField>
               {subjectKnowledge.length > 1 && <Button type="button" variant="ghost" size="sm" className="mt-7 shrink-0" aria-label={`Bỏ ghi chú ${index + 1}`} onClick={() => { setSubjectKnowledge((items) => items.filter((_, itemIndex) => itemIndex !== index)); markEdited(); }}><Trash2 size={16} aria-hidden="true" /></Button>}
             </div>)}

@@ -166,10 +166,11 @@ def test_revision_is_the_only_child_of_nt_0001_before_the_remix_lineage_head() -
     ]
 
 
-def test_the_graph_has_83_revisions_and_twelve_raw_heads() -> None:
+def test_the_graph_has_91_revisions_and_fourteen_raw_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-05): 91 revisions, 14 down-only heads and
+    # 10 rows in alembic_version (the SVG submission branch adds the 20261204_sv_0002 leaf).
     graph = _graph()
     # T-4b2 follows the video branch; final as_0003 dependencies order all independent leaves.
-    # The final receipt repair depends on all branch heads, leaving one effective head.
     # FEAT-066 goal v4 T-2e-a adds 20261123_as_0001 (DDL-B3) on the Story branch (heads unchanged).
     # FEAT-066 goal v4 T-1b-fix adds 20261123_rv_0001 (DDL-B1c) on the same branch (heads same).
     # FEAT-066 goal v4 T-12a adds 20261121_pce_0001 (DDL-D) on the Parent root (one new head).
@@ -178,11 +179,11 @@ def test_the_graph_has_83_revisions_and_twelve_raw_heads() -> None:
     # FEAT-066 goal v4 T-12c adds 20261121_psn_0001 (Parent root) and 20261121_psn_0002 (bpr).
     # FEAT-066 goal v4 T-12b-fix adds 20261123_ppg_0001 on the BE1 branch (squash: 55 + 5).
     # Phase D adds three revisions and the t6b_0001/t6c_0001 down-only leaves.
-    assert len(graph) == 83
+    assert len(graph) == 91
     down_targets = {target for downs in graph.values() for target in downs}
     down_heads = {revision for revision in graph if revision not in down_targets}
-    assert len(down_heads) == 12
-    assert {"20261122_t6b_0001", "20261126_as_0003"} <= down_heads
+    assert len(down_heads) == 14
+    assert {"20261122_t6b_0001", "20261203_pm_0001"} <= down_heads
 
 
 # ------------------------------------------------------------------- the closed column list

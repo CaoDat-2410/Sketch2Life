@@ -3,11 +3,31 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
+# Some tests import the repository tools (``tools.*``, ``backend.tools.*``). Appended, so that
+# nothing at the repository root can shadow the backend's own packages.
+_REPOSITORY_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPOSITORY_ROOT not in sys.path:
+    sys.path.append(_REPOSITORY_ROOT)
+
 _LoggerState = tuple[bool, int, bool]  # disabled, level, propagate
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Ignore local dotenv defaults throughout collection and test execution."""
+    from sketch2life.infrastructure.config.settings import CoreDatabaseSettings, Settings
+
+    for cls in (Settings, CoreDatabaseSettings):
+        original = cls.model_config["env_file"]
+        cls.model_config["env_file"] = None
+        config.add_cleanup(lambda cls=cls, original=original: cls.model_config.__setitem__(
+            "env_file", original
+        ))
 
 
 def snapshot_logging() -> tuple[int, dict[str, _LoggerState]]:

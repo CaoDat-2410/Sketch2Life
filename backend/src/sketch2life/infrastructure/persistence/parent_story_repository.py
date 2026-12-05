@@ -7,8 +7,9 @@ import hmac
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from io import BytesIO
 from typing import Any, cast
 from uuid import UUID, uuid4, uuid5
@@ -34,6 +35,7 @@ from sketch2life.application.ports.object_storage import ObjectStorageFailure, O
 from sketch2life.application.ports.parent_story_inputs import (
     MAX_TRANSCRIPT_TEXT,
     DrawingAttachOutcome,
+    DrawingCheckEvidence,
     IdeaOutcome,
     SpeechTranscriptionRequest,
     SubjectConfirmOutcome,
@@ -86,10 +88,27 @@ from sketch2life.application.ports.story_task_reaper import (
     REWRITE_ATTEMPTS_PER_SLOT,
 )
 from sketch2life.application.ports.story_video import RunVideoRows
+from sketch2life.application.services.input_safety_receipts import (
+    append_drawing_receipts,
+    append_text_receipts,
+    drawing_prior_refusal,
+)
 from sketch2life.application.services.story_input_safety import (
     require_story_context_safe,
     require_story_text_safe,
     require_worker_story_input_safe,
+    worker_story_input_texts,
+)
+from sketch2life.application.services.story_output_receipts import (
+    DISPLAYED_KIND,
+    LEARNING_SAFETY_UNKNOWN,
+    LEARNING_UNSAFE,
+    REQUEST_KIND,
+    WORKER_SAFETY_FAILURES,
+    append_story_receipt,
+    decide_displayed,
+    prior_non_pass,
+    require_current_checker,
 )
 from sketch2life.application.services.story_review_rules import (
     MAX_REVIEW_EPOCH,
@@ -108,6 +127,7 @@ from sketch2life.domain.parent_profile_context import (
     build_selected_context_snapshot,
     jsonb_text_size,
 )
+from sketch2life.domain.safety_receipt import SafetyVerdict
 from sketch2life.domain.story_teacher import TEACHER_PIN_SCHEMA
 from sketch2life.domain.story_video.model import (
     MAX_ACCEPTED_REQUESTS,
@@ -121,6 +141,12 @@ from sketch2life.infrastructure.persistence.core_models import (
     CoreAssetMetadataModel,
     CoreAuditEntryModel,
     CoreOutboxEventModel,
+)
+from sketch2life.infrastructure.persistence.drawing_deletion_repository import (
+    SqlDrawingDeletionQueue,
+)
+from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+    SqlSafetyReceiptRepository,
 )
 from sketch2life.infrastructure.persistence.story_first_start import (
     FIRST_STORY_INPUT_SCHEMA,
@@ -144,7 +170,9 @@ _AGGREGATES = cast(Table, CoreAggregateRevisionModel.__table__)
 _OUTBOX = cast(Table, CoreOutboxEventModel.__table__)
 _AUDIT = cast(Table, CoreAuditEntryModel.__table__)
 _SAFETY_REWRITE_AUDIT = "STORY_REWRITE_SAFETY_BLOCKED"
-_STORY_SAFETY_ERRORS = frozenset({"STORY_SAFETY_UNSAFE", "STORY_SAFETY_UNKNOWN"})
+_STORY_SAFETY_ERRORS = frozenset(
+    {"STORY_SAFETY_UNSAFE", "STORY_SAFETY_UNKNOWN", LEARNING_UNSAFE, LEARNING_SAFETY_UNKNOWN}
+)
 _ASSET_METADATA = cast(Table, CoreAssetMetadataModel.__table__)
 _ATTACH_ASSET_OPERATION = "ATTACH_ASSET"
 # T-2b: columns of ``story.run_inputs`` that a new drawing revision sets itself; every other
@@ -315,6 +343,70 @@ def story_task_audit_scope(run: Mapping[Any, Any]) -> dict[str, Any]:
 _ABANDONED_SUGGESTION_AFTER = timedelta(minutes=35)
 
 
+def _check_context_with_receipts(
+    session: Session, run_id: str, attempt: str, context: Mapping[str, Any]
+) -> None:
+    fields = ("topic", "interests_summary", "adult_confirmed_idea", "intended_drawing_subject",
+              "teacher_direction", "activity_title")
+    texts = tuple(context.get(field) for field in fields)
+    entries = context.get("selected_entries")
+    if isinstance(entries, list):
+        texts += tuple(entry.get("text") for entry in entries if isinstance(entry, Mapping))
+    objectives = context.get("objectives")
+    if isinstance(objectives, list):
+        texts += tuple(objectives)
+    try:
+        require_story_context_safe(context)
+        append_text_receipts(
+            SqlSafetyReceiptRepository(session), run_id=run_id, attempt=attempt, texts=texts,
+            verdict=SafetyVerdict.PASS, reason_code="PASS",
+        )
+    except ParentStoryRunError as exc:
+        session.rollback()
+        if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+            try:
+                append_text_receipts(
+                    SqlSafetyReceiptRepository(session), run_id=run_id, attempt=attempt,
+                    texts=texts, verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+
+def _check_worker_with_receipts(
+    session: Session, run_id: str, attempt: str, worker_input: Mapping[str, Any]
+) -> None:
+    texts = worker_story_input_texts(worker_input)
+    try:
+        require_worker_story_input_safe(worker_input)
+        append_text_receipts(
+            SqlSafetyReceiptRepository(session), run_id=run_id, attempt=attempt, texts=texts,
+            verdict=SafetyVerdict.PASS, reason_code="PASS",
+        )
+    except ParentStoryRunError as exc:
+        session.rollback()
+        if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+            try:
+                append_text_receipts(
+                    SqlSafetyReceiptRepository(session), run_id=run_id, attempt=attempt,
+                    texts=texts, verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+
 class SqlParentStoryRunRepository:
     """With no ``actor`` every method is the Parent repository of before T-4a1 (T-4a1-DEC-5).
 
@@ -453,6 +545,13 @@ class SqlParentStoryRunRepository:
                     created_at=now,
                     updated_at=now,
                 )
+            )
+            append_text_receipts(
+                SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                attempt=f"create:{key_hash}",
+                texts=(profile.interests_summary, topic, adult_confirmed_idea,
+                       intended_drawing_subject),
+                verdict=SafetyVerdict.PASS, reason_code="PASS",
             )
             self._session.execute(
                 insert(story_tables.run_inputs).values(
@@ -707,6 +806,10 @@ class SqlParentStoryRunRepository:
                 run_finished_at=run.get("finished_at"),
                 rows=video_rows,
             ),
+        )
+        attached = self._attached_original_refs(run_id)
+        shared["artwork_retake_available"] = self._artwork_retake_available(
+            run, attached, is_teacher=self._is_teacher
         )
         if self._is_teacher:
             # T-4b2 D10: the Teacher view never calls UUID() on a Managed Profile id (DEC-7 gone).
@@ -989,6 +1092,8 @@ class SqlParentStoryRunRepository:
                     replayed = _projection(run)
                 else:
                     raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE")
+                # Idempotent: a replay removes any receipt a late writer left (BR-26).
+                SqlSafetyReceiptRepository(self._session).purge_run(run_id=run_id)
                 self._session.commit()
                 return replayed
 
@@ -1030,6 +1135,8 @@ class SqlParentStoryRunRepository:
             )
             if changed.rowcount != 1:
                 raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
+            # Receipts live and die with the run (BR-26): removed in the same transaction.
+            SqlSafetyReceiptRepository(self._session).purge_run(run_id=run_id)
             request_id = lifecycle_request_id(run_id)
             event_type = CANCEL_EVENT_TYPE if is_cancel else DELETE_EVENT_TYPE
             self._upsert_run_aggregate(
@@ -1212,6 +1319,23 @@ class SqlParentStoryRunRepository:
         transcript is still ``PENDING`` after a recoverable analysis failure the run is in
         ``INPUT_PROCESSING`` with ``job_state = 'FAILED'``; the retake is allowed there too.
         """
+        slot = SqlParentStoryRunRepository._artwork_slot_or_none(run, attached)
+        if slot is None:
+            raise ParentStoryRunError(409, code)
+        return slot
+
+    @staticmethod
+    def _artwork_retake_available(
+        run: Mapping[str, Any], attached: list[str], *, is_teacher: bool
+    ) -> bool | None:
+        if is_teacher and run.get("occurrence_ref") is None:
+            return None
+        if SqlParentStoryRunRepository._artwork_slot_or_none(run, attached) == "RETAKE":
+            return True
+        return False if len(attached) >= _MAX_DRAWING_INPUTS else None
+
+    @staticmethod
+    def _artwork_slot_or_none(run: Mapping[str, Any], attached: list[str]) -> str | None:
         state = run["run_state"]
         can_retake = bool(attached) and len(attached) < _MAX_DRAWING_INPUTS
         if state == "INPUT_PROCESSING":
@@ -1221,7 +1345,7 @@ class SqlParentStoryRunRepository:
                 return "RETAKE"
         elif state in _RETAKE_STATES and can_retake:
             return "RETAKE"
-        raise ParentStoryRunError(409, code)
+        return None
 
     def _refuse_purged(self, run: Mapping[str, Any]) -> None:
         """DTR Draft 6 §7: DELETE_PENDING and DELETED are refused by every Story writer."""
@@ -1339,11 +1463,45 @@ class SqlParentStoryRunRepository:
         }:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
 
-        try:
-            require_story_context_safe(input_row["context_snapshot"])
-        except ParentStoryRunError:
-            self._session.rollback()
-            raise
+        def check_context(snapshot: Mapping[str, Any], attempt: str) -> None:
+            entries = snapshot.get("selected_entries")
+            objectives = snapshot.get("objectives")
+            texts = tuple(snapshot.get(field) for field in (
+                "topic", "interests_summary", "adult_confirmed_idea", "intended_drawing_subject",
+                "teacher_direction", "activity_title",
+            )) + tuple(
+                entry.get("text") for entry in entries if isinstance(entry, Mapping)
+            ) if isinstance(entries, list) else tuple(snapshot.get(field) for field in (
+                "topic", "interests_summary", "adult_confirmed_idea", "intended_drawing_subject",
+                "teacher_direction", "activity_title",
+            ))
+            if isinstance(objectives, list):
+                texts += tuple(objectives)
+            try:
+                require_story_context_safe(snapshot)
+                append_text_receipts(
+                    SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                    attempt=attempt, texts=texts, verdict=SafetyVerdict.PASS, reason_code="PASS",
+                )
+            except ParentStoryRunError as exc:
+                self._session.rollback()
+                if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                    try:
+                        append_text_receipts(
+                            SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                            attempt=attempt, texts=texts, verdict=SafetyVerdict.UNSAFE,
+                            reason_code=exc.code,
+                        )
+                        self._session.commit()
+                    except Exception:
+                        self._session.rollback()
+                        raise
+                raise
+            except Exception:
+                self._session.rollback()
+                raise
+
+        check_context(input_row["context_snapshot"], f"context:{key_hash}:current")
         now = datetime.now(UTC)
         new_version = int(run["version"])
         if selected_context_entry_ids is not None:
@@ -1375,11 +1533,7 @@ class SqlParentStoryRunRepository:
             except ValueError:
                 self._session.rollback()
                 raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION") from None
-            try:
-                require_story_context_safe(selected_snapshot)
-            except ParentStoryRunError:
-                self._session.rollback()
-                raise
+            check_context(selected_snapshot, f"context:{key_hash}:selected")
             if jsonb_text_size(selected_snapshot) > SNAPSHOT_MAX_BYTES:
                 self._session.rollback()
                 raise ParentStoryRunError(
@@ -2847,6 +3001,7 @@ class SqlParentStoryRunRepository:
         run_id: str,
         error_code: str,
         expected_input_revision: int,
+        g1_evidence: DrawingCheckEvidence | None = None,
     ) -> bool:
         """A failure the adult can fix by a retake (T2B-D7): the run moves to ``INPUT_REVIEW``.
 
@@ -2879,11 +3034,46 @@ class SqlParentStoryRunRepository:
                 )
             )
             self._apply_settle(run_id)
+            self._append_g1_receipts(run_id, g1_evidence)
+            if error_code in DRAWING_REFUSAL_CODES:
+                # F8: the refused objects are deleted by the queue until the store confirms it.
+                self._queue_refused_drawing_deletion(run, run_id)
             self._session.commit()
-        except SQLAlchemyError:
+        except ParentStoryRunError:
+            self._session.rollback()
+            raise
+        except (SQLAlchemyError, ValueError):
             self._session.rollback()
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
         return True
+
+    def _queue_refused_drawing_deletion(self, run: Mapping[str, Any], run_id: str) -> None:
+        current = self._current_input(run)
+        refs = tuple(
+            str(ref)
+            for ref in (current["original_asset_ref"], current["derived_asset_ref"])
+            if ref
+        )
+        if refs:
+            SqlDrawingDeletionQueue(self._session).enqueue(
+                run_id=run_id, asset_refs=refs, now=datetime.now(UTC)
+            )
+
+    def _append_g1_receipts(self, run_id: str, evidence: DrawingCheckEvidence | None) -> None:
+        """G1 receipts join the decision's own transaction; a write failure blocks it."""
+        if evidence is not None:
+            append_drawing_receipts(
+                SqlSafetyReceiptRepository(self._session), run_id=run_id, evidence=evidence
+            )
+
+    def drawing_prior_refusal(
+        self, *, principal: VerifiedPrincipal, run_id: str, evidence: DrawingCheckEvidence
+    ) -> str | None:
+        """Strictest wins: the reason of an earlier non-PASS G1 decision on the same bytes."""
+        self._owned_run(principal, run_id, lock=False, job_side_ok=True)
+        return drawing_prior_refusal(
+            SqlSafetyReceiptRepository(self._session), run_id=run_id, evidence=evidence
+        )
 
     def record_understanding(
         self,
@@ -2894,6 +3084,7 @@ class SqlParentStoryRunRepository:
         candidate_subject: str,
         confidence: float,
         expected_input_revision: int | None = None,
+        g1_evidence: DrawingCheckEvidence | None = None,
     ) -> int:
         run = self._owned_run(principal, run_id, lock=True, job_side_ok=True)
         self._refuse_purged(run)
@@ -2952,8 +3143,9 @@ class SqlParentStoryRunRepository:
             )
             # T2C-D6: SUBJECT_REVIEW unless a transcript still waits for the adult.
             self._apply_settle(run_id)
+            self._append_g1_receipts(run_id, g1_evidence)
             self._session.commit()
-        except SQLAlchemyError:
+        except (SQLAlchemyError, ValueError):
             self._session.rollback()
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
         return revision_no
@@ -3050,13 +3242,30 @@ class SqlParentStoryRunRepository:
         if not isinstance(candidate, dict):
             raise ParentStoryRunError(409, "PARENT_UNDERSTANDING_UNAVAILABLE")
         suggested = str(candidate.get("candidate_subject") or "").strip()
+        checked_subjects = (*(role.get("label") for role in subject_roles or ()), confirmed_subject)
         try:
-            # G0: before any write, and before the subject can reach the drawing model as a hint.
-            require_story_text_safe(
-                *(role.get("label") for role in subject_roles or ()),
-                name_fields=(confirmed_subject,),
+            require_story_text_safe(*checked_subjects[:-1], name_fields=(confirmed_subject,))
+        except ParentStoryRunError as exc:
+            self._session.rollback()
+            if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                try:
+                    append_text_receipts(
+                        SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                        attempt=f"subject:{key_hash}", texts=checked_subjects,
+                        verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                    )
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
+            raise
+        try:
+            append_text_receipts(
+                SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                attempt=f"subject:{key_hash}", texts=checked_subjects,
+                verdict=SafetyVerdict.PASS, reason_code="PASS",
             )
-        except ParentStoryRunError:
+        except Exception:
             self._session.rollback()
             raise
         now = datetime.now(UTC)
@@ -3448,7 +3657,15 @@ class SqlParentStoryRunRepository:
             return replay_reservation
 
         self._refuse_purged(run)
-        if run["run_state"] not in {"PREPARATION_REVIEW", "SCRIPT_REVIEW"}:
+        # Rev73 (BR-13): the one state outside review that accepts a rewrite is a first story that
+        # ended STORY_OUTPUT_INVALID, the same case ``reserve_story_rewrite`` recovers.
+        is_failed_run = (
+            run["run_state"] == "FAILED"
+            and run.get("job_state") == "FAILED"
+            and run.get("error_code") == "STORY_OUTPUT_INVALID"
+            and not run.get("retryable")
+        )
+        if run["run_state"] not in {"PREPARATION_REVIEW", "SCRIPT_REVIEW"} and not is_failed_run:
             raise ParentStoryRunError(409, "PARENT_STORY_RUN_NOT_READY_FOR_SCRIPT")
         if (
             require_activity_selection
@@ -3482,9 +3699,48 @@ class SqlParentStoryRunRepository:
         if latest_story is None and rewrite_instruction is not None:
             raise ParentStoryRunError(409, "PARENT_INITIAL_STORY_CANNOT_BE_REWRITE")
         if latest_story is not None and (
-            rewrite_instruction is None or latest_story["status"] not in {"DRAFT", "FAILED"}
+            rewrite_instruction is None
+            or (
+                latest_story["status"] not in {"DRAFT", "FAILED"}
+                and not (
+                    latest_story["status"] == "CONFIRMED"
+                    and self._has_spent_video(run_id, str(latest_story["story_revision_id"]))
+                )
+            )
         ):
             raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
+        if is_failed_run:
+            if (
+                latest_story is None
+                or account_id is None
+                or not account_id.strip()
+                or not self._is_sole_failed_first_story(run, revisions)
+            ):
+                raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
+            self._require_unchanged_failed_first_story(
+                run=run,
+                understanding=understanding,
+                input_row=input_row,
+                idea_text=idea_text,
+                visible_features=visible_features,
+                understanding_revision=expected_understanding_revision,
+                latest_story=latest_story,
+                account_id=account_id,
+            )
+        # The same slot number and limits as ``reserve_story_rewrite``. A failed first story has
+        # no earlier rewrite, so its recovery is always revision 2.
+        if latest_story is None:
+            revision_no = 1
+        elif is_failed_run:
+            revision_no = 2
+        else:
+            last_consumed = self._last_safety_rewrite_number(run_id) + 1
+            revision_no = max(int(latest_story["revision_no"]), last_consumed) + 1
+            if revision_no > 4 or (
+                self._rewrite_attempts_used(run, _principal_scope_ref(principal), revision_no)
+                >= REWRITE_ATTEMPTS_PER_SLOT
+            ):
+                raise ParentStoryRunError(409, "STORY_REWRITE_LIMIT_REACHED")
 
         # FEAT-092: the Modal story client and worker validate input v3 (topic, lesson notes and the
         # adult's main activity); the v1 object built here made every story fail validation.
@@ -3556,9 +3812,8 @@ class SqlParentStoryRunRepository:
         )
         if learning_request is not None:
             worker_input["learning"] = learning_request
-        require_worker_story_input_safe(worker_input)
+        _check_worker_with_receipts(self._session, run_id, f"revision:{key_hash}", worker_input)
         request_hash = _sha256_json(worker_input)
-        revision_no = int(latest_story["revision_no"]) + 1 if latest_story is not None else 1
         now = datetime.now(UTC)
         new_version = int(run["version"]) + 1
         try:
@@ -3573,15 +3828,6 @@ class SqlParentStoryRunRepository:
                 resource_version=new_version,
                 now=now,
             )
-            if latest_story is not None and latest_story["status"] == "DRAFT":
-                self._session.execute(
-                    update(story_tables.story_revisions)
-                    .where(
-                        story_tables.story_revisions.c.story_revision_id
-                        == latest_story["story_revision_id"]
-                    )
-                    .values(status="SUPERSEDED")
-                )
             self._session.execute(
                 insert(story_tables.story_revisions).values(
                     story_revision_id=story_revision_id,
@@ -3599,20 +3845,32 @@ class SqlParentStoryRunRepository:
                     created_at=now,
                 )
             )
-            self._session.execute(
-                update(story_tables.story_runs)
-                .where(_live_run(run_id))
-                .values(
-                    run_state="SCRIPT_GENERATING",
-                    job_state="RUNNING",
-                    retryable=False,
-                    error_code=None,
-                    version=new_version,
-                    revision=story_tables.story_runs.c.revision + 1,
-                    updated_at=now,
+            # The previous revision is superseded when the new one completes (T-2d-fix D3), so a
+            # failed rewrite leaves the reviewable story as it was.
+            run_values: dict[str, Any] = {
+                "run_state": "SCRIPT_GENERATING",
+                "job_state": "RUNNING",
+                "retryable": False,
+                "error_code": None,
+                "version": new_version,
+                "revision": story_tables.story_runs.c.revision + 1,
+                "updated_at": now,
+            }
+            if is_failed_run:
+                run_values.update(
+                    active_owner_parent_account_id=account_id,
+                    finished_at=None,
+                    adult_wait_started_at=None,
                 )
+            self._session.execute(
+                update(story_tables.story_runs).where(_live_run(run_id)).values(**run_values)
             )
             self._session.commit()
+        except IntegrityError as exc:
+            self._session.rollback()
+            if is_failed_run and _integrity_constraint_name(exc) == "uq_story_run_active_parent":
+                raise ParentStoryRunError(409, "ACTIVE_RUN_EXISTS") from None
+            raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
         except SQLAlchemyError:
             self._session.rollback()
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
@@ -3627,6 +3885,88 @@ class SqlParentStoryRunRepository:
             request_sha256=request_hash,
             receipt_id=receipt_id,
         )
+
+    def _is_sole_failed_first_story(
+        self, run: Mapping[Any, Any], revisions: Sequence[Mapping[Any, Any]]
+    ) -> bool:
+        """The Rev73 shape: a Parent run without the owner lock and only a FAILED revision 1."""
+
+        return (
+            not self._is_teacher
+            and run.get("actor_scope_kind") == _OWNER_SCOPE_KIND
+            and run["active_owner_parent_account_id"] is None
+            and len(revisions) == 1
+            and int(revisions[0]["revision_no"]) == 1
+            and revisions[0]["status"] == "FAILED"
+        )
+
+    def _require_unchanged_failed_first_story(
+        self,
+        *,
+        run: Mapping[Any, Any],
+        understanding: Mapping[Any, Any],
+        input_row: Mapping[Any, Any],
+        idea_text: str,
+        visible_features: list[str],
+        understanding_revision: int,
+        latest_story: Mapping[Any, Any],
+        account_id: str,
+    ) -> None:
+        """Rev73: the failed first story's inputs still match, and the owner lock is free."""
+
+        run_id = str(run["run_id"])
+        selection = latest_selection_row(self._session, run_id, understanding_revision)
+        snapshot = selection["activity_snapshot"] if selection is not None else None
+        context = input_row["context_snapshot"]
+        context_hash = input_row.get("context_snapshot_sha256")
+        understanding_snapshot = understanding.get("result_snapshot")
+        understanding_hash = understanding.get("canonical_result_sha256")
+        selection_hash = selection["activity_snapshot_sha256"] if selection is not None else None
+        try:
+            unchanged = (
+                isinstance(context, dict)
+                and isinstance(snapshot, dict)
+                and isinstance(understanding_snapshot, dict)
+                and isinstance(context_hash, str)
+                and isinstance(understanding_hash, str)
+                and isinstance(selection_hash, str)
+                and selection is not None
+                and hmac.compare_digest(context_hash, _sha256_json(context))
+                and hmac.compare_digest(understanding_hash, _sha256_json(understanding_snapshot))
+                and hmac.compare_digest(str(run["result_sha256"] or ""), understanding_hash)
+                and hmac.compare_digest(selection_hash, _sha256_json(snapshot))
+                and selection["created_at"] <= latest_story["created_at"]
+                and int(latest_story["understanding_revision"]) == understanding_revision
+                and int(latest_story["context_revision"]) == int(input_row["context_revision"])
+                and hmac.compare_digest(
+                    str(latest_story["source_asset_sha256"] or ""),
+                    str(input_row["original_sha256"] or ""),
+                )
+                and hmac.compare_digest(
+                    str(latest_story["request_sha256"] or ""),
+                    _parent_first_story_request_sha256(
+                        run=run,
+                        input_row=input_row,
+                        understanding_revision=understanding_revision,
+                        idea_text=idea_text,
+                        visible_features=visible_features,
+                        selection=selection,
+                    ),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            unchanged = False
+        if not unchanged:
+            raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
+        active_run = self._session.scalar(
+            select(story_tables.story_runs.c.run_id).where(
+                story_tables.story_runs.c.active_owner_parent_account_id == account_id,
+                story_tables.story_runs.c.run_id != run_id,
+            )
+        )
+        if active_run is not None:
+            self._session.rollback()
+            raise ParentStoryRunError(409, "ACTIVE_RUN_EXISTS")
 
     def _has_spent_video(self, run_id: str, story_revision_id: str) -> bool:
         """``True`` when a video generation that gave no playable video sits on any review of this
@@ -3772,14 +4112,7 @@ class SqlParentStoryRunRepository:
             if not account_id.strip():
                 raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
             recovery_account_id = account_id
-        if is_failed_run and (
-            self._is_teacher
-            or run.get("actor_scope_kind") != _OWNER_SCOPE_KIND
-            or run["active_owner_parent_account_id"] is not None
-            or len(revisions) != 1
-            or int(latest_story["revision_no"]) != 1
-            or latest_story["status"] != "FAILED"
-        ):
+        if is_failed_run and not self._is_sole_failed_first_story(run, revisions):
             raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
         # T-1b (SRS l.416, BR-16 l.260): an AI rewrite "including after a video is marked
         # unsuitable" makes a new revision. Then the latest revision is still ``CONFIRMED`` and its
@@ -3832,65 +4165,39 @@ class SqlParentStoryRunRepository:
         context = input_row["context_snapshot"]
         if is_failed_run:
             assert recovery_account_id is not None
-            selection = latest_selection_row(self._session, run_id, understanding_revision)
-            snapshot = selection["activity_snapshot"] if selection is not None else None
-            context_hash = input_row["context_snapshot_sha256"]
-            understanding_snapshot = understanding["result_snapshot"]
-            understanding_hash = understanding["canonical_result_sha256"]
-            selection_hash = (
-                selection["activity_snapshot_sha256"] if selection is not None else None
+            self._require_unchanged_failed_first_story(
+                run=run,
+                understanding=understanding,
+                input_row=input_row,
+                idea_text=idea_text,
+                visible_features=visible_features,
+                understanding_revision=understanding_revision,
+                latest_story=latest_story,
+                account_id=recovery_account_id,
             )
-            try:
-                unchanged = (
-                    isinstance(context, dict)
-                    and isinstance(snapshot, dict)
-                    and isinstance(understanding_snapshot, dict)
-                    and isinstance(context_hash, str)
-                    and isinstance(understanding_hash, str)
-                    and isinstance(selection_hash, str)
-                    and selection is not None
-                    and hmac.compare_digest(context_hash, _sha256_json(context))
-                    and hmac.compare_digest(
-                        understanding_hash, _sha256_json(understanding_snapshot)
-                    )
-                    and hmac.compare_digest(str(run["result_sha256"] or ""), understanding_hash)
-                    and hmac.compare_digest(selection_hash, _sha256_json(snapshot))
-                    and selection["created_at"] <= latest_story["created_at"]
-                    and int(latest_story["understanding_revision"]) == understanding_revision
-                    and int(latest_story["context_revision"]) == int(input_row["context_revision"])
-                    and hmac.compare_digest(
-                        str(latest_story["source_asset_sha256"] or ""),
-                        str(input_row["original_sha256"] or ""),
-                    )
-                    and hmac.compare_digest(
-                        str(latest_story["request_sha256"] or ""),
-                        _parent_first_story_request_sha256(
-                            run=run,
-                            input_row=input_row,
-                            understanding_revision=understanding_revision,
-                            idea_text=idea_text,
-                            visible_features=visible_features,
-                            selection=selection,
-                        ),
-                    )
-                )
-            except (KeyError, TypeError, ValueError):
-                unchanged = False
-            if not unchanged:
-                raise ParentStoryRunError(409, "PARENT_STORY_REWRITE_NOT_ALLOWED")
-
-            active_run = self._session.scalar(
-                select(story_tables.story_runs.c.run_id).where(
-                    story_tables.story_runs.c.active_owner_parent_account_id == recovery_account_id,
-                    story_tables.story_runs.c.run_id != run_id,
-                )
-            )
-            if active_run is not None:
-                self._session.rollback()
-                raise ParentStoryRunError(409, "ACTIVE_RUN_EXISTS")
         try:
             require_story_text_safe(name_fields=(instruction, hint))
-        except ParentStoryRunError:
+        except ParentStoryRunError as exc:
+            self._session.rollback()
+            if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                try:
+                    append_text_receipts(
+                        SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                        attempt=f"rewrite:{key_hash}", texts=(instruction, hint),
+                        verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                    )
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
+            raise
+        try:
+            append_text_receipts(
+                SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                attempt=f"rewrite:{key_hash}", texts=(instruction, hint),
+                verdict=SafetyVerdict.PASS, reason_code="PASS",
+            )
+        except Exception:
             self._session.rollback()
             raise
         worker_input: dict[str, Any]
@@ -4000,8 +4307,12 @@ class SqlParentStoryRunRepository:
                 for item in approved_secondaries
             ]
         try:
-            require_story_context_safe(context)
-            require_worker_story_input_safe(worker_input)
+            _check_context_with_receipts(
+                self._session, run_id, f"rewrite-context:{key_hash}", context
+            )
+            _check_worker_with_receipts(
+                self._session, run_id, f"rewrite-worker:{key_hash}", worker_input
+            )
         except ParentStoryRunError:
             self._session.rollback()
             raise
@@ -4215,6 +4526,7 @@ class SqlParentStoryRunRepository:
         staging: dict[str, Any] | None = None,
         staging_issue: str | None = None,
         learning: dict[str, Any] | None = None,
+        safety_checker: str | None = None,
     ) -> ParentStoryRunView:
         run = self._owned_run(principal, reservation.run_id, lock=True, job_side_ok=True)
         if run["run_state"] in PURGE_STATES:
@@ -4232,6 +4544,33 @@ class SqlParentStoryRunRepository:
         )
         if revision_id is None:
             raise ParentStoryRunError(409, "PARENT_STORY_REVISION_NOT_GENERATING")
+        # G2: the backend's own decision over the displayed text it received (strictest wins).
+        displayed_sha, displayed_verdict, displayed_reason = decide_displayed(story, learning)
+        displayed_verdict, displayed_reason = require_current_checker(
+            displayed_verdict, displayed_reason, safety_checker
+        )
+        if displayed_verdict == SafetyVerdict.PASS:
+            earlier = prior_non_pass(
+                SqlSafetyReceiptRepository(self._session), run_id=reservation.run_id,
+                kind=DISPLAYED_KIND, digest=displayed_sha,
+            )
+            if earlier is not None:
+                displayed_verdict = earlier
+                displayed_reason = (
+                    LEARNING_UNSAFE if earlier == SafetyVerdict.UNSAFE else LEARNING_SAFETY_UNKNOWN
+                )
+        if displayed_verdict != SafetyVerdict.PASS:
+            code = (
+                LEARNING_UNSAFE if displayed_verdict == SafetyVerdict.UNSAFE
+                else LEARNING_SAFETY_UNKNOWN
+            )
+            self._session.rollback()
+            self.fail_story_revision(
+                principal=principal, reservation=reservation, error_code=code,
+                outcome_unknown=False,
+                displayed=(displayed_sha, displayed_verdict, displayed_reason),
+            )
+            raise ParentStoryRunError(422, code)
         now = datetime.now(UTC)
         sections = story["story"]
         new_version = int(run["version"]) + 1
@@ -4254,8 +4593,8 @@ class SqlParentStoryRunRepository:
                     provider_call_id=provider_call_id,
                 )
             )
-            if reservation.receipt_id is None and reservation.revision_no >= 2:
-                # T-2d-fix D3: the rewrite route supersedes the previous story only now, so a
+            if reservation.revision_no >= 2:
+                # T-2d-fix D3: a rewrite (either route) supersedes the previous story only now, so a
                 # failed attempt leaves it untouched. Compare-and-set: the previous revision must
                 # still be the reviewable one (``DRAFT``, or ``CONFIRMED`` after a rejected video).
                 # Rev73 recovery from a failed first story keeps revision 1 immutable, so there is
@@ -4357,10 +4696,15 @@ class SqlParentStoryRunRepository:
                 if receipt_update.rowcount != 1:
                     self._session.rollback()
                     raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE")
+            append_story_receipt(
+                SqlSafetyReceiptRepository(self._session), run_id=reservation.run_id,
+                attempt=reservation.story_revision_id, kind=DISPLAYED_KIND,
+                digest=displayed_sha, verdict=SafetyVerdict.PASS, reason_code="PASS",
+            )
             self._session.commit()
         except ParentStoryRunError:
             raise
-        except SQLAlchemyError:
+        except (SQLAlchemyError, ValueError):
             self._session.rollback()
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
         if self._job_side:
@@ -4375,8 +4719,13 @@ class SqlParentStoryRunRepository:
         reservation: ParentStoryRevisionReservation,
         error_code: str,
         outcome_unknown: bool,
+        displayed: tuple[str, SafetyVerdict, str] | None = None,
     ) -> None:
         """Record a failed generation (SRS l.394, l.1413; T-2d-fix D1).
+
+        G2: a safety refusal or UNKNOWN is recorded in this transaction, bound to the displayed
+        text hash when the backend refused text it holds (``displayed``), else to the request hash
+        for a worker refusal (no checked bytes came back, so the receipt says so).
 
         A compare-and-set under the run lock: the run must still be ``SCRIPT_GENERATING`` and the
         reserved revision still ``GENERATING``; otherwise (the reaper already settled it, the run
@@ -4393,7 +4742,7 @@ class SqlParentStoryRunRepository:
             self._session.rollback()
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
         now = datetime.now(UTC)
-        is_rewrite = reservation.receipt_id is None and reservation.revision_no >= 2
+        is_rewrite = reservation.revision_no >= 2
         try:
             previous_story_status = (
                 self._session.scalar(
@@ -4409,7 +4758,18 @@ class SqlParentStoryRunRepository:
                 is_rewrite and reservation.revision_no == 2 and previous_story_status == "FAILED"
             )
             if is_rewrite and not outcome_unknown and not is_failed_first_story_recovery:
+                receipt_close: Callable[[], None] | None = None
+                if reservation.receipt_id is not None:
+                    receipt_close = partial(
+                        self._finalize_pending_receipt,
+                        reservation,
+                        error_code,
+                        502,
+                        int(run["version"]) + 1,
+                        now,
+                    )
                 self.recover_failed_rewrite(
+                    close_receipt=receipt_close,
                     run=run,
                     story_revision_id=reservation.story_revision_id,
                     revision_no=reservation.revision_no,
@@ -4425,13 +4785,36 @@ class SqlParentStoryRunRepository:
                     outcome_unknown=outcome_unknown,
                     now=now,
                 )
+            self._append_g2_failure_receipt(reservation, error_code, displayed)
             self._session.commit()
         except ParentStoryRunError:
             self._session.rollback()
             raise
-        except SQLAlchemyError:
+        except (SQLAlchemyError, ValueError):
             self._session.rollback()
             raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE") from None
+
+    def _append_g2_failure_receipt(
+        self,
+        reservation: ParentStoryRevisionReservation,
+        error_code: str,
+        displayed: tuple[str, SafetyVerdict, str] | None,
+    ) -> None:
+        receipts = SqlSafetyReceiptRepository(self._session)
+        if displayed is not None:
+            digest, verdict, reason = displayed
+            kind = DISPLAYED_KIND
+        elif error_code in WORKER_SAFETY_FAILURES:
+            digest, verdict, reason = (
+                reservation.request_sha256, WORKER_SAFETY_FAILURES[error_code], error_code
+            )
+            kind = REQUEST_KIND
+        else:
+            return  # schema, quality and provider failures are not safety verdicts
+        append_story_receipt(
+            receipts, run_id=reservation.run_id, attempt=reservation.story_revision_id,
+            kind=kind, digest=digest, verdict=verdict, reason_code=reason,
+        )
 
     def _fail_generating_revision(
         self,
@@ -4492,28 +4875,46 @@ class SqlParentStoryRunRepository:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
         if reservation.receipt_id is not None:
             # The rewrite route's receipt is final at reservation (T-2d): nothing to update.
-            receipt_update = cast(
-                CursorResult[Any],
-                self._session.execute(
-                    update(story_tables.story_command_receipts)
-                    .where(
-                        story_tables.story_command_receipts.c.receipt_id == reservation.receipt_id,
-                        story_tables.story_command_receipts.c.state == "PENDING",
-                    )
-                    .values(
-                        state="FINAL",
-                        response_status=504 if outcome_unknown else 502,
-                        response_resource_version=new_version,
-                        response_body={"error_code": error_code},
-                        resource_ref=reservation.run_id,
-                        resource_version=new_version,
-                        state_version=story_tables.story_command_receipts.c.state_version + 1,
-                        finalized_at=now,
-                    )
-                ),
+            self._finalize_pending_receipt(
+                reservation, error_code, 504 if outcome_unknown else 502, new_version, now
             )
-            if receipt_update.rowcount != 1:
-                raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE")
+
+    def _finalize_pending_receipt(
+        self,
+        reservation: ParentStoryRevisionReservation,
+        error_code: str,
+        response_status: int,
+        new_version: int,
+        now: datetime,
+    ) -> None:
+        """Close the legacy route's PENDING receipt as a failure; a rewrite keeps its slot number
+        in the body so that ``_rewrite_attempts_used`` counts the attempt."""
+
+        body: dict[str, Any] = {"error_code": error_code}
+        if reservation.revision_no >= 2:
+            body["story_revision_no"] = reservation.revision_no
+        receipt_update = cast(
+            CursorResult[Any],
+            self._session.execute(
+                update(story_tables.story_command_receipts)
+                .where(
+                    story_tables.story_command_receipts.c.receipt_id == reservation.receipt_id,
+                    story_tables.story_command_receipts.c.state == "PENDING",
+                )
+                .values(
+                    state="FINAL",
+                    response_status=response_status,
+                    response_resource_version=new_version,
+                    response_body=body,
+                    resource_ref=reservation.run_id,
+                    resource_version=new_version,
+                    state_version=story_tables.story_command_receipts.c.state_version + 1,
+                    finalized_at=now,
+                )
+            ),
+        )
+        if receipt_update.rowcount != 1:
+            raise ParentStoryRunError(503, "PARENT_STORY_RUN_STORE_UNAVAILABLE")
 
     def _last_safety_rewrite_number(self, run_id: str) -> int:
         """The latest consumed rewrite slot, recorded with its code in the run audit."""
@@ -4531,13 +4932,14 @@ class SqlParentStoryRunRepository:
     def _rewrite_attempts_used(
         self, run: Mapping[Any, Any], parent_scope_ref: str, revision_no: int
     ) -> int:
-        """Accepted rewrite requests of one slot (T-2d-fix D2): FINAL 202 receipts of this run.
+        """Accepted rewrite requests of one slot (T-2d-fix D2): FINAL receipts of this run.
 
-        A receipt is stored final at reservation (T-2d) and never pruned during a run, so the count
-        survives the deletion of a failed attempt's revision row. The legacy route's receipts carry
-        no ``story_revision_no`` (and no 202) and never match. A Parent run counts the receipts of
-        its owner scope; a Teacher run counts them by kind, whoever gave the command (T-4b3a D7d:
-        the slot limit follows the run, not the person, l.516, l.551, l.1413).
+        A ``story-rewrites`` receipt is stored final (202) at reservation (T-2d); a failed rewrite
+        of the legacy route is final 502 or 504 with its ``story_revision_no``. Neither is pruned
+        during a run, so the count survives the deletion of a failed attempt's revision row. A
+        Parent run counts the receipts of its owner scope; a Teacher run counts them by kind,
+        whoever gave the command (T-4b3a D7d: the slot limit follows the run, not the person,
+        l.516, l.551, l.1413).
         """
 
         run_id = str(run["run_id"])
@@ -4559,7 +4961,7 @@ class SqlParentStoryRunRepository:
                     receipts.c.idempotency_scope_kind == "STORY_RUN",
                     receipts.c.idempotency_scope_ref == run_id,
                     receipts.c.state == "FINAL",
-                    receipts.c.response_status == 202,
+                    receipts.c.response_status.in_((202, 502, 504)),
                     receipts.c.response_body["story_revision_no"].astext == str(revision_no),
                 )
             )
@@ -4575,6 +4977,7 @@ class SqlParentStoryRunRepository:
         error_code: str,
         now: datetime,
         actor_ref: str,
+        close_receipt: Callable[[], None] | None = None,
     ) -> None:
         """Return to the previous reviewable story after a technical or safety failure.
 
@@ -4613,6 +5016,9 @@ class SqlParentStoryRunRepository:
         )
         if deleted.rowcount != 1:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
+        if close_receipt is not None:
+            # A legacy-route receipt is still PENDING: final before the attempts are counted.
+            close_receipt()
         safety_blocked = error_code in _STORY_SAFETY_ERRORS
         retryable = (
             revision_no < 4 if safety_blocked else
@@ -5181,7 +5587,27 @@ class SqlParentStoryRunRepository:
         try:
             self._require_input_state(run)
             require_story_text_safe(name_fields=(text, correction_text))
-        except ParentStoryRunError:
+        except ParentStoryRunError as exc:
+            self._session.rollback()
+            if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                try:
+                    append_text_receipts(
+                        SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                        attempt=f"submit:{key_hash}", texts=(text, correction_text),
+                        verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                    )
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
+            raise
+        try:
+            append_text_receipts(
+                SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                attempt=f"submit:{key_hash}", texts=(text, correction_text),
+                verdict=SafetyVerdict.PASS, reason_code="PASS",
+            )
+        except Exception:
             self._session.rollback()
             raise
         previous = self._current_input(run)
@@ -5485,9 +5911,30 @@ class SqlParentStoryRunRepository:
                         "INVALID_REQUEST",
                         field_errors=[{"field": "transcript", "code": "TOO_LONG"}],
                     )
-        except ParentStoryRunError:
+        except ParentStoryRunError as exc:
             self._session.rollback()
+            if exc.code in {"STORY_INPUT_UNSAFE", "STORY_INPUT_PRIVATE_DATA"}:
+                try:
+                    append_text_receipts(
+                        SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                        attempt=f"transcript:{key_hash}", texts=(combined,),
+                        verdict=SafetyVerdict.UNSAFE, reason_code=exc.code,
+                    )
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
             raise
+        if not no_op:
+            try:
+                append_text_receipts(
+                    SqlSafetyReceiptRepository(self._session), run_id=run_id,
+                    attempt=f"transcript:{key_hash}", texts=(combined,),
+                    verdict=SafetyVerdict.PASS, reason_code="PASS",
+                )
+            except Exception:
+                self._session.rollback()
+                raise
         now = datetime.now(UTC)
         new_version = int(run["version"])
         run_revision = int(run["revision"])

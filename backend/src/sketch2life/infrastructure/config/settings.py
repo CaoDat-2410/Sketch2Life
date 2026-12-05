@@ -72,6 +72,16 @@ class Settings(BaseSettings):
     story_video_renderer: Literal["fixture", "modal_dev"] = "fixture"
     # The composited engine moves the child's own drawing on the CPU.
     story_video_engine: Literal["layers"] = "layers"
+    # G4: comma-separated checker versions whose safety receipts publication refuses.
+    story_video_revoked_checkers: str = ""
+    story_video_drawn_text_check: bool = False
+    story_video_text_free_check: bool = False
+    story_video_text_free_difference_level: int | None = Field(default=None, ge=0, le=255)
+    story_video_text_free_max_changed_share: float | None = Field(default=None, ge=0, lt=1)
+    story_video_text_free_max_masked_share: float | None = Field(default=None, gt=0, lt=1)
+    story_video_text_free_max_delivery_block_difference: int | None = Field(
+        default=None, ge=0, lt=255,
+    )
     # FEAT-101: processes that draw ``layers`` scenes at the same time; 0 picks from the processors.
     story_video_render_processes: int = Field(default=0, ge=0, le=16)
     # How ``layers`` cuts moving parts. ``off``: the subject moves whole; no model is called.
@@ -331,6 +341,25 @@ class Settings(BaseSettings):
             and parsed.scheme == "http"
             and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         )
+
+    @model_validator(mode="after")
+    def require_text_free_check_settings(self) -> Self:
+        if self.story_video_text_free_check and (
+            not self.story_video_drawn_text_check
+            or self.story_video_text_free_difference_level is None
+            or self.story_video_text_free_max_changed_share is None
+            or self.story_video_text_free_max_masked_share is None
+            or self.story_video_text_free_max_delivery_block_difference is None
+        ):
+            raise ValueError(
+                "The text-free video check requires drawn-text checking and all tolerances"
+            )
+        if self.story_video_text_free_check and (
+            self.story_video_text_free_difference_level != 0
+            or self.story_video_text_free_max_changed_share != 0
+        ):
+            raise ValueError("The text-free video check requires an exact comparison outside masks")
+        return self
 
     @model_validator(mode="after")
     def enforce_deployment_provider_policy(self) -> Self:

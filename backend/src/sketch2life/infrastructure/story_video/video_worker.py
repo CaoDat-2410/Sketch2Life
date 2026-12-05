@@ -16,7 +16,7 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from types import FrameType
 from typing import Any
@@ -28,6 +28,7 @@ from sketch2life.application.ports.object_storage import ObjectStoragePort
 from sketch2life.application.ports.story_video import StoryVideoAdapters, VideoRenderRequest
 from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
 from sketch2life.application.video_pipeline.ports import PipelineResult
+from sketch2life.application.video_pipeline.text_free_check import TextFreeTolerance
 from sketch2life.domain.story_video.model import GenerationState
 from sketch2life.infrastructure.config.settings import Settings, get_settings
 from sketch2life.infrastructure.persistence.database import (
@@ -36,6 +37,7 @@ from sketch2life.infrastructure.persistence.database import (
 )
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
 from sketch2life.infrastructure.story_video.ffmpeg_assembler import FfmpegAssembler
+from sketch2life.infrastructure.story_video.ffmpeg_tempo import FfmpegVoiceTempo
 from sketch2life.infrastructure.story_video.fixture_runner import FixtureVideoRunner
 from sketch2life.infrastructure.story_video.layers.backdrop import load_reviewed
 from sketch2life.infrastructure.story_video.layers.engine import (
@@ -51,11 +53,16 @@ from sketch2life.infrastructure.story_video.modal_part_reading import ModalPartR
 from sketch2life.infrastructure.story_video.modal_picture_check import ModalPictureCheck
 from sketch2life.infrastructure.story_video.modal_picture_painter import modal_picture_studio
 from sketch2life.infrastructure.story_video.modal_timeline import ModalVideoTimelineGenerator
+from sketch2life.infrastructure.story_video.narration_silence import measure_silence
 from sketch2life.infrastructure.story_video.pipeline_renderer import PipelineVideoRenderer
 from sketch2life.infrastructure.story_video.progress_store import SqlVideoProgressStore
 from sketch2life.infrastructure.story_video.repository import SqlStoryVideoRepository
 from sketch2life.infrastructure.story_video.sql_source_reader import SqlVideoSourceReader
 from sketch2life.infrastructure.story_video.technical_validator import TechnicalVideoValidator
+from sketch2life.infrastructure.story_video.video_safety import (
+    VideoAssetReceipts,
+    VideoPublicationGate,
+)
 
 _LOG = logging.getLogger(__name__)
 LOCK_NAME = "sketch2life.video-worker.v1"
@@ -101,9 +108,16 @@ def build_modal_pipeline(
         preparation=preparation,
         renderer=renderer,
         narration=ModalNarrationSynthesizer(),
+        voice_tempo=FfmpegVoiceTempo(),
         assembler=FfmpegAssembler(),
         validator=TechnicalVideoValidator(),
     )
+
+
+def revoked_checker_versions(listed: str) -> tuple[str, ...]:
+    """The checker versions whose receipts publication refuses; none by default."""
+
+    return tuple(item.strip() for item in listed.split(",") if item.strip())
 
 
 def build_runner(
@@ -111,6 +125,11 @@ def build_runner(
     storage: ObjectStoragePort,
     adapters: StoryVideoAdapters | None,
     pipeline: VideoPipeline,
+    *,
+    frame_check: Callable[[bytes], str] | None = None,
+    revoked_checkers: Collection[str] = (),
+    drawn_text_check: bool = False,
+    text_free_tolerance: TextFreeTolerance | None = None,
 ) -> FixtureVideoRunner:
     progress = SqlVideoProgressStore(sessions)
 
@@ -125,7 +144,11 @@ def build_runner(
     def is_cancelled(request: VideoRenderRequest) -> bool:
         with sessions() as session:
             record = SqlStoryVideoRepository(session).get_generation(request.generation_id)
-        return record is None or GenerationState(record.state) is not GenerationState.GENERATING
+        # SAFETY_VALIDATING: a restarted worker composes the accepted request again.
+        return record is None or GenerationState(record.state) not in (
+            GenerationState.GENERATING,
+            GenerationState.SAFETY_VALIDATING,
+        )
 
     renderer = PipelineVideoRenderer(
         pipeline=pipeline,
@@ -133,8 +156,21 @@ def build_runner(
         on_progress=on_progress,
         on_result=on_result,
         is_cancelled=is_cancelled,
+        silence=measure_silence,
+        drawn_text_check=drawn_text_check,
+        text_free_check=text_free_tolerance is not None,
+        safety=lambda request: VideoAssetReceipts(
+            sessions, request.run_id, revoked_checkers=revoked_checkers
+        ),
     )
-    return FixtureVideoRunner(sessions, storage, adapters, renderer=renderer)
+    gate = VideoPublicationGate(
+        sessions,
+        frame_check=frame_check or ModalPictureCheck().check_safety_grid,
+        drawn_text_check=drawn_text_check,
+        text_free_tolerance=text_free_tolerance,
+        revoked_checkers=revoked_checkers,
+    )
+    return FixtureVideoRunner(sessions, storage, adapters, renderer=renderer, gate=gate)
 
 
 class VideoWorker:
@@ -166,12 +202,30 @@ def _acquire_lock(engine: Engine) -> Any | None:
     return connection
 
 
+def _text_free_tolerance(settings: Settings) -> TextFreeTolerance | None:
+    if not settings.story_video_text_free_check:
+        return None
+    level = settings.story_video_text_free_difference_level
+    changed = settings.story_video_text_free_max_changed_share
+    masked = settings.story_video_text_free_max_masked_share
+    delivery = settings.story_video_text_free_max_delivery_block_difference
+    if (
+        not settings.story_video_drawn_text_check
+        or level is None or changed is None or masked is None or delivery is None
+    ):
+        raise ValueError(
+            "The text-free video check requires drawn-text checking and all tolerances"
+        )
+    return TextFreeTolerance(level, changed, masked, delivery)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the Parent video worker")
     parser.add_argument("--once", action="store_true", help="one pass and exit")
     parser.add_argument("--interval-seconds", type=int, default=5)
     args = parser.parse_args(argv)
     settings: Settings = get_settings()
+    text_free_tolerance = _text_free_tolerance(settings)
     logging.basicConfig(level=settings.log_level.upper(), stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     if settings.story_video_renderer != "modal_dev":
         _LOG.info("video_worker_disabled renderer=%s", settings.story_video_renderer)
@@ -206,6 +260,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     processes=settings.story_video_render_processes,
                     paint=settings.story_pipeline,
                 ),
+                revoked_checkers=revoked_checker_versions(settings.story_video_revoked_checkers),
+                drawn_text_check=settings.story_video_drawn_text_check,
+                text_free_tolerance=text_free_tolerance,
             ),
         )
         if args.once:

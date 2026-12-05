@@ -310,7 +310,12 @@ def test_the_backend_shape_is_kept() -> None:
 
     assert story["schema_version"] == "sketch2life.story-revision.v1"
     assert story["duration_ms"] == 50_000
-    assert set(learning) == {"fact_source", "facts", "scenes", "review"}
+    keys = {"fact_source", "facts", "scenes", "review", "script_source", "scene_sources"}
+    assert set(learning) == keys
+    # Scenes 3 and 4 hold their fact alone: no drafted sentence survived there, so no model wrote them.
+    assert (learning["script_source"], learning["scene_sources"]) == (
+        "MIXED", ["MODEL", "MODEL", "TEMPLATE", "TEMPLATE", "MODEL"],
+    )
 
 
 def test_the_new_sources_and_the_direction_switch_are_accepted() -> None:

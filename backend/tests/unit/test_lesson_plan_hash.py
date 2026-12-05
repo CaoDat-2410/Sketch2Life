@@ -383,6 +383,7 @@ def test_the_response_field_plan_activity_id_is_not_a_hash_or_etag_input() -> No
     assert "plan_activity_id" not in custom()  # the hashed entry has no id
     plan = {
         "occurrence_id": "o-1",
+        "plan_revision_id": "pr-1",
         "revision_no": 1,
         "state": "DRAFT",
         "content_hash": "a" * 64,

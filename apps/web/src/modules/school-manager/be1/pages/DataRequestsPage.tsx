@@ -2,6 +2,7 @@ import { ModalPortal } from "../../../../shared/ui/ModalPortal";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { Alert } from "../../../../shared/ui";
+import { useTouchedFields } from "../../../../shared/ui/useTouchedFields";
 import { AdminBe1Error, adminOrganizationId } from "../services/be1Client";
 import { authService } from "../services/authService";
 import {
@@ -81,6 +82,7 @@ function safeErrorMessage(cause: unknown, kind: "create" | "lookup") {
 }
 
 export function DataRequestsPage() {
+  const touchedFields = useTouchedFields();
   const requestIdsStorageKey = useMemo(() => sessionRequestIdsKey(), []);
   const [requestType, setRequestType] = useState<Be1DataRequestType>("export");
   const [targetRef, setTargetRef] = useState("");
@@ -199,6 +201,8 @@ export function DataRequestsPage() {
             <label className="manager-data-request-target" htmlFor="manager-data-request-target-ref">
               Tham chiếu đích
               <input
+                aria-invalid={touchedFields.errorFor("target", !targetRef.trim(), "x") ? true : undefined}
+                onBlur={() => touchedFields.touch("target")}
                 id="manager-data-request-target-ref"
                 name="target_ref"
                 type="text"
@@ -210,6 +214,7 @@ export function DataRequestsPage() {
                 onChange={(event) => setTargetRef(event.target.value)}
               />
             </label>
+            {touchedFields.errorFor("target", !targetRef.trim(), "x") && <p className="cozy-form-error" role="alert">Nhập tham chiếu gồm từ 1 đến 256 ký tự.</p>}
             <p id="manager-data-request-target-help" className="manager-business-subtle manager-data-request-help">
               Nhập mã tham chiếu được cung cấp, chẳng hạn mã trẻ, lớp hoặc tổ chức.
             </p>
@@ -230,6 +235,8 @@ export function DataRequestsPage() {
               <label htmlFor="manager-data-request-id">Mã yêu cầu</label>
               <div className="manager-data-request-lookup-row">
                 <input
+                  aria-invalid={touchedFields.errorFor("lookup", !lookupId.trim(), "x") ? true : undefined}
+                  onBlur={() => touchedFields.touch("lookup")}
                   id="manager-data-request-id"
                   name="request_id"
                   type="text"
@@ -241,6 +248,7 @@ export function DataRequestsPage() {
                   {isLookingUp ? "Đang kiểm tra…" : "Kiểm tra trạng thái"}
                 </button>
               </div>
+              {touchedFields.errorFor("lookup", !lookupId.trim(), "x") && <p className="cozy-form-error" role="alert">Nhập mã yêu cầu để kiểm tra.</p>}
             </form>
             {lookupError && <Alert role="alert" tone="danger">{lookupError}</Alert>}
             {isLookingUp && <Alert role="status">Đang tải trạng thái yêu cầu…</Alert>}

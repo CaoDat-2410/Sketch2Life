@@ -187,10 +187,24 @@ def test_teacher_visual_workloads_remain_disabled_until_review() -> None:
 
 
 def test_flux_lesson_visual_contract_uses_a_reviewed_plan() -> None:
+    # SRS 31.21 (Rev75): the picture is made only from a reviewed plan, named by its revision
+    # reference and content hash; a request carries 4-8 steps and the worker also accepts 3.
     source = (MODAL_DIR / "flux_image_app.py").read_text(encoding="utf-8")
-    assert "reviewed_plan_sha256" in source
-    assert "min_steps=3" in source or "MIN_STEPS = 3" in source
-    assert "max_steps=5" in source or "MAX_STEPS = 5" in source
+    contract = source[
+        source.index("def _validate_lesson_visual_input(") : source.index("def _sketch_guide_scene_request(")
+    ]
+    for required in (
+        '"plan_revision_ref"',
+        '"content_hash"',
+        'set(data) != {',
+        "_SHA256.fullmatch",
+        'not 3 <= len(data["steps"]) <= 8',
+    ):
+        assert required in contract
+    worker_body = source[source.index("def generate_approved_lesson_visual_candidate(") :]
+    assert "_validate_lesson_visual_input(data)" in worker_body
+    assert '"content_hash": data["content_hash"]' in worker_body
+    assert '"plan_revision_ref": data["plan_revision_ref"]' in worker_body
 
 
 def test_video_and_storyboard_registry_entries_remain_present() -> None:

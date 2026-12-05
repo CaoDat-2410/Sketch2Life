@@ -137,3 +137,80 @@ it("clears the previous occurrence immediately when navigating", async () => {
   expect(screen.queryByText(/Previous occurrence story/)).toBeNull();
   expect(await screen.findByRole("link", { name: copy.openOther })).toBeTruthy();
 });
+
+
+it("shows the retained script and attempts message only when video generation is unavailable", async () => {
+  const review = run({run_state:"SCRIPT_REVIEW",story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"NONE",current_generation_id:null,video_requests_used:0,video_requests_remaining:3,playback:{state:"UNAVAILABLE"},history:[]}});
+  setup({active:{request_id:"r",story_run:review}});
+  vi.spyOn(teacherRunApi,"generateVideo").mockRejectedValue(new BackendApiError("secret","PROVIDER_UNAVAILABLE",503));
+  fireEvent.click(await screen.findByRole("button",{name:storyVideoCopy.generate}));
+  expect((await screen.findByRole("alert")).textContent).toBe(storyVideoCopy.generateUnavailable);
+  expect(document.body.textContent).not.toContain("secret");
+});
+
+it("keeps the generic error for a different generation error", async () => {
+  const review = run({run_state:"SCRIPT_REVIEW",story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"NONE",current_generation_id:null,video_requests_used:0,video_requests_remaining:3,playback:{state:"UNAVAILABLE"},history:[]}});
+  setup({active:{request_id:"r",story_run:review}});
+  vi.spyOn(teacherRunApi,"generateVideo").mockRejectedValue(new BackendApiError("secret","OTHER_CODE",503));
+  fireEvent.click(await screen.findByRole("button",{name:storyVideoCopy.generate}));
+  expect((await screen.findByRole("alert")).textContent).toBe(copy.dependencyUnavailable);
+});
+
+it("keeps the generic error when another video action is unavailable", async () => {
+  const ready = run({run_state:"VIDEO_READY",story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"READY",current_generation_id:"generation",video_requests_used:1,video_requests_remaining:2,playback:{state:"UNAVAILABLE"},history:[]}});
+  setup({active:{request_id:"r",story_run:ready}});
+  vi.spyOn(teacherRunApi,"complete").mockRejectedValue(new BackendApiError("secret","PROVIDER_UNAVAILABLE",503));
+  fireEvent.click(await screen.findByRole("button",{name:storyVideoCopy.complete}));
+  expect((await screen.findByRole("alert")).textContent).not.toBe(storyVideoCopy.generateUnavailable);
+});
+
+it.each([true, false])("shows the drawing refusal and respects retake availability %s", async available => {
+  vi.spyOn(teacherRunApi, "transcript").mockResolvedValue({state:"NONE",text:null,transcript_revision:null,transcript_sha256:null});
+  const refused = run({run_state:"INPUT_REVIEW",job_state:"FAILED",artwork_retake_available:available, ...({error_code:"DRAWING_NOT_A_DRAWING"})});
+  setup({active:{request_id:"r",story_run:refused}});
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("\u1ea2nh ch\u01b0a ph\u1ea3i l\u00e0 tranh v\u1ebd");
+  if (!available) expect(alert.textContent).toContain("L\u01b0\u1ee3t thay tranh \u0111\u00e3 \u0111\u01b0\u1ee3c d\u00f9ng");
+  expect(Boolean(screen.queryByLabelText(inputCopy.drawing))).toBe(available);
+  expect(Boolean(screen.queryByRole("button", {name:inputCopy.upload}))).toBe(available);
+});
+
+it("retries an unsuitable mark after a lost answer with the same command key", async () => {
+  const ready = run({run_state:"VIDEO_READY",run_revision:4,story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"READY",current_generation_id:"generation",video_requests_used:1,video_requests_remaining:2,playback:{state:"AVAILABLE"},history:[]}});
+  const rejected = {...ready,run_state:"SCRIPT_REVIEW",run_revision:5,video:{...ready.video!,state:"REJECTED_BY_ADULT",playback:{state:"HIDDEN"}}};
+  setup({active:{request_id:"r",story_run:ready}});
+  const mark = vi.spyOn(teacherRunApi,"unsuitable").mockRejectedValueOnce(new BackendApiError("offline","NETWORK_ERROR",0)).mockResolvedValueOnce({request_id:"r",story_run:rejected});
+  fireEvent.change(await screen.findByLabelText(storyVideoCopy.unsuitableReason),{target:{value:"LOW_QUALITY"}});
+  fireEvent.click(screen.getByRole("button",{name:storyVideoCopy.unsuitable}));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:storyVideoCopy.unsuitable}));
+  await waitFor(()=>expect(mark).toHaveBeenCalledTimes(2));
+  expect(mark.mock.calls[0]).toEqual(["run-1",4,"generation","LOW_QUALITY",expect.any(String)]);
+  expect(mark.mock.calls[1]).toEqual(mark.mock.calls[0]);
+  await waitFor(()=>expect(screen.queryByRole("button",{name:storyVideoCopy.watch})).toBeNull());
+  expect(screen.queryByRole("button",{name:storyVideoCopy.unsuitable})).toBeNull();
+});
+
+it("refreshes a stale unsuitable mark without resending it", async () => {
+  const ready = run({run_state:"VIDEO_READY",run_revision:4,story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"READY",current_generation_id:"generation",video_requests_used:1,video_requests_remaining:2,playback:{state:"AVAILABLE"},history:[]}});
+  const updated = {...ready,run_state:"SCRIPT_REVIEW",run_revision:5,video:{...ready.video!,state:"REJECTED_BY_ADULT",playback:{state:"HIDDEN"}}};
+  const m = setup({active:{request_id:"r",story_run:ready}});
+  m.get.mockResolvedValue(response({request_id:"r",story_run:updated}));
+  const mark = vi.spyOn(teacherRunApi,"unsuitable").mockRejectedValue(new BackendApiError("stale","STALE_REVISION",409));
+  fireEvent.click(await screen.findByRole("button",{name:storyVideoCopy.unsuitable}));
+  await waitFor(()=>expect(m.get).toHaveBeenCalledWith("run-1",undefined,undefined));
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button",{name:storyVideoCopy.watch})).toBeNull();
+  expect(screen.queryByRole("button",{name:storyVideoCopy.unsuitable})).toBeNull();
+});
+
+it("shows the reload failure after a stale unsuitable mark", async () => {
+  const ready = run({run_state:"VIDEO_READY",run_revision:4,story_revision_no:1,story_status:"CONFIRMED",story_sha256:hash,story:{title:"Story",story:{opening:"a",middle:"b",ending:"c"},scenes:[]},video:{state:"READY",current_generation_id:"generation",video_requests_used:1,video_requests_remaining:2,playback:{state:"AVAILABLE"},history:[]}});
+  const m = setup({active:{request_id:"r",story_run:ready}});
+  m.get.mockRejectedValue(new BackendApiError("unavailable","DEPENDENCY_UNAVAILABLE",503));
+  const mark = vi.spyOn(teacherRunApi,"unsuitable").mockRejectedValue(new BackendApiError("stale","STALE_REVISION",409));
+  fireEvent.click(await screen.findByRole("button",{name:storyVideoCopy.unsuitable}));
+  await waitFor(()=>expect(screen.getByRole("alert").textContent).toBe(copy.dependencyUnavailable));
+  expect(m.get).toHaveBeenCalledWith("run-1",undefined,undefined);
+  expect(mark).toHaveBeenCalledTimes(1);
+});

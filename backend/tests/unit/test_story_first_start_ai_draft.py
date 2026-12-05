@@ -9,7 +9,11 @@ import pytest
 
 from sketch2life.application.ports.identity import VerifiedPrincipal
 from sketch2life.infrastructure.ai.modal_function_client import (
-    _current_modal_story_worker_input,
+    ModalStoryFunctionClient,
+)
+from sketch2life.infrastructure.persistence import story_first_start
+from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+    InMemorySafetyReceiptRepository,
 )
 from sketch2life.infrastructure.persistence.story_first_start import (
     FIRST_STORY_INPUT_SCHEMA,
@@ -21,6 +25,12 @@ _NOW = datetime(2026, 11, 25, 8, 30, tzinfo=UTC)
 _RUN_ID = "run-ai-draft"
 _PRINCIPAL = VerifiedPrincipal("parent-draft", "issuer", frozenset())
 _HASH = "a" * 64
+
+
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(story_first_start, "SqlSafetyReceiptRepository", lambda _session: store)
 
 
 class _Result:
@@ -55,6 +65,9 @@ class _Session:
 
     def scalar(self, _statement: Any) -> None:
         return None
+
+    def rollback(self) -> None:
+        raise AssertionError("the start must not roll back")
 
 
 def _sha256_json(value: Any) -> str:
@@ -94,6 +107,7 @@ def test_ai_draft_selection_builds_first_story_input_and_adapts_to_current_worke
     }
     input_row = {
         "context_snapshot": {"age_months": 60},
+        "lesson_pin_snapshot": None,
         "original_sha256": _HASH,
         "context_revision": 2,
     }
@@ -115,39 +129,30 @@ def test_ai_draft_selection_builds_first_story_input_and_adapts_to_current_worke
     assert reservation is not None
     worker_input = reservation.worker_input
     assert worker_input["schema_version"] == FIRST_STORY_INPUT_SCHEMA
-    assert worker_input["activity"] == {
-        "title": "Observe a rounded shape",
-        "objective": "Notice one visible detail.",
-        "instructions_text": "Observe the shape with an adult nearby.",
-        "safety_notes": "Stay with an adult.",
-        "activity_kind": "outdoor",
-        "source": "AI_DRAFT",
-        "lesson_id": None,
-        "version_id": None,
-        "content_sha256": None,
+    assert worker_input["primary_activity"] == {
+        key: snapshot[key]
+        for key in (
+            "title",
+            "objective",
+            "materials_text",
+            "preparation_text",
+            "instructions_text",
+            "observation_notes",
+            "safety_notes",
+            "activity_kind",
+        )
     }
+    assert worker_input["primary_activity_sha256"] == _sha256_json(worker_input["primary_activity"])
+    # No lesson reference, selection source or raw context entry reaches the worker.
+    assert not {"activity", "context_entries", "lesson_id", "version_id"} & set(worker_input)
+    assert worker_input["lesson_direction"] is None
     assert reservation.request_sha256 == _sha256_json(worker_input)
-    assert len(session.writes) == 2
 
-    modal_input = _current_modal_story_worker_input(worker_input)
-    assert modal_input == {
-        "schema_version": "sketch2life.story-generation-input.v1",
-        "role": "PARENT",
-        "language": "vi",
-        "confirmed_subject": "rounded shapes",
-        "understanding_revision": 4,
-        "drawing_sha256": _HASH,
-        "visible_features": ["round outline"],
-        "child_age_months": 60,
-        "context_revision": 2,
-        "adult_confirmed_idea": "adult idea",
-        "rewrite_instruction": None,
-        "lesson_direction": None,
-    }
-    assert "activity" not in modal_input and "context_entries" not in modal_input
-
-    invalid_worker_input = dict(worker_input)
-    invalid_worker_input["activity"] = dict(worker_input["activity"])
-    invalid_worker_input["activity"]["lesson_id"] = "unexpected-lesson-id"
-    with pytest.raises(ValueError, match="AI_DRAFT activities cannot have lesson references"):
-        _current_modal_story_worker_input(invalid_worker_input)
+    # The Modal story client accepts exactly this input and refuses it with anything added.
+    client = ModalStoryFunctionClient(volume=object(), function=object())
+    with pytest.raises(ValueError, match="does not match the approved input contract"):
+        client.generate({"worker_input": {**worker_input, "context_entries": []}})
+    activity = {**worker_input["primary_activity"], "title": "x"}
+    tampered = {**worker_input, "primary_activity": activity}
+    with pytest.raises(ValueError, match="violates Parent role or SRS limits"):
+        client.generate({"worker_input": tampered})

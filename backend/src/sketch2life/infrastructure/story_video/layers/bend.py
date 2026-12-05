@@ -10,11 +10,12 @@ themselves: if a step would break a stroke off the drawing, a shorter one is tri
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from sketch2life.domain.layer_rig import SWING, Walk, facing_of
 from sketch2life.infrastructure.story_video.layers.cutout import (
@@ -34,6 +35,8 @@ from sketch2life.infrastructure.story_video.layers.parts import PartMask, part_b
 
 _MOVING: Final = {"legs": ("leg",), "wheels": ("wheel",), "swim": ("tail", "fin"),
                   "wings": ("wing",), "person": ("leg", "arm")}
+BIRD_WALK: Final = "bird_walk"
+WALKING_RIGS: Final = ("legs", BIRD_WALK)
 _SMALLEST: Final = 0.0015  # a part holds at least this share of the drawn pixels
 _LARGEST: Final = 0.6  # and at most this share of the subject
 _GROW: Final = 3  # soft stroke edges go along with their part
@@ -48,6 +51,7 @@ _OUTSIDE: Final = 0.05  # and the share of its pixels that may lie further out
 _FOOT: Final = 0.9  # below this share of a leg everything moves with the foot
 _LIFT: Final = 0.09  # how much a stepping leg shortens
 _KNEE: Final = 0.10  # how far the knee comes forward at the top of a step (share of the leg)
+_BIRD_ROCK: Final = math.radians(6)
 _TAIL: Final = math.radians(14)
 _FIN: Final = math.radians(10)
 _WAVE_LAG: Final = 1.6  # radians the tip is behind the root
@@ -95,6 +99,7 @@ class Bend:
     folds: bool = False  # a wing held along an upright edge folds towards it
     height: float = 0.0
     foreground_wing: bool = False
+    foot_share: float = _FOOT  # the part below this level moves with the sole
 
 
 def _ease(value: float) -> float:
@@ -109,7 +114,7 @@ def _leg(piece: Bend, across: float, lift: float, forward: float, rise: float = 
     # The cut can meet the torso below the estimated hip. Keep the upper collar
     # fixed and start the deformation smoothly below it.
     level = max(piece.pivot[1], piece.origin[1]) + min(6.0, 0.10 * piece.length)
-    whole = max(1.0, piece.pivot[1] + piece.length * _FOOT - level)
+    whole = max(1.0, piece.pivot[1] + piece.length * piece.foot_share - level)
     raised = _LIFT * lift * piece.length - rise
     knee = forward * _KNEE * lift * piece.length
 
@@ -121,6 +126,27 @@ def _leg(piece: Bend, across: float, lift: float, forward: float, rise: float = 
         share = min(max((down - level) / whole, 0.0), 1.0)
         started = _ease(share / 0.22)
         return x - started * (across * share + knee * math.sin(math.pi * share)), down
+
+    return source
+
+
+def _waddle_leg(piece: Bend, torso: Source, across: float, drop: float) -> Source:
+    """Follow the torso at the collar and translate the whole sole with the step."""
+
+    collar = piece.pivot[1] + min(3.0, .16 * piece.length)
+    sole = piece.pivot[1] + .58 * piece.length
+
+    def source(x: float, y: float) -> Point:
+        top_x, top_y = torso(x, y)
+        along = top_y - collar
+        if along <= 0:
+            return top_x, top_y
+        foot_x, foot_y = x - across, y - drop
+        remaining = sole - foot_y
+        if remaining <= 0:
+            return foot_x, foot_y
+        share = _ease(along / (along + remaining))
+        return top_x + share * (foot_x - top_x), top_y + share * (foot_y - top_y)
 
     return source
 
@@ -324,11 +350,22 @@ class BendingRig:
         shortest = min((piece.length for piece in self.pieces if piece.kind == "leg"), default=0.0)
         return shortest * self.stride
 
+    @property
+    def short_legged_bird(self) -> bool:
+        return self.family == BIRD_WALK and self.leg_length < .16 * self.size[1]
+
+    @property
+    def waddle_side_room(self) -> int:
+        width, height = self.size
+        return math.ceil(height * math.sin(_BIRD_ROCK) + width * (1 - math.cos(_BIRD_ROCK))) + 1
+
     def walking(
         self, walk: Walk | None, seconds: float, *, rise: float = 0.0,
         tail_seconds: float = 0.0, tail_amount: float = 0.0,
-        bent: list[tuple[Bend, Source]] | None = None,
+        bent: list[tuple[Bend, Source]] | None = None, centre_x: float = 0.0,
     ) -> Image.Image:
+        if walk is not None and self.short_legged_bird:
+            return self._waddling(walk, seconds, rise, centre_x, bent)
         forward = -1.0 if self.facing == "left" else 1.0
         poses: list[Source | None] = []
         legs = sorted(
@@ -349,11 +386,60 @@ class BendingRig:
                 reach = math.tan(SWING) * piece.length * self.stride
                 across = forward * min(max(offset - walk.body(seconds), -reach), reach)
                 still = abs(across) < 1e-3 and lift == 0.0 and rise == 0.0
-                pose = None if still else _leg(piece, across, lift * self.stride, forward, rise)
+                lift_scale = 1.6 if self.family == BIRD_WALK else 1.0
+                pose = None if still else _leg(
+                    piece, across, lift * self.stride * lift_scale, forward, rise,
+                )
                 poses.append(pose)
             else:
                 poses.append(None)
         return self._compose(poses, bent)
+
+    def _waddling(
+        self, walk: Walk, seconds: float, rise: float, centre_x: float,
+        bent: list[tuple[Bend, Source]] | None,
+    ) -> Image.Image:
+        left, right = self.pieces
+        feet = [walk.foot(index, seconds) for index in self.gait]
+        travelled = walk.body(seconds)
+        if not rise and all(offset == travelled and lift == 0 for offset, lift in feet):
+            return self._compose((None, None), bent)
+        forward = -1 if self.facing == "left" else 1
+        angle = _BIRD_ROCK * (feet[0][1] - feet[1][1])
+        px = (left.pivot[0] + right.pivot[0]) / 2
+        py = (left.pivot[1] + right.pivot[1]) / 2
+        cos, sin = math.cos(angle), math.sin(angle)
+
+        def torso(x: float, y: float) -> Point:
+            u, v = x - px, y - py
+            return px + cos * u + sin * v, py - sin * u + cos * v
+
+        pad = self.pad
+        width, height = self.size
+        legs = Image.new("RGBA", (width + 2 * pad, height + 2 * pad))
+        origin = centre_x - legs.width / 2
+        for piece, (offset, lift) in zip(self.pieces, feet, strict=True):
+            # Round in scene coordinates so a stance always lands on the same raster column.
+            across = forward * (offset - travelled)
+            across = round(origin + across) - round(origin)
+            drop = round(rise) - _LIFT * 1.6 * self.stride * piece.length * lift
+            pose = _waddle_leg(piece, torso, across, drop)
+            # The transparent border lets the sampler interpolate across the cut row.
+            x, y = piece.origin
+            bordered = replace(
+                piece, image=ImageOps.expand(piece.image, border=1), origin=(x - 1, y - 1),
+            )
+            _warp(legs, bordered, pose, pad)
+            if bent is not None:
+                bent.append((piece, pose))
+
+        start_x, start_y = torso(-pad, -pad)
+        body = ImageOps.expand(self.base.convert("RGBa"), border=1).transform(
+            legs.size, Image.Transform.AFFINE, (cos, sin, start_x + 1, -sin, cos, start_y + 1),
+            Image.Resampling.BILINEAR,
+        )
+        # The two transparent edges at the collar are complementary samples of the original.
+        return ImageChops.add(body, legs.convert("RGBa")).convert("RGBA")
 
     def wagging(
         self, seconds: float, amount: float, *, bent: list[tuple[Bend, Source]] | None = None,
@@ -487,6 +573,146 @@ def _wider(mask: Image.Image, reach: int) -> Image.Image:
     return wide
 
 
+def _leg_silhouettes(ink: Image.Image, found: Sequence[PartMask]) -> list[PartMask]:
+    """Use the drawn outline where the legs form separate branches below the trunk."""
+    width, height = ink.size
+    masks = [binary(part.mask).resize(ink.size, Image.Resampling.NEAREST) for part in found]
+    legs = sorted(
+        ((box, index) for index, (part, mask) in enumerate(zip(found, masks, strict=True))
+         if part.concept == "leg" and (box := mask.getbbox()) is not None),
+        key=lambda leg: leg[0][0] + leg[0][2],
+    )
+    if len(legs) not in (2, 4):
+        return list(found)
+
+    solid = filled_in(ink)
+    stop = min((box[1] + box[3]) // 2 for box, _ in legs)
+    roots = [box[1] + (box[3] - box[1]) // 12 for box, _ in legs]
+    # An eroded hint can start well down its limb. Begin near the lowest root
+    # still above the shared foot region.
+    start = max((root for root in roots if root <= stop), default=stop)
+    for y in range(start, stop + 1, 2):
+        branches = sorted(
+            ((box, part) for part in pieces_of(solid.crop((0, y, width, height)), .15)
+             if (box := part.getbbox()) is not None),
+            key=lambda branch: branch[0][0],
+        )
+        if len(branches) != len(legs):
+            continue
+        assignments = list(zip(legs, branches, strict=True))
+        if all(_matches_leg(box, bounds, y) for (box, _), (bounds, _) in assignments):
+            break
+    else:
+        return list(found)
+
+    for (_, index), ((left, top, right, bottom), branch) in assignments:
+        widths = [
+            row[2] - row[0] for level in range(top, bottom)
+            if (row := branch.crop((left, level, right, level + 1)).getbbox()) is not None
+        ]
+        if not widths:
+            continue
+        usual = sorted(widths)[len(widths) // 2]
+        taper = 3 * len(widths) // 4
+        step = max(3, usual // 4)
+        if max(widths) > 1.5 * usual or any(
+            b - a > step or (row < taper and a - b > step)
+            for row, (a, b) in enumerate(zip(widths, widths[1:], strict=False))
+        ):
+            continue  # a side branch joins the foot or enters from the body
+        for other in masks:
+            other.paste(0, (0, y), branch)
+        masks[index].paste(255, (0, y, width, height), branch)
+    return [PartMask(part.concept, mask, part.hidden)
+            for part, mask in zip(found, masks, strict=True)]
+
+
+def _matches_leg(
+    box: tuple[int, int, int, int], branch: tuple[int, int, int, int], y: int,
+) -> bool:
+    left, top, right, bottom = branch
+    x0, y0, x1, y1 = box
+    return (
+        top <= 1 and bottom - top >= (y1 - y0) / 2
+        and abs(y + bottom - y1) <= max(y1 - y0, bottom - top) / 2
+        and abs(left + right - x0 - x1) <= 1.5 * max(right - left, x1 - x0)
+    )
+
+
+def _ink_distances(
+    pixels: set[tuple[int, int]], seeds: set[tuple[int, int]]
+) -> dict[tuple[int, int], int]:
+    """Eight-connected distances through the original ink, with no path over paper."""
+    queue = deque(seeds)
+    distances = dict.fromkeys(seeds, 0)
+    while queue:
+        x, y = queue.popleft()
+        distance = distances[x, y] + 1
+        for row in range(y - 1, y + 2):
+            for column in range(x - 1, x + 2):
+                point = column, row
+                if point in pixels and point not in distances:
+                    distances[point] = distance
+                    queue.append(point)
+    return distances
+
+
+def _shared_leg_outline(
+    fragment: Image.Image, leg: Image.Image, solid: Image.Image,
+    leg_contact: Image.Image, body_contact: Image.Image,
+) -> Image.Image | None:
+    """Recover the leg side of a missed contour that runs from the torso back into a leg."""
+    left, top, right, bottom = leg.getbbox()
+    length = bottom - top
+    midpoint = top + length / 2
+    joint_end = top + max(4, length // 4)
+    if body_contact.getbbox()[3] > joint_end or leg_contact.getbbox()[3] <= midpoint:
+        return None
+
+    # Follow the local side of the limb, allowing a short gap in its cut edge.
+    # A contour that runs outside this band may be another object or a body line.
+    reach = (right - left) // 2
+    band = max(2, length // 16)
+    x0, y0, x1, y1 = fragment.getbbox()
+    if y0 < top or y1 > bottom:
+        return None
+    for y in range(y0, y1):
+        row = fragment.crop((x0, y, x1, y + 1)).getbbox()
+        if row is None:
+            continue
+        start, end = x0 + row[0], x0 + row[2]
+        local = (left, max(top, y - band), right, min(bottom, y + band + 1))
+        edge = leg.crop(local).getbbox()
+        if edge is None or start < left + edge[0] - reach or end > left + edge[2] + reach:
+            return None
+        cross_section = leg.crop((left, y, right, y + 1)).getbbox()
+        if cross_section is None:
+            return None
+        # The original silhouette must connect the outline to the leg in each row.
+        # A mark that only touches near the foot has rows separated by paper.
+        span_left = min(start, left + cross_section[2] - 1)
+        span_right = max(end, left + cross_section[0] + 1)
+        if solid.crop((span_left, y, span_right, y + 1)).getextrema()[0] == 0:
+            return None
+
+    def points(mask: Image.Image) -> set[tuple[int, int]]:
+        area = mask.crop((x0, y0, x1, y1))
+        return {
+            (i % area.width + x0, i // area.width + y0)
+            for i, value in enumerate(area.tobytes()) if value
+        }
+
+    pixels = points(fragment)
+    distal = {point for point in pixels if point[1] >= joint_end}
+    from_leg = _ink_distances(distal, points(leg_contact) & distal)
+    from_body = _ink_distances(pixels, points(body_contact))
+    recovered = Image.new("L", fragment.size)
+    for point, distance in from_leg.items():
+        if distance < from_body[point]:
+            recovered.putpixel(point, 255)
+    return recovered
+
+
 def _points(mask: Image.Image, most: int = 400) -> list[Point]:
     box = mask.getbbox()
     if box is None:
@@ -566,14 +792,19 @@ def _shaped(
     return Bend(kind, image, (left, top), pivot, **values)
 
 
-def _furthest(piece: Bend, forward: float, stride: float = 1.0) -> list[Source]:
+def _furthest(
+    piece: Bend, forward: float, stride: float = 1.0, *, walking_bird: bool = False,
+) -> list[Source]:
     """The poses furthest from the drawing that a part is ever put in."""
 
     if piece.kind == "leg":
         reach = math.tan(SWING) * piece.length * stride
+        lift_scale = 1.6 if walking_bird else 1.0
+        rise = 0.05 * piece.length if walking_bird else 0.0
         return [
-            _leg(piece, side * reach, lift * stride, forward)
+            _leg(piece, side * reach, lift * stride * lift_scale, forward, bob)
             for side in (-1, 1) for lift in (0.0, 1.0)
+            for bob in ((0.0, rise) if walking_bird else (0.0,))
         ]
     if piece.kind == "wing" and piece.folds:
         return [_fold(piece, 1.0)]
@@ -630,7 +861,8 @@ def _loose(picture: Image.Image, paper: Colour, least: int) -> int:
 def _breaks(rig: BendingRig, subject: Image.Image, paper: Colour) -> bool:
     """Does a step, as far as it goes, leave a piece of the drawing on its own?"""
 
-    least = max(_PIECE[0], round(_PIECE[1] * _count(ink_of(subject, paper))))
+    walking_bird = rig.family == BIRD_WALK
+    least = 1 if walking_bird else max(_PIECE[0], round(_PIECE[1] * _count(ink_of(subject, paper))))
     rest = _loose(rig.walking(None, 0.0), paper, least)
     forward = -1.0 if rig.facing == "left" else 1.0
     legs = [
@@ -644,9 +876,10 @@ def _breaks(rig: BendingRig, subject: Image.Image, paper: Colour) -> bool:
         together.setdefault(rig.gait[position], []).append(index)
     for group in together.values():
         furthest = {
-            index: _furthest(rig.pieces[index], forward, rig.stride) for index in group
+            index: _furthest(rig.pieces[index], forward, rig.stride, walking_bird=walking_bird)
+            for index in group
         }
-        for choice in range(4):
+        for choice in range(len(next(iter(furthest.values())))):
             poses = [
                 furthest[index][choice] if index in furthest else None
                 for index in range(len(rig.pieces))
@@ -680,6 +913,85 @@ def _round_and_alone(mask: Image.Image) -> str | None:
     return None
 
 
+def _bird_leg_masks(subject: Image.Image, found: Sequence[PartMask]) -> list[Image.Image]:
+    """Cut both complete legs along a row that leaves independent, attached branches."""
+
+    hints = [binary(part.mask).resize(subject.size, Image.Resampling.NEAREST)
+             for part in found if part.concept == "leg"]
+    if len(hints) != 2 or any(hint.getbbox() is None for hint in hints):
+        return []
+    width, height = subject.size
+    alpha = subject.getchannel("A")
+    # Keep meaningful soft ink in the topology check. Lanczos can leave isolated
+    # almost-transparent pixels around otherwise separate strokes.
+    solid = alpha.point([0] * 32 + [255] * 224)
+    hints.sort(key=lambda hint: hint.getbbox()[0])
+    boxes = [hint.getbbox() for hint in hints]
+    start = max(1, min(box[1] for box in boxes))
+    stop = min(box[1] + (box[3] - box[1]) // 2 for box in boxes)
+    for y in range(start, stop + 1):
+        lower = (0, y, width, height)
+        branches = sorted(pieces_of(solid.crop(lower), 0.0), key=lambda mask: mask.getbbox()[0])
+        if len(branches) != 2:
+            continue
+        collar = solid.crop((0, y - 1, width, y))
+        left_edge, right_edge = (branch.getbbox() for branch in branches)
+        if left_edge[2] >= right_edge[0] or not all(
+            _matches_leg(hint, branch.getbbox(), y)
+            and ImageChops.darker(collar, branch.crop((0, 0, width, 1))).getbbox()
+            for hint, branch in zip(boxes, branches, strict=True)
+        ):
+            continue
+        if any(_count(ImageChops.darker(branch, hint.crop(lower))) < .2 * _count(branch)
+               for hint, branch in zip(hints, branches, strict=True)):
+            continue
+        # Assign the remaining faint fringe along the clear space between the legs.
+        split = (left_edge[2] + right_edge[0]) // 2
+        masks = []
+        for left, right in ((0, split), (split, width)):
+            mask = Image.new("L", subject.size)
+            edge = alpha.crop((left, y, right, height)).point([0] + [255] * 255)
+            mask.paste(edge, (left, y))
+            masks.append(mask)
+        return masks
+    return []
+
+
+def _build_bird_walk(
+    subject: Image.Image, found: Sequence[PartMask], paper: Colour, facing: str | None,
+) -> tuple[BendingRig | None, str]:
+    if facing not in ("left", "right"):
+        return None, "NO_FACING"
+    masks = _bird_leg_masks(subject, found)
+    if not masks:
+        return None, "UNSAFE_BIRD_LEGS"
+    bounds = [mask.getbbox() for mask in masks]
+    feet = [box[3] for box in bounds]
+    height = min(box[3] - box[1] for box in bounds)
+    if height < 5 or max(feet) - min(feet) > max(2, height * .15):
+        return None, "LEG_OFF_GROUND"
+    base = subject.copy()
+    removed = ImageChops.lighter(*masks)
+    base.putalpha(ImageChops.subtract(subject.getchannel("A"), removed))
+    empty = Image.new("L", subject.size)
+    legs = tuple(
+        replace(_shaped(subject, "leg", mask, empty, (0.0, 0.0)), foot_share=.70)
+        for mask in masks
+    )
+    pad = max(8, math.ceil(.35 * max(max(leg.image.size) for leg in legs)))
+    rig = BendingRig(BIRD_WALK, subject.size, base, legs, facing, pad, gait=(0, 1))
+    for stride in _STRIDES:
+        stepping = replace(rig, stride=stride)
+        if not _breaks(stepping, subject, paper):
+            if stepping.short_legged_bird:
+                # Allow for the tilted body and the bilinear fringe inside the padded layer.
+                sweep = math.sin(_BIRD_ROCK) + (1 - math.cos(_BIRD_ROCK))
+                room = math.ceil(max(subject.size) * sweep) + 2
+                return replace(stepping, pad=max(pad, room)), "ok"
+            return stepping, "ok"
+    return None, "PART_BREAKS"
+
+
 def build_bending_rig(
     subject: Image.Image,
     family: str | None,
@@ -697,10 +1009,14 @@ def build_bending_rig(
     so do wings, because one wing flapping alone looks broken.
     """
 
+    if family == BIRD_WALK:
+        return _build_bird_walk(subject.convert("RGBA"), found, paper, facing)
     if family not in _MOVING:
         return None, "NO_FAMILY"
     subject = subject.convert("RGBA")
+    ink = ink_of(subject, paper)
     if family == "legs":
+        found = _leg_silhouettes(ink, found)
         found = claim_strokes(subject, found, paper, max(4, round(_REACH * subject.width)))
     elif family == "person":
         found = claim_strokes(subject, found, paper, 2)
@@ -725,7 +1041,6 @@ def build_bending_rig(
             return None, "LEG_OFF_GROUND"
     solid = subject.getchannel("A").point([0] * 128 + [255] * 128)
     any_there = subject.getchannel("A").point([0] + [255] * 255)  # also the faintest edge
-    ink = ink_of(subject, paper)
     interior = solid.filter(ImageFilter.MinFilter(13)) if bird else None
     if interior is not None:
         # A slightly shifted segmentation can leave a doubled black wing outline at rest.
@@ -747,11 +1062,53 @@ def build_bending_rig(
     claimed = Image.new("L", subject.size, 0)
     for part in (*cleaned, *moving):
         claimed = ImageChops.lighter(claimed, part.mask)
+    protected = None
+    if family == "legs":
+        protected = Image.new("L", subject.size)
+        # Bounded stroke growth can leave the far edge of a leg in the base.
+        neighbours = [_wider(ImageChops.darker(part.mask, ink), 1) for part in cleaned]
+        leg_indices = {id(part): index for index, part in enumerate(moving)}
+        for fragment in pieces_of(ImageChops.subtract(ink, claimed), 0.0):
+            touching = [
+                (index, contact)
+                for index, near in enumerate(neighbours)
+                if (contact := ImageChops.darker(fragment, near)).getbbox() is not None
+            ]
+            legs_touched = [(i, contact) for i, contact in touching if cleaned[i].concept == "leg"]
+            if legs_touched and len(touching) > 1:
+                # The paper-fringe pass must leave disputed original ink alone.
+                protected = ImageChops.lighter(protected, fragment)
+            if len(legs_touched) != 1:
+                continue
+            index, leg_contact = legs_touched[0]
+            owner = cleaned[index]
+            match = leg_indices.get(id(owner))
+            if match is None:
+                continue
+            if len(touching) == 1:
+                bounds = owner.mask.getbbox()
+                if (fragment.getbbox()[1] < (bounds[1] + bounds[3]) / 2
+                        or _count(fragment) > 0.15 * _count(owner.mask)):
+                    continue
+                recovered = fragment
+            else:
+                body_contacts = [contact for i, contact in touching if cleaned[i].concept == "body"]
+                if len(touching) != 2 or not body_contacts:
+                    continue
+                recovered = _shared_leg_outline(
+                    fragment, owner.mask, solid, leg_contact, body_contacts[0]
+                )
+                if recovered is None:
+                    continue
+            moving[match] = PartMask("leg", ImageChops.lighter(moving[match].mask, recovered))
+            claimed = ImageChops.lighter(claimed, recovered)
     if family != "wheels":
         for index, part in enumerate(moving):
             # the soft edge of the strokes and the rim of paper around them travel with the part
             fringe = ImageChops.darker(_wider(part.mask, _GROW), any_there)
             fringe = ImageChops.subtract(fringe, claimed)
+            if protected is not None:
+                fringe = ImageChops.subtract(fringe, protected)
             claimed = ImageChops.lighter(claimed, fringe)
             moving[index] = PartMask(part.concept, ImageChops.lighter(part.mask, fringe))
     every = Image.new("L", subject.size, 0)

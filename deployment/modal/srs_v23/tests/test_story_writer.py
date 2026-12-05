@@ -288,7 +288,12 @@ def test_fact_based_writer_receives_separate_rewrite_hint():
 
 
 def test_travel_verbs_conflict_only_with_actions_the_engine_cannot_turn_into_travel():
-    from story_writer.kinds import IN_PLACE_ACTIONS, TRAVEL_ACTIONS, TRAVEL_VERBS, unsupported_motion
+    from story_writer.kinds import (
+        IN_PLACE_ACTIONS,
+        TRAVEL_ACTIONS,
+        TRAVEL_VERBS,
+        unsupported_motion,
+    )
 
     for verb in TRAVEL_VERBS:
         for action in TRAVEL_ACTIONS:
@@ -462,5 +467,113 @@ def test_fallback_places_follow_narration_for_real_drawings(fixture):
     story, block = safety_fallback(request)
     scenes = story["scenes"]
     assert [scene["stage"]["place"] for scene in block["scenes"]] == ["garden", "garden", "garden", "meadow", "meadow"]
-    assert "đi theo lối mòn" in scenes[2]["narration"].lower()
+    assert "bước qua vũng nước" in scenes[2]["narration"].lower()
     assert "đi tới bãi cỏ" in scenes[3]["narration"].lower()
+
+
+@pytest.mark.parametrize("subject", [
+    "chó", "mèo", "con kiến", "bé gái", "chim", "vịt", "con ong", "cá", "ô tô", "xe buýt", "tàu hỏa",
+    "thuyền", "máy bay", "bông hoa", "cây", "ngôi nhà", "robot",
+])
+def test_the_verbs_given_to_the_writer_pass_the_checks_of_their_family(subject):
+    """Every verb of FAMILY_VERBS is an engine verb, and a sentence with it is no motion fault."""
+
+    from story_writer.checks import visual_findings
+    from story_writer.kinds import ENGINE_TRAVEL_VERBS, ENGINE_VERBS, PACES, family_verbs
+    from story_writer.plan import _make_plot_plan
+
+    verbs = family_verbs(subject, tail=True)
+    assert all(ENGINE_TRAVEL_VERBS[verb] in PACES for verb in verbs["travel"])
+    assert set(verbs["in_place"]) <= set(ENGINE_VERBS["in_place"])
+    assert set(verbs["never"]) <= set(ENGINE_VERBS["not_shown"]) and all(
+        not verb.isascii() or verb in ("leo",) for verb in verbs["never"]
+    )
+    data = {
+        "role": "PARENT", "confirmed_subject": subject, "visible_features": ["đuôi dài"],
+        "adult_confirmed_idea": "Tên là Na.", "child_age_months": 60,
+        "learning": {"plot": True, "scene_count": 5, "scene_seconds": 7, "max_words": 23,
+                     "fact_source": "AI_DRAFT", "fact_count": 0, "facts": []},
+    }
+    plan = _make_plot_plan(data, (), name_syllables=3)
+    scene = {"props": [], "background_en": "", "stage": {"move": "cross"}}
+    for verb in (*verbs["travel"], *verbs["in_place"]):
+        for line in (f"Na {verb} thật chậm.", f"Na {verb} qua lối nhỏ."):
+            found = visual_findings(plan, 2, line, scene, [])
+            assert not {code for code, _ in found} & {"OUT_OF_FAMILY_ACTION", "UNLISTED_MOTION_VERB"}, line
+
+
+def test_a_thing_is_given_no_feeling_words_and_parts_come_as_terms():
+    from story_writer.checks import _FEELINGS, _OBJECT_INTENT
+    from story_writer.draft_adapter import writer_context
+    from story_writer.kinds import NO_FEELING_WORDS
+    from story_writer.plan import _make_plot_plan
+
+    assert all(_FEELINGS.search(word) or _OBJECT_INTENT.search(word) for word in NO_FEELING_WORDS)
+
+    def context(subject, source, features):
+        facts = [{"id": "f1", "kind": "PART", "part": "bánh xe", "text": "Bánh xe tròn màu đen.",
+                  "key_terms": ["bánh xe"]}]
+        data = {
+            "role": "PARENT", "confirmed_subject": subject, "visible_features": features,
+            "adult_confirmed_idea": "Tên là Bin.", "child_age_months": 60,
+            "learning": {"plot": True, "scene_count": 5, "scene_seconds": 7, "max_words": 23,
+                         "fact_source": source, "fact_count": 3, "facts": []},
+        }
+        return writer_context(_make_plot_plan(data, facts, name_syllables=3), teacher=False)
+
+    car = context("ô tô", "AI_DRAFT", ["bánh xe tròn màu đen"])
+    assert "NO_FEELING_WORDS" in car and '"lăn bánh"' in car and "đi dạo" not in car
+    assert 'PART_TERMS: [{"scene": 2, "terms": ["bánh xe"]}]' in car
+    assert "Bánh xe tròn màu đen." not in car and "LESSON_FACTS" not in car and "ENGINE_VERBS" not in car
+    assert "NO_FEELING_WORDS" not in context("chó", "AI_DRAFT", ["đuôi dài"])
+    lesson = context("ô tô", "CHECKED", ["bánh xe tròn màu đen"])
+    assert "LESSON_FACTS" in lesson and "Bánh xe tròn màu đen." in lesson
+
+
+def test_the_fix_notes_name_the_words_of_the_sheet():
+    from collections import Counter
+
+    from story_writer.draft_adapter import fix_notes
+    from story_writer.plan import _make_plot_plan
+
+    data = {
+        "role": "PARENT", "confirmed_subject": "chim", "visible_features": [],
+        "adult_confirmed_idea": "Tên là Na.", "child_age_months": 60,
+        "learning": {"plot": True, "scene_count": 5, "scene_seconds": 7, "max_words": 23,
+                     "fact_source": "AI_DRAFT", "fact_count": 0, "facts": []},
+    }
+    plan = _make_plot_plan(data, (), name_syllables=3)
+    rows = [{"place": "garden", "props": [], "action": "enter"},
+            {"place": "sky_clouds", "props": ["cloud"], "action": "cross"}]
+    notes = fix_notes(plan, rows, 2, Counter(
+        PLACE_CHANGES_WITHOUT_TEXT=1, OBSTACLE_NOT_RESOLVED=1, PICTURE_ACTION=1, OBJECT_NOT_IN_SCENE=1,
+    ), {"PICTURE_ACTION": ["ngủ"], "OBJECT_NOT_IN_SCENE": ["quả bóng"]})
+
+    assert notes == [
+        'Take out "ngủ": say only what the character does on the screen.',
+        '"quả bóng" is not on the screen of this scene: take it out of the sentence.',
+        'One sentence says that the character goes to the new place, with "bay" then "tới" or "vào" '
+        'then "bầu trời".',
+        'One sentence says "bay qua đám mây".',
+    ]
+
+
+def test_the_fallback_of_a_bus_may_name_the_windows_the_drawing_shows():
+    """Seen on the real model: the drafted fact "Xe buýt có nhiều cửa sổ." ended the fallback."""
+
+    from story_writer.pipeline import safety_fallback
+
+    facts = [{"id": "f1", "kind": "PART", "part": "thân xe", "text": "Thân xe buýt màu vàng.",
+              "key_terms": ["thân xe", "màu vàng"]},
+             {"id": "f2", "kind": "PART", "part": "cửa sổ", "text": "Xe buýt có nhiều cửa sổ.",
+              "key_terms": ["cửa sổ"]}]
+    data = {
+        "role": "PARENT", "confirmed_subject": "xe buýt", "child_age_months": 48,
+        "visible_features": ["thân xe màu vàng", "nhiều cửa sổ", "bánh xe to"],
+        "adult_confirmed_idea": "Xe buýt chạy dưới cầu vồng.",
+        "learning": {"direction": True, "plot": True, "scene_count": 5, "scene_seconds": 7,
+                     "max_words": 23, "fact_count": 5, "facts": [], "fact_source": "AI_DRAFT"},
+    }
+    story, _ = safety_fallback(data, facts=facts)
+
+    assert "Xe buýt có nhiều cửa sổ." in story["scenes"][2]["narration"]

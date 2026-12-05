@@ -18,6 +18,7 @@ inactivity lease and not the SRS job deadline; the transcript clock is its own `
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 
 from sqlalchemy import and_, func, or_, select, update
@@ -317,14 +318,18 @@ class SqlStoryTaskReaperStore:
         is_failed_first_story_recovery = (
             revision_no == 2 and previous_story_status == "FAILED"
         )
-        is_rewrite = (
-            not is_failed_first_story_recovery
-            and revision_no >= 2
-            and self._is_rewrite_route(run, revision_id)
-        )
+        # Every later revision is a rewrite, whichever of the two routes reserved it.
+        is_rewrite = not is_failed_first_story_recovery and revision_no >= 2
         try:
             if is_rewrite:
                 SqlParentStoryRunRepository(self._session).recover_failed_rewrite(
+                    close_receipt=partial(
+                        self._finalize_pending_receipt,
+                        run,
+                        int(run["version"]) + 1,
+                        now,
+                        story_revision_no=revision_no,
+                    ),
                     run=run,
                     story_revision_id=revision_id,
                     revision_no=revision_no,
@@ -339,30 +344,10 @@ class SqlStoryTaskReaperStore:
         self._audit(run, AUDIT_TIMED_OUT_STORY, now)
         return ReapOutcome.STORY_FAILED
 
-    def _is_rewrite_route(self, run: RowMapping, revision_id: str) -> bool:
-        """``True`` when a final 202 receipt of ``story-rewrites`` names this revision (D1)."""
-
-        return (
-            self._session.scalar(
-                select(_RECEIPTS.c.receipt_id)
-                .where(
-                    *_receipt_owner(run),
-                    _RECEIPTS.c.operation == _REWRITE_OPERATION,
-                    _RECEIPTS.c.idempotency_scope_kind == "STORY_RUN",
-                    _RECEIPTS.c.idempotency_scope_ref == run["run_id"],
-                    _RECEIPTS.c.state == "FINAL",
-                    _RECEIPTS.c.response_status == 202,
-                    _RECEIPTS.c.response_body["story_revision_id"].astext == revision_id,
-                )
-                .limit(1)
-            )
-            is not None
-        )
-
     def _fail_story_terminally(
         self, run: RowMapping, revision_id: str, row_status: str, now: datetime
     ) -> None:
-        """A first story, a legacy-route story or a failed-first-story recovery ends FAILED."""
+        """A first story or a failed-first-story recovery ends FAILED."""
 
         failed_row = cast(
             CursorResult[Any],
@@ -404,8 +389,23 @@ class SqlStoryTaskReaperStore:
         )
         if failed_run.rowcount != 1:
             raise ParentStoryRunError(409, "INVALID_STATE_TRANSITION")
-        # The legacy route's receipt is still PENDING (at most one per run and actor): finalise it
-        # as the provider failure the caller would have seen; a rewrite route receipt is final.
+        self._finalize_pending_receipt(run, new_version, now)
+
+    def _finalize_pending_receipt(
+        self,
+        run: RowMapping,
+        new_version: int,
+        now: datetime,
+        *,
+        story_revision_no: int | None = None,
+    ) -> None:
+        """The legacy route's receipt is still PENDING (at most one per run and actor): finalise
+        it as the provider failure the caller would have seen; a rewrite route receipt is final
+        already, so nothing matches."""
+
+        body: dict[str, object] = {"error_code": TASK_TIMEOUT_CODE}
+        if story_revision_no is not None:
+            body["story_revision_no"] = story_revision_no
         self._session.execute(
             update(_RECEIPTS)
             .where(
@@ -419,7 +419,7 @@ class SqlStoryTaskReaperStore:
                 state="FINAL",
                 response_status=502,
                 response_resource_version=new_version,
-                response_body={"error_code": TASK_TIMEOUT_CODE},
+                response_body=body,
                 resource_version=new_version,
                 state_version=_RECEIPTS.c.state_version + 1,
                 finalized_at=now,

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
@@ -51,6 +52,7 @@ from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
     job_side_repository,
 )
+from sketch2life.infrastructure.story_inputs.step_timing import StepTiming
 
 _LOGGER = logging.getLogger("sketch2life.api")
 _SUBJECT_MAX = 160
@@ -158,7 +160,8 @@ class ParentInputJobRunner:
             original_asset_ref=current.original_asset_ref,
         )
         try:
-            result = self._analyzer.analyze(request)
+            with StepTiming("drawing_analysis", run_id):
+                result = self._analyzer.analyze(request)
             if result.child_count > 1:
                 raise DrawingAnalysisFailure(MULTI_CHILD_NOT_SUPPORTED)
             candidate, subject, confidence = candidate_from_result(result)
@@ -172,16 +175,29 @@ class ParentInputJobRunner:
             )
             return
         except DrawingAnalysisFailure as failure:
-            if failure.code in DRAWING_REFUSAL_CODES:
+            code = failure.code
+            evidence = failure.evidence
+            if evidence is not None:
+                prior = repository.drawing_prior_refusal(
+                    principal=principal, run_id=run_id, evidence=replace(evidence, verdict="PASS")
+                )
+                if prior in DRAWING_REFUSAL_CODES:
+                    code = prior
+                    evidence = replace(evidence, verdict="UNSAFE", reason_code=prior)
+            if code in DRAWING_REFUSAL_CODES:
                 # G1: a refused picture is deleted at once; only the reason code is kept.
                 discard = getattr(self._analyzer, "discard_refused_drawing", None)
                 if discard is not None:
                     discard(request)
+            extra: dict[str, Any] = (
+                {"g1_evidence": evidence} if evidence is not None else {}
+            )
             repository.fail_drawing_analysis_recoverable(
                 principal=principal,
                 run_id=run_id,
-                error_code=failure.code,
+                error_code=code,
                 expected_input_revision=input_revision,
+                **extra,
             )
             return
         except Exception:  # noqa: BLE001 - an analyzer defect is a recoverable failure
@@ -192,6 +208,26 @@ class ParentInputJobRunner:
                 expected_input_revision=input_revision,
             )
             return
+        evidence = result.check_evidence
+        if evidence is not None:
+            # Strictest wins: an earlier refusal of the same bytes cannot be turned into a pass.
+            prior = repository.drawing_prior_refusal(
+                principal=principal, run_id=run_id, evidence=evidence
+            )
+            if prior is not None:
+                if prior in DRAWING_REFUSAL_CODES:
+                    discard = getattr(self._analyzer, "discard_refused_drawing", None)
+                    if discard is not None:
+                        discard(request)
+                refused = replace(evidence, verdict="UNSAFE", reason_code=prior)
+                repository.fail_drawing_analysis_recoverable(
+                    principal=principal,
+                    run_id=run_id,
+                    error_code=prior if prior in DRAWING_REFUSAL_CODES else DRAWING_ANALYSIS_FAILED,
+                    expected_input_revision=input_revision,
+                    g1_evidence=refused,
+                )
+                return
         snapshot: dict[str, Any] = {"result": candidate}
         if result.topic_compatible is False:
             # ``candidate`` forbids extra keys, so the warning sits beside it (T2B-D7).
@@ -211,6 +247,7 @@ class ParentInputJobRunner:
             candidate_subject=subject,
             confidence=confidence,
             expected_input_revision=input_revision,
+            **({"g1_evidence": evidence} if evidence is not None else {}),
         )
 
 

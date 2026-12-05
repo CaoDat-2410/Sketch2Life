@@ -794,6 +794,11 @@ def test_multi_child_fails_recoverably_keeps_the_slot_and_allows_one_retake(
 ) -> None:
     compose_analyzer(api)
     run_id = new_run(api, api.parent, hold_slot=True)
+    def retake_left():
+        # The synthetic context of this run has no HTTP shape; the projection is read directly.
+        return current_candidate(api, api.parent, run_id).artwork_retake_available
+
+    assert retake_left() is None
     first = png_bytes(seed=1)
     second = png_bytes(seed=2)
     third = png_bytes(seed=3)
@@ -813,6 +818,7 @@ def test_multi_child_fails_recoverably_keeps_the_slot_and_allows_one_retake(
         True,
     )
     assert failed["error_code"] == "MULTI_CHILD_NOT_SUPPORTED"
+    assert retake_left() is True
     assert failed["active_owner_parent_account_id"] is not None  # the slot is kept (not FAILED)
 
     handle_two = upload(api, api.parent, run_id, second)  # the upload is accepted for the retake
@@ -822,6 +828,7 @@ def test_multi_child_fails_recoverably_keeps_the_slot_and_allows_one_retake(
     again = run_row(api, run_id)
     assert again["error_code"] == "MULTI_CHILD_NOT_SUPPORTED" and again["job_state"] == "FAILED"
     assert again["run_state"] == "INPUT_REVIEW"
+    assert retake_left() is False
     # The one retake is used: neither an upload session nor an attach is accepted again.
     api.scanner.clean.add(sha(third))
     assert create_upload(api, api.parent, run_id, third, "image/png").status_code == 409

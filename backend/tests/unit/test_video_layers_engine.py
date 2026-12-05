@@ -13,7 +13,6 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from sketch2life.application.video_pipeline.ports import (
     PreparedScene,
-    SceneClip,
     ScenePrepJob,
     SceneRenderJob,
     VideoPipelineError,
@@ -267,7 +266,13 @@ def test_a_scene_is_rendered_to_its_planned_frames_with_its_fact_shown() -> None
 
     clip = renderer.render(render_job(assets, index=2, beats=[beat]))
 
-    assert clip == SceneClip(scene_index=2, video=b"clip", frames=48, final=True)
+    assert (clip.scene_index, clip.video, clip.frames, clip.final) == (2, b"clip", 48, True)
+    assert clip.drawn_text
+    assert all(record.scene == 2 for record in clip.drawn_text)
+    assert {record.kind for record in clip.drawn_text} == {"count"}
+    numbers = {record.text for record in clip.drawn_text if record.numeric_badge}
+    assert numbers == {"1", "2", "3", "4"}
+    assert any(not record.numeric_badge for record in clip.drawn_text)
     assert len(encoder.frames) == 48
     assert renderer.last_report.rig == "ok"
     assert renderer.last_report.numbers_shown  # the four legs are counted

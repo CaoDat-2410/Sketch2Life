@@ -12,6 +12,14 @@ MODAL = Path(__file__).resolve().parents[1]
 if str(MODAL) not in sys.path:
     sys.path.insert(0, str(MODAL))
 
+from story_writer.fallback import _approved_sections, _marked_sentences, _template_rows
+
+
+def test_static_resolution_does_not_join_subject_to_away_word():
+    rows = _template_rows(_approved_sections()["static"], "static")
+    resolution = next(text for kind, text in rows[3][0] if kind == "resolve")
+    assert resolution == "Gió đẩy mây ra xa khỏi {subject}."
+    assert "ra xa hoa" not in resolution.format(subject="hoa")
 from story_writer.kinds import APPROVED_PROPS, approved_prop_code
 
 TEMPLATES = (MODAL / "story_writer" / "fallback_templates.md").read_text(encoding="utf-8")
@@ -32,8 +40,8 @@ def _rows():
         kind = section.split()[1]
         for line in section.splitlines():
             cells = [cell.strip() for cell in line.strip().strip("|").split(" | ")]
-            if line.startswith("| ") and len(cells) == 5 and cells[0] not in ("Beat", "---"):
-                yield kind, cells[0], cells[1], cells[3]
+            if line.startswith("| ") and len(cells) == 7 and cells[0] not in ("Beat", "---"):
+                yield kind, cells[0], " ".join(text for _, text in _marked_sentences(cells[1])), cells[3]
 
 
 def _declared(cell):
@@ -63,7 +71,7 @@ def test_the_wish_beat_names_the_goal_flower_without_declaring_it():
     walker4 = rows[("walker4", "wish")]
     walker2 = rows[("walker2", "wish")]
     assert walker4[0] == "{intro} muốn tìm một bông hoa. Nắng sớm trải khắp khu vườn nhỏ."
-    assert walker2[0] == "{intro} muốn ngắm khóm hoa. Hoa nở ở cuối vườn."
+    assert walker2[0] == "{intro} muốn ngắm một bông hoa. Nắng sớm trải khắp vườn. {name} vui vẻ nhìn quanh khu vườn."
     assert _declared(walker4[1]) == set() and _declared(walker2[1]) == set()
     for kind in ("walker4", "walker2"):
         for beat in ("obstacle", "try", "retry", "success"):
@@ -75,7 +83,10 @@ def test_the_wish_beat_names_the_goal_flower_without_declaring_it():
 
 
 def test_the_template_file_has_rows_for_every_kind():
-    assert {kind for kind, *_ in _rows()} == {"walker4", "walker2", "flyer", "swimmer", "vehicle", "static"}
+    assert {kind for kind, *_ in _rows()} == {
+        "walker4", "walker2", "flyer", "swimmer", "vehicle", "static",
+        "air", "rail", "water", "insect", "crawler",
+    }
 
 
 def test_prop_names_outside_the_approved_list_map_to_the_nearest_code():
@@ -92,3 +103,30 @@ def test_prop_names_outside_the_approved_list_map_to_the_nearest_code():
     assert approved_prop_code("knife") is None
     assert approved_prop_code("dog") is None
     assert approved_prop_code("scissors") is None
+
+
+@pytest.mark.parametrize("family", ["walker4", "walker2", "flyer", "swimmer", "vehicle", "static"])
+def test_template_obstacles_and_word_budgets(family):
+    rows = _template_rows(_approved_sections()[family], family)
+    values = {"name": "B\u00f4ng B\u00f4ng", "intro": "Ch\u00fa ch\u00f3 nh\u1ecf B\u00f4ng B\u00f4ng", "call": "ch\u00fa", "subject": "ch\u00f3", "Subject": "Ch\u00f3"}
+    subject_scenes = 0
+    for lines, _, _, _, _, replacement in rows:
+        formatted = [(kind, text.format(**values)) for kind, text in lines]
+        mandatory = [text for kind, text in formatted if kind in {"keep", "resolve"}]
+        assert 1 <= len(mandatory) <= 2
+        assert all(len(text.split()) <= 12 for _, text in formatted)
+        assert sum(len(text.split()) for _, text in formatted) <= 23
+        assert sum(len(text.split()) for text in mandatory) <= 11
+        assert sum(len(text.split()) for text in mandatory) + 12 <= 23
+        assert len(mandatory) + 1 <= 3
+        if replacement != "\u2013":
+            assert len(replacement.format(**values).split()) <= 12
+        subject_scenes += "ch\u00f3" in " ".join(mandatory).lower()
+    assert rows[0][0][0][0] == "keep"
+    assert subject_scenes >= 3
+
+
+@pytest.mark.parametrize("value", ["[keep]Broken.", "[mystery]Broken.[/mystery]", "Broken.[/keep]", "[part]Broken.[/keep]"])
+def test_bad_markers_fail_clearly(value):
+    with pytest.raises(ValueError, match="marker"):
+        _marked_sentences(value)

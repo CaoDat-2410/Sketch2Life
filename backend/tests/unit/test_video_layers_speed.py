@@ -227,6 +227,7 @@ def test_a_real_video_is_joined_from_final_clips(layers) -> None:
     plan = _plan()
     cut = replace(
         plan,
+        total_frames=36,  # the joined video runs for the planned length
         scenes=tuple(
             replace(item, start_frame=number * 12, target_frames=12, hold_frames=0, lines=())
             for number, item in enumerate(plan.scenes[:3])

@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { BackendApiError, createIdempotencyKey } from "../../../shared/api/backendApi";
 import { teacherProfileShareApi, type ParentSharedProfile } from "../../../shared/api/teacherProfileShareApi";
 import { Button, FormField, StatusBadge, formatDateDdMmYyyy } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { teacherAgeBandLabel } from "../services/ageBands";
 import { FormActionBar } from "./FormActionBar";
 
@@ -24,6 +25,7 @@ function shareError(cause: unknown, reading = false): string {
 export function TeacherParentSharePanel({ organizationId, classId, childId, canAccept }: {
   organizationId: string; classId: string; childId: string; canAccept: boolean;
 }) {
+  const touchedFields = useTouchedFields();
   const [shared, setShared] = useState<ParentSharedProfile | null>(null);
   const [status, setStatus] = useState("Đang kiểm tra chia sẻ…");
   const [code, setCode] = useState("");
@@ -61,7 +63,7 @@ export function TeacherParentSharePanel({ organizationId, classId, childId, canA
     try {
       await teacherProfileShareApi.accept(organizationId, classId, childId, normalizedCode, key);
       keys.current.delete(signature);
-      setCode("");
+      setCode(""); touchedFields.reset();
       setConfirming(false);
       const profile = await teacherProfileShareApi.getSharedProfile(organizationId, classId, childId);
       setShared(profile);
@@ -95,8 +97,8 @@ export function TeacherParentSharePanel({ organizationId, classId, childId, canA
           </div>
         </div>}
         {canAccept && !shared && <div className="tp-share-form">
-          <FormField label="Mã do phụ huynh cung cấp" htmlFor={`parent-share-code-${childId}`} help="Nhập mã gồm 16–64 ký tự do phụ huynh gửi.">
-            <input id={`parent-share-code-${childId}`} className="cozy-input" value={code} maxLength={64} disabled={busy} autoComplete="off" onChange={(event) => { setCode(event.target.value); setConfirming(false); setError(null); }} />
+          <FormField error={touchedFields.errorFor("code", !validCode, "Mã chia sẻ gồm 16–64 ký tự chữ, số, gạch ngang hoặc gạch dưới.")} label="Mã do phụ huynh cung cấp" htmlFor={`parent-share-code-${childId}`} help="Nhập mã gồm 16–64 ký tự do phụ huynh gửi.">
+            <input onBlur={() => touchedFields.touch("code")} id={`parent-share-code-${childId}`} className="cozy-input" value={code} maxLength={64} disabled={busy} autoComplete="off" onChange={(event) => { setCode(event.target.value); setConfirming(false); setError(null); }} />
           </FormField>
           {!confirming ? (
             <FormActionBar hint={!busy && !validCode ? "Nhập đủ mã chia sẻ hợp lệ để bật nút xác nhận." : undefined}>

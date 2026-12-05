@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import heapq
+import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -37,6 +38,7 @@ from sketch2life.application.video_pipeline.caption_plan import (
     split_clauses,
     to_webvtt,
 )
+from sketch2life.application.video_pipeline.drawn_text import expected_drawn_text
 from sketch2life.application.video_pipeline.learning_timeline import (
     profile_for_learning_source,
     timeline_from_learning,
@@ -47,8 +49,10 @@ from sketch2life.application.video_pipeline.narration_qc import (
     normalize_for_tts,
 )
 from sketch2life.application.video_pipeline.ports import (
+    AssembledVideo,
     AssembleJob,
     AssemblerPort,
+    AssetSafetyRecorderPort,
     NarrationPort,
     PipelineResult,
     PlacedChunk,
@@ -63,9 +67,11 @@ from sketch2life.application.video_pipeline.ports import (
     VideoPipelineError,
     VideoSource,
     VideoValidatorPort,
+    VoiceTempoPort,
 )
 from sketch2life.application.video_pipeline.staging_builder import StagingError, build_staging
 from sketch2life.application.video_pipeline.story_timeline import TimelineError, TimelineLine
+from sketch2life.application.video_pipeline.text_free_check import G4_TEXT_FREE_MISMATCH
 from sketch2life.application.video_pipeline.timeline_planner import (
     LEAD_IN_MS,
     VideoTimelineGeneratorPort,
@@ -84,11 +90,14 @@ from sketch2life.application.video_pipeline.visual_prompt_guard import (
     is_airborne,
     person_is_drawn,
 )
+from sketch2life.domain.drawn_text_check import DrawnText, TextMaskRegion
 from sketch2life.domain.layer_beats import scene_beats, scene_facts
 from sketch2life.domain.layer_scene import Beat
 from sketch2life.domain.layer_stage import light_of, scene_words
+from sketch2life.domain.learning_script import LearningScriptError, fits_voice, voice_tempo_of
 from sketch2life.domain.video_direction import checked_direction
 
+_LOG = logging.getLogger(__name__)
 TAIL_AFTER_VOICE_MS = 80
 NARRATION_ATTEMPTS = 2
 _TOLERATED_AUDIO_PROBLEMS = frozenset({"AUDIO_SPEECH_RATE_OUT_OF_BAND", "AUDIO_EDGE_SILENCE"})
@@ -293,6 +302,11 @@ def prepare_ahead(
     return len(plan.scenes)
 
 
+def _motion_family(renderer: object, jobs: Mapping[int, SceneRenderJob]) -> str | None:
+    read = getattr(renderer, "motion_family", None)
+    return None if read is None else read(tuple(jobs.values()))
+
+
 class VideoPipeline:
     def __init__(
         self,
@@ -307,7 +321,9 @@ class VideoPipeline:
         check_mode: str = "off",
         report_wait_seconds: float = REPORT_WAIT_SECONDS,
         frame_wait_seconds: float = FRAME_WAIT_SECONDS,
+        voice_tempo: VoiceTempoPort | None = None,
     ) -> None:
+        self._tempo = voice_tempo
         self._generator = timeline_generator
         self._preparation = preparation
         self._renderer = renderer
@@ -327,7 +343,12 @@ class VideoPipeline:
         *,
         progress: ProgressCallback | None = None,
         cancelled: Callable[[], bool] | None = None,
+        safety: AssetSafetyRecorderPort | None = None,
+        drawn_text_check: bool = False,
+        text_free_check: bool = False,
     ) -> PipelineResult:
+        if text_free_check and not drawn_text_check:
+            raise VideoPipelineError(G4_TEXT_FREE_MISMATCH)
         def report(stage: str, scene: int | None, count: int) -> None:
             if progress is not None:
                 progress(stage, scene, count)
@@ -344,6 +365,7 @@ class VideoPipeline:
         if main is None:
             raise VideoPipelineError("VIDEO_MAIN_SUBJECT_MISSING")
 
+        tempo = self._checked_tempo(source, profile)
         report(STAGE_PLANNING, None, profile.scene_count)
         check_cancel()
         self._warm_up()
@@ -377,7 +399,7 @@ class VideoPipeline:
         try:
             prep: dict[int, Future[PreparedScene]] = {}
             batch_prepare = getattr(self._preparation, "prepare_many", None)
-            narration_future = voice.submit(self._narrate_all, plan, profile, source)
+            narration_future = voice.submit(self._narrate_all, plan, profile, source, tempo)
             if batch_prepare is not None:
                 prep_jobs = [_prep_job(scene, source, labels, main, staged) for scene in plan.scenes]
                 prepared_batch = c2.submit(lambda: _retried(lambda: batch_prepare(prep_jobs)))
@@ -427,6 +449,7 @@ class VideoPipeline:
                     plan, spoken = self._fitted(plan, spoken)
                 else:
                     plan = self._lengthened(plan, spoken)
+                _check_band_length(plan, spoken, profile)
             clips: list[SceneClip] = []
             words = scene_words(source.learning or {})
             jobs = {
@@ -442,11 +465,32 @@ class VideoPipeline:
                 )
                 for scene in plan.scenes
             }
+            expected_text = None
+            if drawn_text_check:
+                read_subject = getattr(self._renderer, "prepared_subject", None)
+                readings = (
+                    {index: read_subject(job) for index, job in jobs.items()}
+                    if read_subject else {}
+                )
+                expected_text = expected_drawn_text(source, tuple(jobs.values()), readings)
+                jobs = {
+                    index: replace(
+                        job, expected_drawn_text=expected_text, text_free_check=text_free_check,
+                    )
+                    for index, job in jobs.items()
+                }
             check_assets = getattr(self._renderer, "check_safety_assets", None)
             if not callable(check_assets):
                 raise VideoPipelineError("G3_UNKNOWN")
             check_step()
-            check_assets(tuple(jobs.values()))
+            if safety is None:
+                check_assets(tuple(jobs.values()))
+            else:
+                check_assets(
+                    tuple(jobs.values()),
+                    record=safety.record_assets,
+                    history=safety.asset_history,
+                )
             checks: dict[int, Future[tuple[str, ...]]] = {}
             # A batch-capable renderer gets all scenes unless per-scene checking is enabled.
             many = None if self._scene_check else getattr(self._renderer, "render_many", None)
@@ -495,11 +539,26 @@ class VideoPipeline:
         check_cancel()
         placements = spoken or _slots(line_audio, profile, source)
         plan, chunks, cues = self._place(plan, profile, placements, source)
-        video = self._assembler.assemble(
-            AssembleJob(
-                plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues),
-                # Part overlays use the renderer's spoken beats. Assembler labels have fixed timing.
-            )
+        assembly = AssembleJob(
+            plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues),
+            # Part overlays use the renderer's spoken beats. Assembler labels have fixed timing.
+            expected_drawn_text=expected_text,
+            text_free_check=text_free_check,
+        )
+        assemble_recorded = getattr(self._assembler, "assemble_recorded", None)
+        assembled: AssembledVideo | None = (
+            assemble_recorded(assembly) if drawn_text_check and assemble_recorded else None
+        )
+        if text_free_check and (
+            assembled is None or not assembled.published_master or not assembled.text_free_video
+        ):
+            raise VideoPipelineError(G4_TEXT_FREE_MISMATCH)
+        video = self._assembler.assemble(assembly) if assembled is None else assembled.video
+        # G4: hashed again after composition, so an asset swapped since its check has no receipt.
+        composed_assets = getattr(self._renderer, "composed_assets", None)
+        composed = (
+            composed_assets(tuple(jobs.values()))
+            if safety is not None and composed_assets is not None else None
         )
 
         report(STAGE_CHECKING, None, count)
@@ -517,6 +576,19 @@ class VideoPipeline:
             report=validation,
             backgrounds=backgrounds,
             findings=findings,
+            assembly=assembly,
+            composed=composed,
+            motion_family=_motion_family(self._renderer, jobs),
+            voice_tempo=tempo,
+            drawn_text=None if assembled is None else _published_drawn_text(assembly, assembled),
+            expected_drawn_text=expected_text,
+            text_free_video=assembled.text_free_video if text_free_check and assembled else None,
+            published_master=assembled.published_master if text_free_check and assembled else None,
+            text_mask_regions=published_text_mask_regions(assembly, assembled)
+            if text_free_check and assembled else None,
+            dropped_labels=0 if assembled is None else (
+                assembled.dropped_labels + sum(clip.dropped_labels for clip in clips)
+            ),
         )
 
     def _bad_backgrounds(self, checks: dict[int, Future[tuple[str, ...]]]) -> list[int]:
@@ -599,7 +671,25 @@ class VideoPipeline:
         job = _prep_job(scene, source, labels, main, staged, plate_attempt)
         return _retried(lambda: self._preparation.prepare(job))
 
-    def _narrate_all(self, plan: VideoPlan, profile: AgeBandProfile, source: VideoSource) -> list[_LineAudioResult]:
+    def _checked_tempo(self, source: VideoSource, profile: AgeBandProfile) -> float:
+        """The tempo of the stored story, refused before any work: a run never falls back to 1.0,
+        because the accepted lengths assume the stored tempo."""
+
+        try:
+            tempo = voice_tempo_of(source.learning)
+        except LearningScriptError:
+            raise VideoPipelineError("VIDEO_NARRATION_TEMPO_INVALID") from None
+        if tempo == 1.0:
+            return tempo
+        if not fits_voice(profile.scene_count, profile.scene_seconds):
+            raise VideoPipelineError("VIDEO_NARRATION_TEMPO_INVALID")
+        if self._tempo is None:
+            raise VideoPipelineError("VIDEO_NARRATION_TEMPO_UNAVAILABLE")
+        return tempo
+
+    def _narrate_all(
+        self, plan: VideoPlan, profile: AgeBandProfile, source: VideoSource, tempo: float = 1.0
+    ) -> list[_LineAudioResult]:
         ready = self._spoken_together(_spoken_clauses(plan))
         results: list[_LineAudioResult] = []
         for scene in plan.scenes:
@@ -607,7 +697,7 @@ class VideoPipeline:
                 lane = "dialogue" if line.speaker_ref else "narration"
                 chunks = []
                 for clause in split_clauses(line.text):
-                    chunks.append(self._synthesize_checked(clause, profile, ready))
+                    chunks.append(self._synthesize_checked(clause, profile, ready, tempo))
                 results.append(
                     _LineAudioResult(
                         line=line, lane=lane, scene_index=scene.index, chunks=tuple(chunks)
@@ -628,7 +718,7 @@ class VideoPipeline:
             return {}
 
     def _synthesize_checked(
-        self, clause: str, profile: AgeBandProfile, ready: dict[str, bytes]
+        self, clause: str, profile: AgeBandProfile, ready: dict[str, bytes], tempo: float = 1.0
     ) -> tuple[bytes, int, int, int]:
         spoken = normalize_for_tts(clause).spoken
         last_problem = "AUDIO_UNKNOWN"
@@ -636,6 +726,11 @@ class VideoPipeline:
             wav = ready.get(spoken) if attempt == 0 else None
             if wav is None:
                 wav = _retried(lambda: self._narration.synthesize(spoken))
+            if tempo != 1.0:
+                # Before measuring, so quality checks, trimming, fitting, captions and the track
+                # all see the same audio.
+                assert self._tempo is not None  # checked at the start of the run
+                wav = self._tempo.stretch(wav, tempo)
             try:
                 measured = analyse_wav(wav)
             except ValueError as error:
@@ -736,6 +831,55 @@ class VideoPipeline:
         return plan, chunks, cues
 
 
+def _published_drawn_text(
+    assembly: AssembleJob, assembled: AssembledVideo,
+) -> tuple[DrawnText, ...] | None:
+    if assembled.drawn_text is None:
+        return None
+    records = list(assembled.drawn_text)
+    clips = {clip.scene_index: clip for clip in assembly.clips}
+    for scene in assembly.plan.scenes:
+        clip = clips[scene.index]
+        if clip.drawn_text is None:
+            return None
+        start = scene.start_frame * 1000 / FPS
+        last_frame = (scene.target_frames - 1) * 1000 / FPS
+        for record in clip.drawn_text:
+            if record.start_ms > last_frame:
+                continue  # the assembler trims any extra frames
+            held = scene.hold_frames if record.start_ms == last_frame else 0
+            records.append(replace(
+                record, start_ms=start + record.start_ms,
+                end_ms=start + record.end_ms + held * 1000 / FPS,
+            ))
+    return tuple(records)
+
+
+def published_text_mask_regions(
+    assembly: AssembleJob, assembled: AssembledVideo,
+) -> tuple[TextMaskRegion, ...] | None:
+    if assembled.text_mask_regions is None:
+        return None
+    regions = list(assembled.text_mask_regions)
+    clips = {clip.scene_index: clip for clip in assembly.clips}
+    for scene in assembly.plan.scenes:
+        clip_regions = clips[scene.index].text_mask_regions
+        if clip_regions is None:
+            return None
+        for region in clip_regions:
+            frame = round(region.start_ms * FPS / 1000)
+            if frame >= scene.target_frames:
+                continue
+            end = round(region.end_ms * FPS / 1000)
+            if end == scene.target_frames:
+                end += scene.hold_frames
+            regions.append(replace(
+                region, start_ms=(scene.start_frame + frame) * 1000 / FPS,
+                end_ms=(scene.start_frame + end) * 1000 / FPS,
+            ))
+    return tuple(regions)
+
+
 _Slots = dict[tuple[int, str], tuple[_LineAudioResult, tuple[int, ...]]]
 
 
@@ -834,6 +978,31 @@ def _frames_needed(plan: VideoPlan, slots: _Slots) -> dict[int, int]:
         if missing_ms > 0:
             needed[scene.index] = math.ceil(missing_ms * FPS / 1000)
     return needed
+
+
+def _check_band_length(plan: VideoPlan, slots: _Slots, profile: AgeBandProfile) -> None:
+    """Check 2 (story plan Rev7 F): alert above the band target, fail above the hard maximum.
+
+    Only scene numbers and planned lengths are logged.
+    """
+    held = _frames_needed(plan, slots)  # what placement will still add on the last frames
+    frames = {
+        scene.index: scene.target_frames + scene.hold_frames + held.get(scene.index, 0)
+        for scene in plan.scenes
+    }
+    total = sum(frames.values())
+    scenes = ",".join(f"{index}:{count / FPS:.2f}" for index, count in frames.items())
+    for index, count in frames.items():
+        if count > profile.scene_seconds * FPS:
+            _LOG.info("video_plan_long_scene scene=%d seconds=%.2f", index, count / FPS)
+    if total > profile.hard_max_seconds * FPS:
+        _LOG.error("video_plan_refused code=VIDEO_PLAN_OVER_BAND_LIMIT scenes=%s", scenes)
+        raise VideoPipelineError("VIDEO_PLAN_OVER_BAND_LIMIT")
+    if total > profile.total_seconds * FPS:
+        _LOG.error(
+            "operational_alert code=VIDEO_PLAN_OVER_BAND_TARGET total_seconds=%.2f scenes=%s",
+            total / FPS, scenes,
+        )
 
 
 def _beats(scene: ScenePlan, slots: _Slots, source: VideoSource) -> tuple[Beat, ...]:

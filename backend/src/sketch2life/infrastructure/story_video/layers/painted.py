@@ -28,12 +28,13 @@ from sketch2life.application.video_pipeline.ports import (
     PropCutterPort,
     VideoPipelineError,
 )
+from sketch2life.domain.story_video.approved_catalogue import nearest_place, nearest_prop
 from sketch2life.infrastructure.story_video.layers.art import (
     cut_subject,
     drawn_mask,
     paper_mask,
 )
-from sketch2life.infrastructure.story_video.layers.things import prop_code, prop_picture
+from sketch2life.infrastructure.story_video.layers.things import prop_picture
 
 _LOG = logging.getLogger(__name__)
 TRIES: Final = 3
@@ -79,14 +80,8 @@ class _Wanted:
 def _wanted(
     drawing_sha256: str, direction: Mapping[str, Any], light: str
 ) -> list[_Wanted]:
-    background = str(direction["background_en"])
+    background = nearest_place(direction["background_en"])
     listed = [_Wanted((drawing_sha256, "background", background, light), background)]
-    for prop in direction.get("props", ()):
-        name = str(prop["name_en"])
-        if prop_code(name) is not None:
-            continue  # an approved code is drawn by the engine: never painted, never missing
-        # A prop is painted on white paper; the scene's light is laid on it when it is drawn.
-        listed.append(_Wanted((drawing_sha256, "prop", name, "day"), name))
     return listed
 
 
@@ -181,18 +176,15 @@ class PictureStudio:
             if (picture := pictures[group[0].key]) is not None
         ]
         scenes = []
-        for index, ((drawing, direction, _light), (background, *others)) in enumerate(zip(jobs, wanted, strict=True)):
-            asked = iter(others)
+        for index, ((drawing, direction, _light), group) in enumerate(zip(jobs, wanted, strict=True)):
+            background = group[0]
             listed = []
             for prop in direction.get("props", ()):
-                code = prop_code(str(prop["name_en"]))
-                picture = (
-                    pictures[next(asked).key] if code is None
-                    else prop_picture(code, _DRAWN_TALL)
-                )
+                code = nearest_prop(prop["name_en"])
+                picture = prop_picture(code, _DRAWN_TALL)
                 if picture is not None:
                     listed.append(
-                        PaintedProp(code or prop["name_en"], prop["side"], prop["size"], picture)
+                        PaintedProp(code, prop["side"], prop["size"], picture)
                     )
             props = tuple(listed)
             scenery = pictures[background.key]

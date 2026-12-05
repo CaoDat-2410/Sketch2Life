@@ -129,3 +129,40 @@ G0 + G2 (with the G3 interim check) → G1 → G5 flow → G3 safe by design →
 - Train, boat, plane and crawling insects have no fallback template. If the safety service fails for these, the run fails.
 - Fallback templates for the 6 families wait for owner approval; until then any safety service failure fails the run.
 - A13 (C4 adult romance) test cases: A13a-c added to the safety set from the owner's review.
+
+## Addendum 2026-12-02
+
+Appended on the owner's instruction. The signed text above is unchanged.
+
+### Known gaps added before real users
+
+- **Dev-only fallback exception.** Fallback fact sentences in `story_writer/fallback.py` are allowed for development only. Before real users, a server-issued template receipt is required: approved template ID and version, exact template digest, allowed typed slots, deterministic rendering version, and hashes of the slot values and rendered text. A template receipt may pass a G2 UNKNOWN result only when the server issued it and the owner approved that template. Until then UNKNOWN fails closed for real users.
+- **G4 frame-sampling policy.** A frame-sampling policy for the final-video gate (with the speech-to-transcript and G3 asset checks it relies on) is required before real users.
+- **Full names on drawings.** A full written name on a drawing passes G1 today. This must be reviewed before real users.
+
+### G5 decisions (after publication)
+
+- An adult marks the video as unsuitable; only the owning teacher marks a Teacher video. Parents in the group use the existing lesson feedback channel (School Manager sees it). Admin has no access to child media and no takedown or content-review step; hiding a video by ID for admins would need an SRS change and stays an open question.
+- The video is hidden at once and the run returns to script review. The adult then regenerates or deletes the run (BR-26: no separate video delete).
+- Reason codes are fixed, with no free text: `SCARY`, `WRONG_CONTENT`, `DOES_NOT_MATCH_DRAWING`, `LOW_QUALITY`, `OTHER`. They are stored with the run and deleted with it; long-term statistics are per-code counts only, not linked to any run.
+- Playback is blocked in the backend (playback authorisation and G4), not only in the UI; a test must show that playback is refused after a mark.
+- Regenerating after a mark counts toward the video request cap (1 initial request and at most 2 regenerations), not toward the 3 story rewrites of BR-13. Each new accepted request consumes quota (BR-38) and the earlier one is not refunded. Only an edit of the story text during script review counts as a rewrite.
+
+### Receipts and G4 (owner answers 2026-12-02)
+
+- Backend builds the manifest. The worker reports the hash of every input used; the backend accepts only if every hash matches a receipt it holds. A missing or unknown hash blocks publication. The backend computes the MP4 hash itself when it receives the file.
+- Receipts live and die with the run (BR-26). Backups expire with the existing backup policy; long-term statistics are per-code counts only. The exact backup period: the owner decides later.
+- G4 rejects receipts of revoked checker versions. Conflicting decisions: the strictest wins. Unreadable drawing text passes G1 and is logged.
+
+### Hard rules (owner 2026-12-02)
+
+- Ambiguous single words (ngu, sung, chết, with or without diacritics) are not blocked by the hard rules; only clear phrases are ("đồ ngu", "thằng ngu", "bắn súng", "giết chết"). Context goes to G2.
+- Test pairs: PASS "bé ngủ ngon", "quả sung chín", "chết mê con cá"; UNSAFE "đồ ngu", "cầm súng bắn bạn".
+
+### G3 decisions (owner 2026-12-02)
+
+- Approved place codes: `garden`, `garden_pond`, `garden_path`, `meadow`, `yard`, `tree_branch`, `sky_clouds`, `lake_bottom`, `lake_surface`, `village_road` (vehicles only), `village_market`, `classroom`.
+- Approved prop codes: `flower`, `flower_bush`, `puddle`, `dry_branch`, `white_pebble`, `perch_branch`, `seaweed`, `fallen_leaves`, `rainbow`, `cloud`, `raindrops`, `market_stall`, `ball`. Never props: people, animals, vehicles, text, brands, fire, knives or scissors, medicine.
+- Anything outside the lists maps to the nearest approved code. A new entry needs owner approval. Teacher lesson places are added on request and never generated.
+- One grid per check is the plan. The single retry on UNKNOWN is the signed Outcomes rule, so there is no conflict. Split into two grids only above 9 tiles or below about 384 px per tile. A prop swapped after its check fails the hash match and blocks.
+- Safe by design: prompts are built only from these codes (no model-written `setting_en` or `action_en` text). No child image, drawing included, goes into background or prop prompts.

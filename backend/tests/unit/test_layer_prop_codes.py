@@ -104,7 +104,7 @@ def test_the_engine_knows_exactly_the_approved_codes() -> None:
     assert [prop_code(code) for code in APPROVED] == list(APPROVED)
     assert prop_code("White Pebble") == "white_pebble"
     assert prop_code("a big red barn") is None
-    assert prop_code("yellow flower") is None  # a free name is still the painter's
+    assert prop_code("yellow flower") is None  # the studio maps a free name to a code first
 
 
 @pytest.mark.parametrize("code", APPROVED)
@@ -162,7 +162,7 @@ def test_an_approved_code_is_never_sent_to_the_painter_and_is_always_there() -> 
     assert [prop.name for prop in scene.props] == list(APPROVED[:3])
 
 
-def test_a_free_prop_name_is_still_painted_beside_a_drawn_code() -> None:
+def test_a_free_prop_name_is_read_as_an_approved_code_and_never_painted() -> None:
     painter = _Painter()
     direction = {"background_en": "A sunny garden.", "props": [
         {"name_en": "wooden gate", "side": "left", "size": "medium"},
@@ -171,8 +171,8 @@ def test_a_free_prop_name_is_still_painted_beside_a_drawn_code() -> None:
 
     scene = PictureStudio(painter, _Checker()).scene("d" * 64, direction, "day")
 
-    assert set(painter.props) == {"wooden gate"}
-    assert [prop.name for prop in scene.props] == ["puddle"]  # blank paper is no gate
+    assert painter.props == []
+    assert [prop.name for prop in scene.props] == ["flower", "puddle"]  # a gate is no approved prop
 
 
 def _settings(painter: _Painter | None = None):
@@ -257,3 +257,156 @@ def test_a_small_thing_of_the_ground_stays_small_and_on_the_ground(code) -> None
     ground = setting.backdrop.ground_y * SIZE[1]
     assert thing.picture.height <= 0.16 * SIZE[1]
     assert abs(thing.corner[1] + thing.picture.height - ground) <= 0.06 * SIZE[1]
+
+@pytest.mark.parametrize("facing", ["left", "right"])
+@pytest.mark.parametrize("code", ["puddle", "fallen_leaves", "dry_branch"])
+@pytest.mark.parametrize("action", ["stay", "cross"])
+def test_obstacle_lies_ahead_and_is_body_length(code, action, facing) -> None:
+    assets = prepared(Reader(), Cutter()).layers
+    assets = replace(assets, facing=facing, pictured=ScenePictures(
+        Image.new("RGB", SIZE, (150, 200, 110)),
+        (PaintedProp(code, "right", "medium", prop_picture(code, 240)),),
+    ))
+    words = (SceneWords(1, "Na walks.", proposed=Proposal(action=action), directed=True),)
+    setting = setting_of(assets, words, 1, SIZE)
+    obstacle = setting.things[0]
+    centre = obstacle.corner[0] + obstacle.picture.width / 2
+    if action == "stay":
+        assert (centre > SIZE[0] / 2) == (facing == "right")
+    else:
+        assert 0.3 * SIZE[0] < centre < 0.7 * SIZE[0]
+    bounds = obstacle.picture.getchannel("A").getbbox()
+    assert bounds is not None
+    assert bounds[2] - bounds[0] >= assets.renderer._subject.width * setting.subject_size - 1
+    if code == "puddle":
+        assert obstacle.picture.height >= 0.13 * SIZE[1] - 1
+    if action == "cross":
+        from sketch2life.domain.layer_scene import LayerScene
+
+        renderer = assets.renderer
+        scene, _ = renderer._ready(LayerScene(3000, "rest", "none", ()), setting)
+        samples = [(renderer._way(scene, ms)[0] * SIZE[0], setting.shift(ms / 3000))
+                   for ms in (frame * 1000 / 24 for frame in range(73))]
+        for _, shift in samples:
+            assert obstacle.corner[0] + shift >= 0
+            assert obstacle.corner[0] + shift + obstacle.picture.width <= SIZE[0]
+        relative = [x - shift for x, shift in samples]
+        assert min(relative) < obstacle.corner[0]
+        assert max(relative) > obstacle.corner[0] + obstacle.picture.width
+
+
+@pytest.mark.parametrize("facing", ["left", "right"])
+def test_seaweed_is_between_swimmer_and_goal(facing) -> None:
+    assets = prepared(Reader("swim"), Cutter()).layers
+    assets = replace(assets, family="swim", facing=facing, pictured=ScenePictures(
+        Image.new("RGB", SIZE, (150, 200, 110)),
+        tuple(PaintedProp(code, "right", "medium", prop_picture(code, 240))
+              for code in ("white_pebble", "seaweed")),
+    ))
+    words = (SceneWords(1, "A fish swims.", proposed=Proposal(action="go_to"), directed=True),)
+    setting = setting_of(assets, words, 1, SIZE)
+    positions = {p.name: p.corner[0] + p.picture.width / 2 for p in setting.things}
+    if facing == "right":
+        assert .2 * SIZE[0] < positions["seaweed"] < positions["white_pebble"]
+    else:
+        assert .8 * SIZE[0] > positions["seaweed"] > positions["white_pebble"]
+    from sketch2life.domain.layer_scene import LayerScene
+
+    renderer = assets.renderer
+    scene, _ = renderer._ready(LayerScene(3000, "rest", "none", ()), setting)
+    seaweed = next(p for p in setting.things if p.name == "seaweed")
+    positions = [renderer._way(scene, frame * 1000 / 24)[0] * SIZE[0]
+                 for frame in range(73)]
+    assert min(positions) < seaweed.corner[0]
+    assert max(positions) > seaweed.corner[0] + seaweed.picture.width
+    assert all(seaweed.corner[0] + setting.shift(ms / 3000) >= 0 and
+               seaweed.corner[0] + setting.shift(ms / 3000) + seaweed.picture.width <= SIZE[0]
+               for ms in (frame * 1000 / 24 for frame in range(73)))
+
+
+def test_wag_changes_the_rigged_dog_tail() -> None:
+    from PIL import ImageChops
+
+    from sketch2life.domain.layer_scene import LayerScene
+    from sketch2life.domain.layer_stage import Stage
+    from sketch2life.infrastructure.story_video.layers.setting import setting_for
+
+    assets = prepared(Reader(), Cutter()).layers
+    renderer = assets.renderer
+    setting = setting_for(Stage("garden", action="wag"), 2, SIZE, key="dog")
+    scene, _ = renderer._ready(LayerScene(3000, "rest", "none", ()), setting)
+    first = renderer._parts(None, 0, .25, 0, 0, 1, None)
+    second = renderer._parts(None, 0, .75, 0, 0, 1, None)
+    assert ImageChops.difference(first, second).getbbox() is not None
+
+
+def test_wag_moves_the_tail_throughout_the_scene(monkeypatch) -> None:
+    from PIL import ImageChops
+
+    from sketch2life.domain.layer_scene import LayerScene
+    from sketch2life.domain.layer_stage import Stage
+    from sketch2life.infrastructure.story_video.layers.bend import BendingRig
+    from sketch2life.infrastructure.story_video.layers.setting import setting_for
+
+    amounts = []
+    wagging = BendingRig.wagging
+
+    def record_wag(rig, seconds, amount, **kwargs):
+        amounts.append(amount)
+        return wagging(rig, seconds, amount, **kwargs)
+
+    monkeypatch.setattr(BendingRig, "wagging", record_wag)
+    renderer = prepared(Reader(), Cutter()).layers.renderer
+    setting = setting_for(Stage("garden", action="wag"), 2, SIZE, key="dog")
+    scene, _ = renderer._ready(LayerScene(6000, "rest", "none", ()), setting)
+    for ms in (600, 3000, 5400):
+        first = renderer._pose(scene, ms, 1)[0]
+        second = renderer._pose(scene, ms + 200, 1)[0]
+        assert ImageChops.difference(first, second).getbbox() is not None, ms
+    renderer._pose(scene, 5940, 1)
+    assert amounts and all(amount == 1 for amount in amounts)
+
+
+def test_success_flower_sways() -> None:
+    from PIL import ImageChops
+
+    from sketch2life.domain.layer_scene import LayerScene
+    from sketch2life.domain.layer_stage import Stage
+    from sketch2life.infrastructure.story_video.layers.setting import setting_for
+
+    assets = prepared(Reader(), Cutter()).layers
+    prop = PaintedProp("flower", "right", "medium", prop_picture("flower", 240))
+    setting = setting_for(Stage("garden", action="wag"), 2, SIZE, key="dog", painted=ScenePictures(
+        Image.new("RGB", SIZE, (150, 200, 110)), (prop,),
+    ))
+    renderer = assets.renderer
+    scene, _ = renderer._ready(LayerScene(3000, "rest", "none", ()), setting)
+    thing = setting.things[0]
+    x, y = thing.corner
+    region = (x, y, x + thing.picture.width, y + thing.picture.height // 2)
+    first = renderer._frame(scene, 550, 1).crop(region)
+    second = renderer._frame(scene, 1650, 1).crop(region)
+    assert ImageChops.difference(first, second).getbbox() is not None
+
+
+@pytest.mark.parametrize("facing", ["left", "right"])
+def test_cloud_drifts_away_at_least_its_width(facing) -> None:
+    from sketch2life.domain.layer_scene import LayerScene
+    from sketch2life.domain.layer_stage import Stage
+    from sketch2life.infrastructure.story_video.layers.setting import setting_for
+
+    assets = prepared(Reader(), Cutter()).layers
+    prop = PaintedProp("cloud", "right", "medium", prop_picture("cloud", 240))
+    setting = setting_for(Stage("garden", action="stay"), 2, SIZE, key="cloud", facing=facing,
+                          painted=ScenePictures(Image.new("RGB", SIZE, (0, 0, 0)), (prop,)))
+    renderer = assets.renderer
+    scene, _ = renderer._ready(LayerScene(3000, "rest", "none", ()), setting)
+    centres = []
+    for ms in (0, 750, 1500, 2250, 3000):
+        frame = renderer._frame(scene, ms, 1).crop((0, 0, SIZE[0], 200)).convert("L")
+        bounds = frame.point(lambda value: 255 if value > 150 else 0).getbbox()
+        assert bounds is not None
+        centres.append((bounds[0] + bounds[2]) / 2)
+    direction = -1 if facing == "left" else 1
+    assert all(direction * (b - a) >= 0 for a, b in zip(centres, centres[1:], strict=False))
+    assert direction * (centres[-1] - centres[0]) >= setting.things[0].picture.width - 1

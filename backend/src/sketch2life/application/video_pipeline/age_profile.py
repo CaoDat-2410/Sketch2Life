@@ -16,6 +16,9 @@ MIN_SCENES: Final = 5
 MAX_SCENES: Final = 15
 MAX_SCENE_FRAMES: Final = 473
 MIN_SCENE_FRAMES: Final = 25
+# Story plan Rev7 F, owner decision 2026-12-03: a planned learning video longer than this fails;
+# a band without an entry is held to the SRS maximum only.
+BAND_HARD_MAX_SECONDS: Final[dict[str, int]] = {"36-71": 38}
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +39,10 @@ class AgeBandProfile:
     @property
     def total_seconds(self) -> int:
         return self.scene_count * self.scene_seconds
+
+    @property
+    def hard_max_seconds(self) -> int:
+        return min(BAND_HARD_MAX_SECONDS.get(self.band, MAX_TOTAL_SECONDS), MAX_TOTAL_SECONDS)
 
 
 AGE_BANDS: Final[tuple[AgeBandProfile, ...]] = (
@@ -119,6 +126,7 @@ _validate_table()
 __all__ = [
     "AGE_BANDS",
     "AgeBandProfile",
+    "BAND_HARD_MAX_SECONDS",
     "FPS",
     "CHARS_PER_WORD",
     "MAX_SCENES",

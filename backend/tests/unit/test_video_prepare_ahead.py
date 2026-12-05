@@ -138,8 +138,10 @@ def test_the_video_reuses_five_prepared_backgrounds_and_all_clauses():
             raise AssertionError("the warmed clause should be reused")
 
     source = replace(_learning_source(), drawing_png=job().drawing_png)
-    for n, scene in enumerate(source.learning["scenes"], 1):
-        scene["direction"] = {"background_en": f"A sunny garden with {n} shrubs.", "props": []}
+    # Scenery is painted once per approved place and light: five places make five paintings.
+    places = ("A sunny garden.", "A wide meadow.", "A small yard.", "A classroom.", "A calm lake.")
+    for n, (scene, place) in enumerate(zip(source.learning["scenes"], places, strict=True), 1):
+        scene["direction"] = {"background_en": place, "props": []}
         scene["stage"] = {"light": "evening" if n == 5 else "day"}
     painter, checker, voice = Painter(), Checker(), Voice()
     prep = LayersScenePreparation(studio=PictureStudio(painter, checker))

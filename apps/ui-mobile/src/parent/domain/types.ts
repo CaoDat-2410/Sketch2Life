@@ -862,6 +862,7 @@ export type ParentStoryRewriteRequestV1 = {
 };
 
 export type ParentVideoReasonCodeV1 = 'QUALITY_LOW' | 'NOT_MATCHING_STORY' | 'CONTENT_CONCERN' | 'OTHER';
+export type ParentVideoUnsuitableReasonCodeV1 = 'SCARY' | 'WRONG_CONTENT' | 'DOES_NOT_MATCH_DRAWING' | 'LOW_QUALITY' | 'OTHER';
 
 export type ParentVideoGenerationStateV1 =
   | 'ADMISSION_PENDING'
@@ -886,7 +887,7 @@ export type ParentVideoRequestV1 = {
 export type ParentVideoUnsuitableRequestV1 = {
   expected_revision: number;
   generation_id: string;
-  reason_code: ParentVideoReasonCodeV1;
+  reason_code: ParentVideoUnsuitableReasonCodeV1;
 };
 
 export type ParentVideoGenerationAcceptedV1 = {

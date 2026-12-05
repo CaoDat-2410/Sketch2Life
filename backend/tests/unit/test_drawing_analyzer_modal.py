@@ -12,6 +12,8 @@ from PIL import Image
 from sketch2life.application.ports.parent_story_inputs import (
     DRAWING_ANALYSIS_FAILED,
     DRAWING_ANALYSIS_UNAVAILABLE,
+    DRAWING_NOT_A_DRAWING,
+    DRAWING_PERSONAL_DATA,
     DrawingAnalysisFailure,
     DrawingAnalysisOutcomeUnknown,
     DrawingAnalysisRequest,
@@ -132,13 +134,21 @@ def test_success_maps_worker_candidate_and_uses_fresh_opaque_ids() -> None:
 
     result = analyzer.analyze(_request(data))
 
+    prepared_png = client.prepared[0].drawing_png
     assert result == DrawingAnalysisResult(
         subject="paper kite",
         visible_features=("long tail", "red diamond", "blue bow", "clouds"),
         confidence=0.75,
         child_count=1,
         safety_checker_version="drawing_input_v1",
+        check_evidence=result.check_evidence,
     )
+    evidence = result.check_evidence
+    assert evidence is not None
+    # G1: both hashes are computed by the backend over bytes it holds, never taken from the worker
+    assert evidence.upload_sha256 == hashlib.sha256(data).hexdigest()
+    assert evidence.model_input_sha256 == hashlib.sha256(prepared_png).hexdigest()
+    assert (evidence.verdict, evidence.reason_code) == ("PASS", "PASS")
     assert storage.keys == ["parent/run-id/derived.png"]
     assert client.calls == 1
     prepared = client.prepared[0]
@@ -291,13 +301,22 @@ def test_the_input_check_runs_before_the_feature_checks(
 ) -> None:
     data = _png_bytes()
     result = {"adult_confirmation_required": True, "visible_features": [], **_SAFE, **fields}
-    analyzer, _, _ = _analyzer(data, output={"result": result})
+    analyzer, _, client = _analyzer(data, output={"result": result})
 
     with pytest.raises(DrawingAnalysisFailure) as failure:
         analyzer.analyze(_request(data))
 
     assert failure.value.code == code
     assert "0901" not in str(failure.value)
+    evidence = failure.value.evidence
+    assert evidence is not None
+    assert evidence.model_input_sha256 == hashlib.sha256(
+        client.prepared[0].drawing_png
+    ).hexdigest()
+    if code in {DRAWING_NOT_A_DRAWING, DRAWING_PERSONAL_DATA}:
+        assert (evidence.verdict, evidence.reason_code) == ("UNSAFE", code)
+    else:
+        assert (evidence.verdict, evidence.reason_code) == ("UNKNOWN", "DRAWING_CHECK_MALFORMED")
 
 
 def test_discarding_a_refused_drawing_deletes_the_original_and_the_derived() -> None:

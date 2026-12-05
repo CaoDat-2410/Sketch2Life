@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import io
 import logging
+import math
 import multiprocessing
 import pickle
 import threading
@@ -25,6 +26,8 @@ from PIL import Image, ImageChops
 
 from sketch2life.application.video_pipeline.age_profile import FPS, MAX_SCENES
 from sketch2life.application.video_pipeline.ports import (
+    AssetVerdict,
+    ComposedAsset,
     PreparedScene,
     SceneClip,
     ScenePrepJob,
@@ -36,6 +39,8 @@ from sketch2life.domain.layer_profiles import PROFILES, STILL, profile_for_subje
 from sketch2life.domain.layer_rig import PART_CONCEPTS, antennae_among, facing_of
 from sketch2life.domain.layer_scene import Beat, LayerScene, Subject, plan_scene
 from sketch2life.domain.layer_stage import SceneWords, plan_stages
+from sketch2life.domain.safety_receipt import PictureDecision
+from sketch2life.infrastructure.story_video.ffmpeg_assembler import encode_text_free_pair_clip
 from sketch2life.infrastructure.story_video.layers.art import (
     SubjectArt,
     bird_beak,
@@ -75,8 +80,13 @@ from sketch2life.infrastructure.story_video.layers.renderer import (
     RenderReport,
     sized_subject,
 )
-from sketch2life.infrastructure.story_video.layers.safety_grid import check_asset_grid
-from sketch2life.infrastructure.story_video.layers.setting import Setting, setting_for
+from sketch2life.infrastructure.story_video.layers.safety_grid import (
+    AssetTile,
+    backdrop_tile,
+    check_asset_grid,
+    picture_tile,
+)
+from sketch2life.infrastructure.story_video.layers.setting import VIEW_SIZE, Setting, setting_for
 from sketch2life.infrastructure.story_video.layers.things import thing_picture, things_for
 from sketch2life.infrastructure.story_video.layers.verbs import travel_spans, travels
 from sketch2life.infrastructure.svg.recipe_guide import find_recipe
@@ -124,6 +134,7 @@ class LayerAssets:
     pictures: Mapping[str, Sequence[Picture]] | None = None
     things: Mapping[str, Image.Image] | None = None  # painted ones, one of each, for this drawing
     pictured: ScenePictures | None = None  # FEAT-101: painted for one scene
+    crossings: tuple[bool, bool] = (False, False)
 
 
 def subject_of(assets: LayerAssets) -> Subject:
@@ -189,6 +200,7 @@ def setting_of(
                 painted=pictures,
                 rain=scene.directed and scene.setting.casefold().startswith("rain "),
                 bird=assets.renderer._bird,
+                subject_width=math.ceil(assets.renderer._subject.width * VIEW_SIZE[stage.view]),
             )
             if spans and setting.stage.action in ("cross", "go_to"):
                 setting = replace(setting, travel=spans)
@@ -656,31 +668,68 @@ class LayersSceneRenderer:
         self.last_report: RenderReport | None = None
         self._lock = threading.Lock()
 
-    def check_safety_assets(self, jobs: Sequence[SceneRenderJob]) -> None:
+    def check_safety_assets(
+        self,
+        jobs: Sequence[SceneRenderJob],
+        *,
+        record: Callable[[Sequence[AssetVerdict]], None] | None = None,
+        history: Callable[[Sequence[str]], Mapping[str, PictureDecision]] | None = None,
+    ) -> None:
         if self._asset_safety is None:
             raise VideoPipelineError("G3_UNKNOWN")
-        pictures = []
+        check_asset_grid(self._asset_tiles(jobs), self._asset_safety, record, history)
+
+    def motion_family(self, jobs: Sequence[SceneRenderJob]) -> str | None:
+        """How the drawn subject moves in this video; ``None`` when its parts were not read."""
+
+        return _assets_of(jobs[0]).family if jobs else None
+
+    def composed_assets(self, jobs: Sequence[SceneRenderJob]) -> tuple[ComposedAsset, ...]:
+        """Every background and prop the scenes compose, once each, in order of first use."""
+
+        found: dict[tuple[str, str], ComposedAsset] = {}
+        for tile in self._asset_tiles(jobs):
+            found.setdefault((tile.kind, tile.sha256), ComposedAsset(tile.kind, tile.sha256))
+        return tuple(found.values())
+
+    def _asset_tiles(self, jobs: Sequence[SceneRenderJob]) -> list[AssetTile]:
+        tiles: list[AssetTile] = []
         for job in jobs:
-            assets = _assets_of(job)
-            renderer = assets.renderer
-            setting = setting_of(assets, job.words, job.scene.index, renderer.size)
+            # The same staging as the drawing of the scene, so the checked set is the composed set.
+            renderer, _scene, setting = self._staged(job)
             backdrop = setting.backdrop if setting is not None else renderer._backdrop
             if backdrop is None:
-                pictures.append(renderer._background)
+                tiles.append(picture_tile("BACKGROUND", renderer._background))
             else:
-                pictures.append(backdrop.at(0))
+                tiles.append(backdrop_tile(backdrop))
                 if backdrop.front is not None:
-                    pictures.append(backdrop.front)
+                    tiles.append(picture_tile("BACKGROUND", backdrop.front))
             if setting is not None:
-                pictures.extend(prop.picture for prop in setting.things)
-        check_asset_grid(pictures, self._asset_safety)
+                tiles.extend(picture_tile("PROP", prop.picture) for prop in setting.things)
+        return tiles
 
     def render(self, job: SceneRenderJob) -> SceneClip:
         renderer, frames = self.frames_of(job)
-        video = self._encode(frames, size=renderer.size, fps=renderer.fps)
+        encode = encode_text_free_pair_clip if job.text_free_check else self._encode
+        video = encode(frames, size=renderer.size, fps=renderer.fps)
+        text_free_video = None
+        if job.text_free_check:
+            clean, clean_frames = self.frames_of(job, hide_text=True)
+            text_free_video = encode(clean_frames, size=clean.size, fps=clean.fps)
         self.last_report = renderer.report
         final = renderer.size == SIZE and renderer.fps == FPS
-        return SceneClip(job.scene.index, video, job.scene.target_frames, final=final)
+        return SceneClip(
+            job.scene.index, video, job.scene.target_frames, final=final,
+            drawn_text=tuple(renderer.report.drawn_text),
+            dropped_labels=len(renderer.report.dropped_labels),
+            text_free_video=text_free_video,
+            text_mask_regions=(
+                tuple(renderer.report.text_mask_regions) if job.text_free_check else None
+            ),
+        )
+
+    def prepared_subject(self, job: SceneRenderJob) -> Subject:
+        return subject_of(_assets_of(job))
 
     def render_many(
         self,
@@ -694,6 +743,7 @@ class LayersSceneRenderer:
 
         for job in jobs:
             _assets_of(job)
+        jobs = self._prepare_crossings(jobs)
         clips: dict[int, SceneClip] = {}
 
         def finished(index: int, clip: SceneClip) -> None:
@@ -714,10 +764,54 @@ class LayersSceneRenderer:
                 finished(job.scene.index, self.render(job))
         return [clips[job.scene.index] for job in jobs]
 
-    def frames_of(self, job: SceneRenderJob) -> tuple[LayerRenderer, Iterable[Image.Image]]:
+    def _prepare_crossings(self, jobs: Sequence[SceneRenderJob]) -> list[SceneRenderJob]:
+        """Plan cuts together before jobs are sent to separate processes."""
+        staged = [self._staged(job) for job in jobs]
+        cuts = []
+        for i in range(len(jobs) - 1):
+            a, b = staged[i], staged[i + 1]
+            aa, bb = _assets_of(jobs[i]), _assets_of(jobs[i + 1])
+            cuts.append(bool(
+                jobs[i + 1].scene.index == jobs[i].scene.index + 1
+                and a[2] is not None and b[2] is not None
+                and a[2].stage.place != b[2].stage.place
+                and aa.family in _TRAVELLERS and aa.family == bb.family
+                and aa.facing in ("left", "right") and aa.facing == bb.facing
+                and aa.renderer._rig is not None and bb.renderer._rig is not None
+            ))
+        # A middle scene needs enough room for both walks and all its facts.
+        for i, (renderer, scene, setting) in enumerate(staged):
+            enter = i > 0 and cuts[i - 1]
+            leave = i < len(cuts) and cuts[i]
+            if not (enter or leave):
+                continue
+            # Crossings bypass the stage walk's obstacle clearance calculation.
+            if setting is not None and any(
+                thing.name in ("puddle", "fallen_leaves", "dry_branch", "seaweed")
+                for thing in setting.things
+            ):
+                if enter:
+                    cuts[i - 1] = False
+                if leave:
+                    cuts[i] = False
+                continue
+            renderer._ready(scene, setting, enter=enter, leave=leave)
+            if enter and renderer._entry is None:
+                cuts[i - 1] = False
+            if leave and renderer._exit is None:
+                cuts[i] = False
+        return [replace(job, layers=replace(
+            _assets_of(job), crossings=(i > 0 and cuts[i - 1], i < len(cuts) and cuts[i])
+        )) for i, job in enumerate(jobs)]
+
+    def frames_of(
+        self, job: SceneRenderJob, *, hide_text: bool = False,
+    ) -> tuple[LayerRenderer, Iterable[Image.Image]]:
         """A scene's own renderer and the frames it draws."""
 
         renderer, scene, setting = self._staged(job)
+        renderer.hide_text = hide_text
+        renderer.record_text_regions = job.text_free_check and not hide_text
         enter, leave = _crossings_of(job, setting)
         return renderer, renderer.frames(
             scene, setting, enter=enter, leave=leave, start_ms=job.scene.start_ms,
@@ -751,6 +845,8 @@ class LayersSceneRenderer:
             is_last=job.scene.index == job.scene_count,
         )
         renderer = copy.copy(assets.renderer)  # a scene's state stays out of the prepared one
+        renderer.text_scene = job.scene.index
+        renderer.expected_drawn_text = job.expected_drawn_text
         setting = setting_of(
             assets, job.words, job.scene.index, renderer.size, job.beats, scene.duration_ms,
         )
@@ -792,11 +888,8 @@ def _assets_of(job: SceneRenderJob) -> LayerAssets:
 
 
 def _crossings_of(job: SceneRenderJob, setting: Setting | None) -> tuple[bool, bool]:
-    """A scene never walks its subject out of or into the picture: the cut to the next setting
-    finds it already standing there, visible from the first frame to the last.
-    """
-    _assets_of(job)
-    return False, False
+    """Use only decisions prepared with both scenes available."""
+    return _assets_of(job).crossings if setting is not None else (False, False)
 
 
 def _drawn_elsewhere(encode: Encode, job: SceneRenderJob) -> SceneClip:

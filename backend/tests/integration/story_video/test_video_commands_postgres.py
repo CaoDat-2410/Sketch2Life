@@ -55,6 +55,7 @@ from sketch2life.infrastructure.story_video.local_adapters import (
 from sketch2life.infrastructure.uploads.resolvers import parent_scope_ref
 from sketch2life.interfaces.http.app import create_app
 from sketch2life.interfaces.http.be1_runtime import get_verified_adult
+from tests.integration.parent_activity_fixture import append_activity_selection
 from tests.unit.test_story_output import valid_story
 
 ISSUER = "synthetic-t1b-issuer"
@@ -454,6 +455,7 @@ class RewriteGenerator:
         self.calls += 1
         story = valid_story()
         story["title"] = f"Rong nho lan {self.calls}"
+        story["_safety_checker"] = "story_safety_v2"
         return StoryGenerationResult(story, f"call-{self.calls}", "fixture-model", "1")
 
 
@@ -508,6 +510,10 @@ def make_rewritable(api: VideoApi, run: ScriptRun) -> RewriteGenerator:
                 },
                 created_at=now,
             )
+        )
+        append_activity_selection(
+            db, principal_of(run.owner), run.run_id, key=uuid4().hex,
+            selection_no=1, created_at=now,
         )
     generator = RewriteGenerator()
     api.app.state.story_generator = generator
@@ -665,7 +671,7 @@ def unsuitable(
     owner: str | None = None,
     key: str | None = None,
     revision: int | None = None,
-    reason: str = "QUALITY_LOW",
+    reason: str = "LOW_QUALITY",
 ) -> Any:
     expected = revision if revision is not None else int(run_row(run.run_id)["revision"])
     return api.client.post(
@@ -753,7 +759,7 @@ def test_unsuitable_returns_the_run_to_the_script_review_and_rejects_the_generat
     generation_before = generations(run.run_id)[0]
     asset = generation_before["output_asset_ref"]
     reservation_calls = list(api.reservation.calls)
-    response = unsuitable(api, run, gid, reason="NOT_MATCHING_STORY")
+    response = unsuitable(api, run, gid, reason="DOES_NOT_MATCH_DRAWING")
     assert response.status_code == 200, response.text
     body = response.json()
     assert set(body) == {"request_id", "story_run"}
@@ -763,7 +769,7 @@ def test_unsuitable_returns_the_run_to_the_script_review_and_rejects_the_generat
     assert response.headers["Content-Location"] == f"/v1/story-runs/{run.run_id}"
     (row,) = generations(run.run_id)
     assert row["state"] == "REJECTED_BY_ADULT"
-    assert row["rejection_reason_code"] == "NOT_MATCHING_STORY"
+    assert row["rejection_reason_code"] == "DOES_NOT_MATCH_DRAWING"
     assert row["generation_revision"] == generation_before["generation_revision"] + 1
     # hidden from the product, kept internally until the run is deleted (l.395, l.518)
     assert row["output_asset_ref"] == asset and asset in api.storage.objects
@@ -933,18 +939,28 @@ def test_the_state_is_checked_before_the_revision_and_the_generation(api: VideoA
 
 
 # ------------------------------------------------------------------------- the regeneration cap
-def test_the_cap_refuses_the_third_rejection_and_changes_nothing(api: VideoApi) -> None:
+def test_a_mark_at_the_cap_hides_the_video_at_once_and_a_new_request_is_refused(
+    api: VideoApi,
+) -> None:
     run = new_script_run(api, prior=2)  # generations 1 and 2 were accepted and failed
     run, gid = video_ready(api, run, reason="QUALITY_LOW")
     assert [g["generation_no"] for g in generations(run.run_id)] == [1, 2, 3]
-    before = snapshot(run.run_id)
-    response = unsuitable(api, run, gid)
-    assert response.status_code == 409 and code_of(response) == "VIDEO_REGENERATION_LIMIT_REACHED"
-    assert response.json()["retryable"] is False
-    assert snapshot(run.run_id) == before
-    assert generations(run.run_id)[-1]["state"] == "READY"  # the video stays visible
-    assert receipts(run.run_id, UNSUITABLE) == []
-    assert complete(api, run).status_code == 200  # the adult can still finish the run
+    response = unsuitable(api, run, gid, reason="SCARY")
+    # G5: the cap does not keep the video visible; the mark hides it and the run reviews again
+    assert response.status_code == 200, response.text
+    assert generations(run.run_id)[-1]["state"] == "REJECTED_BY_ADULT"
+    assert generations(run.run_id)[-1]["rejection_reason_code"] == "SCARY"
+    assert run_row(run.run_id)["run_state"] == "SCRIPT_REVIEW"
+    (receipt,) = receipts(run.run_id, UNSUITABLE)
+    assert receipt["state"] == "FINAL" and receipt["response_status"] == 200
+    assert len(receipts(run.run_id, "CONFIRM_SUBJECT")) == 1
+    assert len(receipts(run.run_id, "CONFIRM_STORY_REVISION")) == 3
+    add_confirmed_revision(api, run)
+    quota_calls = list(api.quota.calls)
+    refused = video_request(api, run, reason="QUALITY_LOW")
+    assert refused.status_code == 409 and code_of(refused) == "VIDEO_REGENERATION_LIMIT_REACHED"
+    assert len(generations(run.run_id)) == 3
+    assert api.quota.calls == quota_calls
 
 
 def test_the_second_video_can_still_be_rejected_with_one_regeneration_left(api: VideoApi) -> None:
@@ -1026,6 +1042,7 @@ def test_two_regenerations_work_and_the_third_is_the_limit(api: VideoApi) -> Non
     second = regenerate(api, run)
     assert unsuitable(api, run, second).status_code == 200
     third = regenerate(api, run, reason="CONTENT_CONCERN")
+    assert len(api.quota.calls) == len(set(api.quota.calls)) == 3
     numbers = [(g["generation_no"], g["state"]) for g in generations(run.run_id)]
     assert numbers == [(1, "REJECTED_BY_ADULT"), (2, "REJECTED_BY_ADULT"), (3, "READY")]
     assert [row["status"] for row in story_rows(run.run_id)] == [
@@ -1033,12 +1050,10 @@ def test_two_regenerations_work_and_the_third_is_the_limit(api: VideoApi) -> Non
         "SUPERSEDED",
         "CONFIRMED",
     ]
-    before = snapshot(run.run_id)
-    # a third regeneration would need the mark of the third video: the cap refuses it
-    refused = unsuitable(api, run, third)
-    assert refused.status_code == 409 and code_of(refused) == "VIDEO_REGENERATION_LIMIT_REACHED"
-    assert snapshot(run.run_id) == before
-    assert complete(api, run).status_code == 200
+    # the mark of the third video still hides it (G5); a further request would be a fourth
+    marked = unsuitable(api, run, third)
+    assert marked.status_code == 200, marked.text
+    assert generations(run.run_id)[-1]["state"] == "REJECTED_BY_ADULT"
 
 
 def test_a_confirmed_script_without_a_rejected_video_is_still_refused_by_rewrites(

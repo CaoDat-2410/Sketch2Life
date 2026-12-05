@@ -260,15 +260,17 @@ def test_teacher_ai_assigned_non_teacher_roles_are_403(
 
 
 @pytest.mark.parametrize(("route", "body"), TEACHER_ROUTES)
-def test_teacher_ai_invalid_body_is_400_before_the_guard(
+def test_teacher_ai_invalid_body_is_422_before_the_guard(
     app_client: TestClient, route: str, body: dict[str, Any]
 ) -> None:
-    # FastAPI validates the body first, so the 400 does not depend on the caller's scope.
+    # The body is validated first, so the answer does not depend on the caller's scope. These
+    # legacy Teacher AI routes keep 422; the T0.9 plan states no status for an invalid body.
     _use(app_client, _Db(role="parent"))
     response = app_client.post(
         f"/api/teacher/v1/organizations/{ORG}/ai/{route}", json={"unexpected": True}
     )
-    assert response.status_code == 400, response.text
+    assert response.status_code == 422, response.text
+    assert all(set(issue) == {"loc", "msg", "type"} for issue in response.json()["detail"])
 
 
 # --- Parent profiles ------------------------------------------------------------------------

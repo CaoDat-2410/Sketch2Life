@@ -18,6 +18,7 @@ from typing import Final, cast
 from PIL import Image, ImageChops, ImageDraw
 
 from sketch2life.domain.layer_stage import THINGS
+from sketch2life.domain.story_video.approved_catalogue import PROPS
 from sketch2life.infrastructure.story_video.layers.art import cut_subject, paper_mask
 from sketch2life.infrastructure.story_video.layers.backdrop import (
     _crayon_texture,
@@ -426,7 +427,7 @@ _PROPS: Final = {
     "rainbow": (_rainbow, 2.0), "cloud": (_cloud, 1.7), "raindrops": (_raindrops, 1.25),
     "market_stall": (_market_stall, 1.15), "ball": (_play_ball, 1.0),
 }
-PROP_CODES: Final = tuple(_PROPS)
+PROP_CODES: Final = PROPS
 # code -> (height as a share of the frame's in a medium view, where it belongs): standing on the
 # ground, lying on it, on the ground line (a ball), hung over the way, or in the sky.
 PROP_PLACE: Final = {

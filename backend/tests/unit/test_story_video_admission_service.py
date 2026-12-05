@@ -617,3 +617,19 @@ def test_a_closure_of_a_choice_made_by_the_adult_settles_as_completed(state: str
     ports = Ports(repo)
     report = _service(repo, ports).reconcile_pending_admissions()
     assert report.compute_closed == 1 and ports.calls == ["settle:COMPLETED"]
+
+
+def test_the_compute_budget_is_reserved_for_the_structural_worst_case_before_admission() -> None:
+    repo = FakeRepo()
+    seen: list[Any] = []
+
+    class Recording(Ports):
+        def reserve(self, **kwargs: Any) -> ReservationResult:
+            seen.append((list(self.calls), kwargs["worst_case"]))
+            return super().reserve(**kwargs)
+
+    _request(_service(repo, Recording(repo)))
+
+    ((before, worst),) = seen
+    assert "admit" not in before
+    assert (worst.scenes, worst.composed_assets, worst.safety_picture_checks) == (15, 105, 28)

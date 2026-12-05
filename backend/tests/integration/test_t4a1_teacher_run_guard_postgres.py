@@ -476,6 +476,7 @@ def test_the_class_teacher_reads_and_confirms_every_post_create_step(api: Api) -
         "activity",
     }
     assert teacher_view["occurrence_id"] is None and teacher_view["plan"] is None
+    assert teacher_view["artwork_retake_available"] is None
     assert teacher_view["run_id"] == context_run and teacher_view["context_confirmed"] is False
     assert read.headers["etag"] and read.headers["cache-control"] == "private, no-cache"
     assert call(api, "read", context_run, "t1").headers["etag"] == read.headers["etag"]

@@ -127,7 +127,8 @@ class RecordingGenerator:
 
     def generate(self, worker_input: Any) -> StoryGenerationResult:
         self.inputs.append(dict(worker_input))
-        return StoryGenerationResult(valid_story(), f"call-{len(self.inputs)}", "fixture", "1")
+        story = {**valid_story(), "_safety_checker": "story_safety_v2"}
+        return StoryGenerationResult(story, f"call-{len(self.inputs)}", "fixture", "1")
 
 
 class AccessSpy:

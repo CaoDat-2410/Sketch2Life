@@ -11,8 +11,18 @@ from typing import TYPE_CHECKING, Any
 
 import learning_story as ls
 
-from story_writer.kinds import NOT_SHOWN, unlisted_motion, unsupported_motion
-from story_writer.kinds import _AIR_VEHICLE, _subject_kind, motion_family
+from story_writer.kinds import (
+    _AIR_VEHICLE,
+    ENGINE_VERBS,
+    NOT_SHOWN,
+    NOT_TRAVELLING,
+    TRAVEL_ACTIONS,
+    _subject_kind,
+    family_verbs,
+    motion_family,
+    unlisted_motion,
+)
+from story_writer.lexicon import named_props, names_a_prop, other_places
 from story_writer.prompts import prompt_text
 from story_writer.staging import (
     _PLOT_PROPS,
@@ -377,11 +387,16 @@ def _plot_picture_problem(plan: _Plan, sentence: str) -> str:
     kind = _subject_kind(plan.subject)
     if kind in ("vehicle", "object") and (match := (_FEELINGS.search(text) or _OBJECT_INTENT.search(text))):
         return match[0]
-    actor_words = (_plot_actor(plan), plan.subject, plan.name, "bạn ấy", "chú ấy", "cô ấy", "nó")
+    actor_words = (
+        _plot_actor(plan), plan.subject, _subject_core(plan), plan.name, "bạn ấy", "chú ấy", "cô ấy", "nó",
+        "chú",
+    )
     for clause in _PLOT_CLAUSES.split(text):
         clause = clause.strip()
         for actor in sorted({ls._normal(actor) for actor in actor_words if actor}, key=len, reverse=True):
-            clause = re.sub(rf"^(?:(?:chú|cô|bạn|bé|con|chiếc) )?{re.escape(actor)}\b\s*", "", clause)
+            clause = re.sub(
+                rf"^(?:(?:chú|cô|bạn|bé|con|chiếc) )?{re.escape(actor)}\b(?: nhỏ\b)?\s*", "", clause,
+            )
         match = _PLOT_UNSUPPORTED.match(clause)
         if match:
             return match[0]
@@ -414,47 +429,33 @@ def normalize_character_mentions(plan: _Plan, draft: Sequence[Mapping[str, Any]]
     name = re.escape(plan.name)
     mention = re.compile(rf"\b(?:(?:(?:{classifiers}) )?(?:{labels}) |(?:{classifiers}) )?{name}\b", re.IGNORECASE)
     introduced = False
-    first_scene = 0
-    for number, scene in enumerate(draft):
+    # Later sentences as written, where the writer itself put the subject word beside the name.
+    with_word: list[tuple[Mapping[str, Any], int, str]] = []
+    for scene in draft:
         for index, line in enumerate(scene["narration"]):
+            shortened = False
+
             def form(match: re.Match[str]) -> str:
-                nonlocal introduced, first_scene
+                nonlocal introduced, shortened
                 if introduced:
+                    shortened = shortened or _says(match[0], core)
                     return plan.name
                 introduced = True
-                first_scene = number
                 return intro if match.start() == 0 else intro[:1].lower() + intro[1:]
 
             scene["narration"][index] = mention.sub(form, line)
+            if shortened:
+                with_word.append((scene, index, line))
 
-    # The backend still needs the drawn subject in three scenes. Use the
-    # subject alone in a later scene when the draft omitted it there.
-    named = sum(_says(" ".join(scene["narration"]), core) for scene in draft)
-    if not introduced or named >= 3:
-        return
-    bare = re.compile(rf"\b{name}\b")
-    subject = intro.removesuffix(f" {plan.name}")
-    for scene in draft[first_scene + 1:]:
-        if _says(" ".join(scene["narration"]), core):
-            continue
-        for index, line in enumerate(scene["narration"]):
-            # Never as the sentence subject: after the introduction the name alone opens a sentence.
-            later = next((match for match in bare.finditer(line) if match.start() > 0), None)
-            if later is not None:
-                revised, count = line[:later.start()] + subject.lower() + line[later.end():], 1
-            elif (first := bare.match(line)) is not None:
-                # The name opens the sentence: the kind word follows it, so the name stays the subject.
-                revised, count = f"{first[0]}, {subject.lower()}," + line[first.end():], 1
-            else:
-                continue
-            if count and _fits_narration(plan, " ".join([
-                *scene["narration"][:index], revised, *scene["narration"][index + 1:],
-            ])):
-                scene["narration"][index] = revised
-                named += 1
-                break
-        if named >= 3:
+    # The child hears the subject word in at least two scenes (OD-2). Nothing is inserted: only the
+    # writer's own wording is given back when shortening it would lose the second scene.
+    for scene, index, line in with_word:
+        if sum(_says(" ".join(item["narration"]), core) for item in draft) >= 2:
             break
+        if not _says(" ".join(scene["narration"]), core) and _fits_narration(plan, " ".join([
+            *scene["narration"][:index], line, *scene["narration"][index + 1:],
+        ])):
+            scene["narration"][index] = line
 
 
 def _plot_actor(plan: _Plan) -> str:
@@ -498,8 +499,13 @@ def _plot_has_terms(plan: _Plan, n: int, narration: str) -> bool:
     return all(ls._normal(term) in normal for fact in plan.assigned[n - 1] for term in fact["key_terms"])
 
 
+# Call words: a sentence may open with one as its subject.
+_CALL_WORDS = ("chú", "cô", "bạn", "bé", "anh", "chị", "bác")
+
+
 def _plot_line_issues(plan: _Plan, n: int, line: str) -> tuple[str, str] | None:
     from story_writer.plan import _idea_text
+    from story_writer.sought_person import neutralise, sought_person
 
     if ls.has_banned_word(line):
         raise ls.LearningStoryError("LEARNING_UNSAFE")
@@ -508,10 +514,13 @@ def _plot_line_issues(plan: _Plan, n: int, line: str) -> tuple[str, str] | None:
         return "TEXT", line
     if plan.about_the_picture(line):
         return "META", line
+    line = neutralise(line, sought_person(str(plan.data.get("adult_confirmed_idea") or "")), plan.subject)
     core = _subject_core(plan)
     # The approved templates of the other families open with the subject on purpose; the four-legged
     # family names the character after the first mention.
     if (n > 1 and core and plan.name and motion_family(plan.subject) == "walker4"
+            and _subject_kind(plan.subject) == "walker"  # the crawler template opens with its subject
+            and core.split()[0] not in _CALL_WORDS  # a label such as "chú mèo" opens with its call word
             and re.match(rf"^{re.escape(core)}\b(?!\s+(?:{re.escape(ls._normal(plan.name))}|có)\b)",
                     ls._normal(_without_checked_facts(plan, n, line)))):
         return "BARE_SUBJECT_AFTER_INTRO", line
@@ -579,8 +588,8 @@ _PART_PATTERN = re.compile(
     r"\b(?:" + "|".join(sorted({*_PART_NAMES, "tay"} - {"hoa"}, key=len, reverse=True)) + r")\b"
 )
 _PART_IDIOMS = re.compile(
-    r"\b(?:dừng chân|nghỉ chân|bắt đầu|đầu tiên|đầu ngày|đầu đường|vẫy tay|giơ tay chào|"
-    r"phía trước|cánh hoa|cánh cửa|cánh đồng|ngọn cỏ|cái lá|chiếc lá|"
+    r"\b(?:chân trời|dừng chân|nghỉ chân|bắt đầu|đầu tiên|đầu ngày|đầu đường|vẫy tay|giơ tay chào|"
+    r"phía trước|chân cầu vồng|nối đuôi nhau|cánh hoa|cánh cửa|cánh đồng|ngọn cỏ|cái lá|chiếc lá|"
     r"lá rơi|lá khô|mép lá|qua lá|cành cây|cành khô|cành thấp)\b"
 )
 # These verbs are more specific than a generic enter, cross, or stay stage.
@@ -617,16 +626,137 @@ def _without_checked_facts(plan: _Plan, n: int, line: str) -> str:
     return line
 
 
+# Props that stand in a way whenever the obstacle beat shows or names them.
+_HARD_OBSTACLES = ("puddle", "dry_branch", "fallen_leaves")
+OBSTACLE_CODES = (*_HARD_OBSTACLES, "seaweed", "cloud", "raindrops")
+_BLOCKING = re.compile(r"(?<!\w)(?:chắn|vướng|cản|che|ngập|phủ kín|ngăn|kẹt|dừng(?: lại)? trước)(?!\w)")
+_PASSING = re.compile(r"(?<!\w)(?:qua|vòng|khỏi)(?!\w)")
+_WISHING = re.compile(r"(?<!\w)(?:muốn|mong|ước|hy vọng|tìm|ngắm|thích)(?!\w)")
+_FLOWERS = frozenset({"flower", "flower_bush"})
+
+
+def wish_codes(plan: _Plan, first_scene: Sequence[str], goal: str = "") -> set[str]:
+    """The things the wish scene may name before they are drawn: the goal of the story."""
+
+    from story_writer.plan import _ADULT_NAME_FIELDS
+
+    wished = [line for line in first_scene if _WISHING.search(ls._normal(line))]
+    asked = [str(plan.data.get(field) or "") for field in (*_ADULT_NAME_FIELDS, "lesson_direction")]
+    codes = {code for line in (*wished, *asked) for _, code in named_props(line, plan.name)}
+    codes.add(goal)
+    if codes & _FLOWERS:
+        codes |= _FLOWERS
+    return codes - {""}
+
+
+def grounding_findings(
+    plan: _Plan, line: str, listed: Sequence[str], place: str, wished: set[str],
+) -> list[tuple[str, str]]:
+    """Every catalogue thing and place a sentence names must be on the screen of its scene."""
+
+    evidence = ls._normal(" ".join([plan.subject, *plan.data.get("visible_features", ())]))
+    plant = _subject_kind(plan.subject) == "plant"
+    findings = []
+    for word, code in named_props(line, plan.name):
+        if code in listed or code in wished or _says(evidence, word):
+            continue
+        if plant and (code == "perch_branch" or code in _FLOWERS and _says(evidence, "hoa")):
+            continue  # the branches and blossoms of the drawn plant
+        if code in _FLOWERS and _FLOWERS.intersection(listed):
+            continue  # "khóm hoa" is shown by the drawn flower, and a bush shows flowers
+        findings.append(("OBJECT_NOT_IN_SCENE", word))
+    findings.extend(("PLACE_NOT_IN_SCENE", word) for word in other_places(line, place, plan.name)
+                    if not _says(evidence, word))
+    return findings
+
+
+def _resolves(plan: _Plan, line: str, code: str, action: str) -> bool:
+    """Does the sentence say, with a verb the engine draws, that the way past ``code`` is made?"""
+
+    said = " ".join(ls._words(line))
+    if (action not in TRAVEL_ACTIONS or not _PASSING.search(said)
+            or any(_says(said, word) for word in (*NOT_TRAVELLING, *NOT_SHOWN, "không"))):
+        return False
+    obstacles = [word for word, found in named_props(line, plan.name) if found == code]
+    if not obstacles:
+        return False
+    if any(_says(said, verb) for verb in ENGINE_VERBS["travel"]):
+        return True
+    # A road or rail vehicle can be shown crossing by describing its visible wheels.
+    return (
+        "lăn bánh" in family_verbs(plan.subject)["travel"]
+        and _part_visible("bánh xe", " ".join(plan.data["visible_features"]))
+        and any(re.match(
+            rf"bánh xe(?: to| nhỏ)? lăn qua {re.escape(word)}\b", ls._normal(line),
+        ) for word in obstacles)
+    )
+
+
+def obstacle_findings(
+    plan: _Plan, narrations: Sequence[Sequence[str]], listed: Sequence[Sequence[str]],
+    actions: Sequence[str], goal: str = "",
+) -> list[tuple[str, str]]:
+    """The obstacle rule of the approved templates, for a written story (owner decision OD-11).
+
+    An obstacle is declared from its scene through the scene that resolves it, a resolving sentence
+    names it, and the resolving action is one the engine draws.
+    """
+
+    wished = wish_codes(plan, narrations[0] if narrations else (), goal)
+    starts: dict[str, int] = {}
+    for index, lines in enumerate(narrations):
+        found = [
+            code for line in lines if _BLOCKING.search(" ".join(ls._words(line)))
+            for _, code in named_props(line, plan.name) if code in OBSTACLE_CODES
+        ]
+        if index == 1:
+            found += [code for code in listed[index] if code in _HARD_OBSTACLES]
+            found += [code for line in lines for _, code in named_props(line, plan.name)
+                      if code in _HARD_OBSTACLES]
+        for code in found:
+            if code not in wished:
+                starts.setdefault(code, index)
+    findings = []
+    static = motion_family(plan.subject) == "static"
+    for code, start in starts.items():
+        if static:
+            # The one resolution of a character that cannot travel: the wind takes the cloud away.
+            end = next((i for i in range(start + 1, len(narrations)) if "cloud" in listed[i]
+                        and actions[i] not in TRAVEL_ACTIONS
+                        and any("gió đẩy mây ra xa" in ls._normal(line) for line in narrations[i])), None)
+            declared = code == "raindrops" and all(
+                code in listed[i] for i in range(start, start + 1 if end is None else end)
+            ) and (end is None or code not in listed[end])
+        else:
+            end = next((i for i in range(start, len(narrations))
+                        if any(_resolves(plan, line, code, actions[i]) for line in narrations[i])), None)
+            declared = all(code in listed[i] for i in range(start, (start if end is None else end) + 1))
+        if end is None:
+            findings.append(("OBSTACLE_NOT_RESOLVED", code))
+        if not declared:
+            findings.append(("OBSTACLE_NOT_DECLARED", code))
+    return findings
+
+
 def visual_findings(
     plan: _Plan, n: int, line: str, scene: Mapping[str, Any], earlier: Sequence[str],
+    *, sheet: tuple[str, set[str]] | None = None,
 ) -> list[tuple[str, str]]:
-    """Return sentence-local findings using known vocabulary and the scene as staged."""
+    """Return sentence-local findings using known vocabulary and the scene as staged.
+
+    With a ``sheet`` (the place code and the wished goal) the catalogue things are checked against
+    the listed prop codes alone, never against the words of the background.
+    """
+
+    from story_writer.sought_person import neutralise, sought_person
 
     findings = [("REPEAT", line)] if _near_duplicate(line, earlier) else []
+    line = neutralise(line, sought_person(str(plan.data.get("adult_confirmed_idea") or "")), plan.subject)
     text = ls._normal(_without_checked_facts(plan, n, line))
     if re.search(r"\b(?:th\u1ea5y|nh\u00ecn|ng\u1eafm)\s+(?:(?:\u0111\u00f4i|chi\u1ebfc|c\u00e1i)\s+)?(?:tai|m\u0169i|m\u1eaft|mi\u1ec7ng|\u0111u\u00f4i|ch\u00e2n|v\u00e2y|r\u00e2u)\b", text):
         findings.append(("SEES_OWN_PART", line))
-    for own in (plan.subject, plan.name):
+    # The drawn subject may be named by its label or by its own word ("nhà" for "ngôi nhà").
+    for own in (plan.subject, plan.name, _subject_core(plan).removeprefix("ngôi ")):
         if own:
             text = re.sub(rf"\b{re.escape(ls._normal(own))}\b", " ", text)
     kind = _subject_kind(plan.subject)
@@ -635,8 +765,14 @@ def visual_findings(
     names = [prop["name_en"] for prop in scene.get("props", ())]
     background = str(scene.get("background_en") or "")
     objects = re.sub(r"\bxa nhà\b", " ", text)
+    if sheet is not None:
+        findings.extend(grounding_findings(
+            plan, _without_checked_facts(plan, n, line), names, sheet[0], sheet[1] if n == 1 else set(),
+        ))
     for match in _OBJECT_PATTERN.finditer(objects):
         noun = match[0]
+        if _says(evidence, noun) or sheet is not None and names_a_prop(noun):
+            continue  # the drawing shows its own things; a catalogue word is judged above
         if noun == "cành" and kind == "plant":
             continue
         english = _OBJECT_NAMES[noun]

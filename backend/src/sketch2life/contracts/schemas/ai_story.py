@@ -81,7 +81,7 @@ class StoryRevisionDraftV1(StrictAiModel):
             if scene.scene_index != expected_index or scene.start_ms != cursor:
                 raise ValueError("scenes must be sequential and have contiguous timing")
             _validate_display_text(scene.title)
-            _validate_display_text(scene.action, complete_sentence=True)
+            _validate_display_text(scene.action, complete_sentence=True, require_terminal=False)
             _validate_display_text(scene.narration, complete_sentence=True)
             _validate_display_text(scene.visual_prompt)
             for anchor in scene.character_anchors:
@@ -137,9 +137,9 @@ class ConfirmStoryRevisionRequest(StrictAiModel):
 
 _INCOMPLETE_VI_SENTENCE_ENDINGS = frozenset(
     {
-        "bị", "và", "hoặc", "nếu", "khi", "vì", "để", "với", "của",
-        "trong", "trên", "dưới", "cho", "bằng", "từ", "đến", "là", "có",
-        "đang", "mà", "nhưng", "rằng", "được",
+        "bị", "và", "hoặc", "nếu", "khi", "vì", "để", "của",
+        "trong", "trên", "dưới", "bằng", "là", "có",
+        "đang", "nhưng", "rằng", "được",
     }
 )
 
@@ -150,7 +150,7 @@ _COMPLETE_ENDING_PREFIXES = (
     {
         "trên": frozenset({"bên", "phía", "ở", "lên", "đằng"}),
         "dưới": frozenset({"bên", "phía", "ở", "xuống", "đằng"}),
-        "trong": frozenset({"bên", "phía", "ở", "vào", "đằng"}),
+        "trong": frozenset({"bên", "phía", "ở", "vào", "đằng", "nước"}),  # clear water
         "được": frozenset({"qua", "làm", "tìm", "thấy", "lấy", "đi", "leo", "bò"}),
     }
 )
@@ -164,13 +164,13 @@ def _has_non_latin_letter(value: str) -> bool:
     )
 
 
-def _sentence_is_complete(value: str) -> bool:
+def _sentence_is_complete(value: str, *, require_terminal: bool = True) -> bool:
     stripped = value.rstrip().rstrip("\"'”’»)]}")
-    if not stripped or stripped[-1] not in ".!?…":
+    if not stripped or (require_terminal and stripped[-1] not in ".!?…"):
         return False
     normalized = unicodedata.normalize("NFC", stripped.casefold())
-    for sentence in re.split(r"[.!?…]+", normalized):
-        words = re.findall(r"[^\W\d_]+", sentence, flags=re.UNICODE)
+    for sentence in re.split(r"(?<!\d)\.|\.(?!\d)|[!?…]+", normalized):
+        words = re.findall(r"[^\W\d_]+|\d+", sentence, flags=re.UNICODE)
         if not words or words[-1] not in _INCOMPLETE_VI_SENTENCE_ENDINGS:
             continue
         previous = words[-2] if len(words) > 1 else ""
@@ -179,10 +179,12 @@ def _sentence_is_complete(value: str) -> bool:
     return True
 
 
-def _validate_display_text(value: str, *, complete_sentence: bool = False) -> None:
+def _validate_display_text(
+    value: str, *, complete_sentence: bool = False, require_terminal: bool = True
+) -> None:
     if _has_non_latin_letter(value):
         raise ValueError("STORY_TEXT_NON_LATIN_SCRIPT")
-    if complete_sentence and not _sentence_is_complete(value):
+    if complete_sentence and not _sentence_is_complete(value, require_terminal=require_terminal):
         raise ValueError("STORY_TEXT_INCOMPLETE")
 
 

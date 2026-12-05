@@ -1,9 +1,25 @@
 ﻿import { describe, expect, it } from "vitest";
 import type { Occurrence } from "../../../../shared/api/teacherOccurrenceApi";
 import type { TeacherRun } from "../../../../shared/api/teacherRunApi";
-import { availableActions, entryLinks, shouldPoll, waitingForFirstStory } from "../teacherRunLogic";
+import { availableActions, drawingRefusal, entryLinks, shouldPoll, waitingForFirstStory } from "../teacherRunLogic";
 import { stateLabel } from "../teacherRunCopy";
 describe("Teacher sample run logic", () => {
+ it("hides artwork only for an explicit exhausted retake", () => {
+  const run = { run_state: "INPUT_REVIEW", job_state: "FAILED" } as TeacherRun;
+  for (const value of [null, true, undefined]) expect(availableActions({ ...run, artwork_retake_available: value }).artwork).toBe(true);
+  expect(availableActions({ ...run, artwork_retake_available: false }).artwork).toBe(false);
+  expect(availableActions({ ...run, run_state: "SUBJECT_REVIEW", job_state: "SUCCEEDED", artwork_retake_available: false }).artwork).toBe(false);
+ });
+ it("keeps the refusal reason and drops the upload advice once the retake is used", () => {
+  const run = { run_state: "INPUT_REVIEW", job_state: "FAILED", artwork_retake_available: false } as TeacherRun;
+  const refused = (error_code: string) => drawingRefusal({ ...run, error_code } as TeacherRun);
+  expect(refused("DRAWING_PERSONAL_DATA")).toContain("thông tin cá nhân");
+  for (const code of ["DRAWING_PERSONAL_DATA", "DRAWING_NOT_A_DRAWING", "DRAWING_CHECK_UNKNOWN", "DRAWING_ANALYSIS_FAILED"]) {
+   expect(refused(code)).toContain("Lượt thay tranh đã được dùng");
+   expect(refused(code)).not.toContain("Vui lòng");
+  }
+  expect(refused("STORY_OUTPUT_INVALID")).toBeNull();
+ });
  it("gates links by occurrence and slot", () => {
   const o = { state: "DRAFT", sample_video: { slot_state: "AVAILABLE" } } as Occurrence;
   expect(entryLinks(o)).toEqual({ sample: false, projection: false });

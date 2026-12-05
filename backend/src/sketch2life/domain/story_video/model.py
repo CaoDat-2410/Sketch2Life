@@ -136,9 +136,12 @@ MAX_ACCEPTED_REQUESTS: Final = 3
 # Candidate closed set of the quality-regeneration reason (the SRS names the field only).
 QUALITY_REASON_CODES: Final = ("QUALITY_LOW", "NOT_MATCHING_STORY", "CONTENT_CONCERN", "OTHER")
 
-# T-1b: the safe reason an adult gives when a ready video does not fit (SRS l.1671). It is the same
-# closed set as the quality-regeneration reason: the adult's word is never free text.
-UNSUITABLE_REASON_CODES: Final = QUALITY_REASON_CODES
+# G5 (owner decision 2026-12-03): the safe reason an adult gives when a ready video does not fit
+# (SRS l.1671). A closed set of its own, apart from the regeneration reason: never free text. The
+# code is stored with the run and deleted with it.
+UNSUITABLE_REASON_CODES: Final = (
+    "SCARY", "WRONG_CONTENT", "DOES_NOT_MATCH_DRAWING", "LOW_QUALITY", "OTHER",
+)
 # The only run state in which a ready video can be marked unsuitable or the run completed
 # (SRS l.1671-1672: the run waits for the adult with the video in front of them).
 VIDEO_READY_RUN_STATE: Final = "VIDEO_READY"

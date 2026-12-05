@@ -36,7 +36,9 @@ from typing import Any
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from sketch2life.application.ports.object_storage import ObjectStoragePort
 from sketch2life.application.ports.story_video import StoryVideoAdapters
+from sketch2life.application.services.drawing_deletion import run_drawing_deletions
 from sketch2life.application.services.story_run_video import (
     DEFAULT_PORT_TIMEOUT_SECONDS,
     StoryVideoAdmissionService,
@@ -54,6 +56,9 @@ from sketch2life.infrastructure.persistence.database import (
     create_core_engine,
     create_core_session_factory,
 )
+from sketch2life.infrastructure.persistence.drawing_deletion_repository import (
+    SqlDrawingDeletionQueue,
+)
 from sketch2life.infrastructure.persistence.story_task_reaper_store import build_story_task_reaper
 from sketch2life.infrastructure.story_video.closeout_store import build_story_run_closeout
 from sketch2life.infrastructure.story_video.composition import build_story_video_adapters
@@ -62,6 +67,7 @@ from sketch2life.infrastructure.story_video.repository import SqlStoryVideoRepos
 _LOG = logging.getLogger(__name__)
 LOCK_NAME = "sketch2life.story-sweep.v1"
 STEP_ORDER = ("reaper", "reconciler", "closeout")
+DRAWING_DELETION_STEP = "drawing_deletion"
 
 
 def build_sweep_steps(
@@ -70,8 +76,10 @@ def build_sweep_steps(
     *,
     lease: timedelta,
     port_timeout_seconds: float = DEFAULT_PORT_TIMEOUT_SECONDS,
+    storage: ObjectStoragePort | None = None,
 ) -> tuple[SweepStep, ...]:
-    """The three sweepers in the order of ``STEP_ORDER``, each over a session of its own."""
+    """The three sweepers in the order of ``STEP_ORDER``, each over a session of its own; with an
+    object store a fourth step deletes the objects of refused drawings (F8)."""
 
     def reaper(now: datetime, batch: int) -> Mapping[str, int]:
         with session_factory() as session:
@@ -102,7 +110,17 @@ def build_sweep_steps(
         return asdict(report)
 
     runners = {"reaper": reaper, "reconciler": reconciler, "closeout": closeout}
-    return tuple(SweepStep(name, runners[name]) for name in STEP_ORDER)
+    steps = tuple(SweepStep(name, runners[name]) for name in STEP_ORDER)
+    if storage is None:
+        return steps
+
+    def drawing_deletion(now: datetime, batch: int) -> Mapping[str, int]:
+        with session_factory() as session:
+            return run_drawing_deletions(
+                SqlDrawingDeletionQueue(session), storage, now=now, batch_size=batch
+            )
+
+    return (*steps, SweepStep(DRAWING_DELETION_STEP, drawing_deletion))
 
 
 def run_pass_locked(
@@ -177,12 +195,22 @@ def run_loop(
 
 
 def _steps_for(settings: Settings, engine: Engine) -> tuple[SweepStep, ...]:
+    from sketch2life.infrastructure.storage.s3_compatible import Boto3S3CompatibleObjectStorage
+
     session_factory = create_core_session_factory(engine)
+    access, secret = settings.s3_access_key, settings.s3_secret_key
+    storage = Boto3S3CompatibleObjectStorage(
+        bucket=settings.s3_bucket, endpoint_url=settings.s3_endpoint,
+        region_name=settings.s3_region,
+        access_key=access.get_secret_value() if access else None,
+        secret_key=secret.get_secret_value() if secret else None,
+    )
     return build_sweep_steps(
         session_factory,
         build_story_video_adapters(settings, session_factory=session_factory),
         lease=timedelta(seconds=settings.story_sweep_task_lease_seconds),
         port_timeout_seconds=settings.story_video_port_timeout_seconds,
+        storage=storage,
     )
 
 

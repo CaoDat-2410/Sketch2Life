@@ -4,6 +4,7 @@ import { BackendApiError, configuredOrganizationId, createIdempotencyKey } from 
 import { feedbackAuthorLabel } from "../../../shared/api/feedbackLabels";
 import { teacherFeedbackApi, type TeacherFeedbackListPage, type TeacherFeedbackThreadPage, type TeacherFeedbackSummary } from "../../../shared/api/teacherFeedbackApi";
 import { Alert, Button, FormField, formatDateDdMmYyyy } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { FormActionBar } from "../components/FormActionBar";
 
 const PAGE_SIZE = 25;
@@ -31,6 +32,7 @@ function dateLabel(value: string): string {
 }
 
 export function TeacherFeedbackPage() {
+  const touchedFields = useTouchedFields();
   const organizationId = configuredOrganizationId();
   const [threads, setThreads] = useState<TeacherFeedbackSummary[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export function TeacherFeedbackPage() {
     selectedRef.current = id;
     setSelected(id);
     setThread(null);
-    setBody("");
+    setBody(""); touchedFields.reset();
     setNotice("");
     setReplyProblem("");
     void loadThread(id);
@@ -134,7 +136,7 @@ export function TeacherFeedbackPage() {
       await teacherFeedbackApi.replyFeedback(organizationId, id, text, thread.revision, key);
       keys.current.delete(signature);
       if (selectedRef.current === id && threadRequest.current === request) {
-        setBody("");
+        setBody(""); touchedFields.reset();
         setNotice("Đã gửi phản hồi.");
         await loadThread(id);
       }
@@ -186,8 +188,8 @@ export function TeacherFeedbackPage() {
           {thread.next_cursor && <div><Button type="button" variant="secondary" disabled={threadLoading || busy} onClick={() => void loadThread(selected, thread.next_cursor ?? undefined)}>Tải thêm tin nhắn</Button></div>}
         </div>
         <form className="cozy-form-stack" style={{ marginTop: 0 }} onSubmit={(event) => void submit(event)}>
-          <FormField label="Nội dung phản hồi" htmlFor="teacher-feedback-reply" required labelAction={<span className="cozy-form-counter">{body.length}/2000</span>}>
-            <textarea id="teacher-feedback-reply" className="cozy-textarea" rows={3} maxLength={2000} value={body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
+          <FormField error={touchedFields.errorFor("reply", !body.trim(), "Nhập nội dung phản hồi.")} label="Nội dung phản hồi" htmlFor="teacher-feedback-reply" required labelAction={<span className="cozy-form-counter">{body.length}/2000</span>}>
+            <textarea onBlur={() => touchedFields.touch("reply")} id="teacher-feedback-reply" className="cozy-textarea" rows={3} maxLength={2000} value={body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
           </FormField>
           {replyProblem && <Alert role="alert" tone="danger">{replyProblem}</Alert>}
           {notice && <Alert role="status" tone="success">{notice}</Alert>}

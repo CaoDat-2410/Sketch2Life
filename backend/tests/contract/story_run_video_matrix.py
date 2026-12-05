@@ -92,23 +92,23 @@ ROUTES: dict[str, tuple[str, str, dict[str, bytes] | None]] = {
                 {
                     "expected_revision": 3,
                     "generation_id": GENERATION_UUID,
-                    "reason_code": "QUALITY_LOW",
+                    "reason_code": "LOW_QUALITY",
                 }
             ).encode(),
             "bad_reason": json.dumps(
                 {"expected_revision": 3, "generation_id": GENERATION_UUID, "reason_code": "NOPE"}
             ).encode(),
             "bad_generation": json.dumps(
-                {"expected_revision": 3, "generation_id": "x", "reason_code": "QUALITY_LOW"}
+                {"expected_revision": 3, "generation_id": "x", "reason_code": "LOW_QUALITY"}
             ).encode(),
             "no_generation": json.dumps(
-                {"expected_revision": 3, "reason_code": "QUALITY_LOW"}
+                {"expected_revision": 3, "reason_code": "LOW_QUALITY"}
             ).encode(),
             "unknown_key": json.dumps(
                 {
                     "expected_revision": 3,
                     "generation_id": GENERATION_UUID,
-                    "reason_code": "QUALITY_LOW",
+                    "reason_code": "LOW_QUALITY",
                     "zzz": 1,
                 }
             ).encode(),

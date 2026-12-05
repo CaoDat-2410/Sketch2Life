@@ -19,6 +19,17 @@ _RUN_ID = "22222222-2222-4222-8222-222222222222"
 _STORY_REVISION = "44444444-4444-4444-8444-444444444444"
 
 
+@pytest.fixture(autouse=True)
+def _receipt_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sketch2life.infrastructure.persistence import parent_story_repository
+    from sketch2life.infrastructure.persistence.safety_receipt_repository import (
+        InMemorySafetyReceiptRepository,
+    )
+
+    store = InMemorySafetyReceiptRepository()
+    monkeypatch.setattr(parent_story_repository, "SqlSafetyReceiptRepository", lambda _s: store)
+
+
 class _Session:
     def __init__(self) -> None:
         self.statements: list[Any] = []
@@ -65,6 +76,7 @@ def _complete(monkeypatch: pytest.MonkeyPatch, **staging: Any) -> dict[str, Any]
         receipt_id="55555555-5555-4555-8555-555555555555",
     )
     repository.complete_story_revision(
+        safety_checker="story_safety_v2",
         principal=_PRINCIPAL,
         reservation=reservation,
         story=_story(),

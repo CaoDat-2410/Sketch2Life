@@ -14,7 +14,7 @@ it("C16 safety copy follows the blocked video state or job code, not run_state",
 it("hides generation while confirmation is required and limits completed runs to watch",()=>{const view=render(<TeacherRunVideo run={{...base,story_confirmation_required:true}} fail={vi.fn()} execute={vi.fn()}/>);expect(screen.queryByRole("button",{name:text.generate})).toBeNull();const completed={...base,run_state:"COMPLETED",video:{...base.video!,state:"READY",playback:{state:"AVAILABLE"}}};view.rerender(<TeacherRunVideo run={completed} fail={vi.fn()} execute={vi.fn()}/>);expect(screen.getByRole("button",{name:text.watch})).toBeTruthy();expect(screen.queryByRole("button",{name:text.generate})).toBeNull();expect(screen.queryByRole("button",{name:text.unsuitable})).toBeNull();expect(screen.queryByRole("button",{name:text.complete})).toBeNull();});
 it("offers same-story confirmation after a spent review",async()=>{const confirm=vi.spyOn(teacherRunApi,"confirmStory").mockResolvedValue({} as never);const execute=vi.fn(async(_fingerprint,action:(key:string)=>Promise<unknown>)=>{await action("fresh-key");});render(<TeacherRunStory run={{...base,story_status:"CONFIRMED",story_confirmation_required:true,video:{...base.video!,video_requests_used:1}}} execute={execute}/>);fireEvent.click(screen.getByRole("button",{name:text.confirmAgain}));await waitFor(()=>expect(confirm).toHaveBeenCalledWith("run",1,"hash","fresh-key"));expect(screen.getByLabelText(text.hint)).toBeTruthy();expect(execute.mock.calls[0][0]).toEqual(["confirmStoryAgain","run",1,"hash"]);});
 it("C13 story UI forwards rewrite and script confirmation with the story revision and hash",async()=>{const rewrite=vi.spyOn(teacherRunApi,"rewrite").mockResolvedValue({} as never);const confirm=vi.spyOn(teacherRunApi,"confirmStory").mockResolvedValue({} as never);const execute=vi.fn(async(_fingerprint,action:(key:string)=>Promise<unknown>)=>{await action("key");});render(<TeacherRunStory run={{...base,story_status:"DRAFT"}} execute={execute}/>);fireEvent.change(screen.getByLabelText(text.hint),{target:{value:"hint"}});fireEvent.click(screen.getByRole("button",{name:text.rewrite}));fireEvent.click(screen.getByRole("button",{name:text.confirm}));await waitFor(()=>expect(rewrite).toHaveBeenCalledWith("run",1,"hash","hint","key"));expect(confirm).toHaveBeenCalledWith("run",1,"hash","key");});
-it("C13 video UI forwards unsuitable and complete with the current run revision",async()=>{const unsuitable=vi.spyOn(teacherRunApi,"unsuitable").mockResolvedValue({} as never);const complete=vi.spyOn(teacherRunApi,"complete").mockResolvedValue({} as never);const execute=vi.fn(async(_fingerprint,action:(key:string)=>Promise<unknown>)=>{await action("key");});const ready={...base,run_state:"VIDEO_READY",video:{...base.video!,current_generation_id:"generation",playback:{state:"AVAILABLE"}}};render(<TeacherRunVideo run={ready} fail={vi.fn()} execute={execute}/>);fireEvent.change(screen.getByLabelText(text.reason),{target:{value:"OTHER"}});fireEvent.click(screen.getByRole("button",{name:text.unsuitable}));fireEvent.click(screen.getByRole("button",{name:text.complete}));await waitFor(()=>expect(unsuitable).toHaveBeenCalledWith("run",4,"generation","OTHER","key"));expect(complete).toHaveBeenCalledWith("run",4,"key");});
+it("C13 video UI forwards unsuitable and complete with the current run revision",async()=>{const unsuitable=vi.spyOn(teacherRunApi,"unsuitable").mockResolvedValue({} as never);const complete=vi.spyOn(teacherRunApi,"complete").mockResolvedValue({} as never);const execute=vi.fn(async(_fingerprint,action:(key:string)=>Promise<unknown>)=>{await action("key");});const ready={...base,run_state:"VIDEO_READY",video:{...base.video!,current_generation_id:"generation",playback:{state:"AVAILABLE"}}};render(<TeacherRunVideo run={ready} fail={vi.fn()} execute={execute}/>);fireEvent.change(screen.getByLabelText(text.unsuitableReason),{target:{value:"OTHER"}});fireEvent.click(screen.getByRole("button",{name:text.unsuitable}));fireEvent.click(screen.getByRole("button",{name:text.complete}));await waitFor(()=>expect(unsuitable).toHaveBeenCalledWith("run",4,"generation","OTHER","key"));expect(complete).toHaveBeenCalledWith("run",4,"key");});
 it("C18 second stream 401 shows calm playback copy after one refresh",async()=>{window.sketch2lifeAuth={getIdToken:async()=>"bearer"};const token=vi.spyOn(teacherRunApi,"ownerToken").mockResolvedValue({playback:{token:"secret",stream_path:"/v1/story-runs/run/playback",expires_at:"later",media_type:"video/mp4",asset_ref:"asset"}});vi.stubGlobal("fetch",vi.fn().mockImplementation(async()=>new Response(null,{status:401})));const ready={...base,run_state:"VIDEO_READY",video:{...base.video!,current_generation_id:"generation",playback:{state:"AVAILABLE"}}};render(<TeacherRunVideo run={ready} fail={vi.fn()} execute={vi.fn()}/>);fireEvent.click(screen.getByRole("button",{name:text.watch}));expect((await screen.findByRole("alert")).textContent).toBe(text.playbackError);expect(token).toHaveBeenCalledTimes(2);expect(document.body.textContent).not.toContain("secret");window.sketch2lifeAuth=undefined;});
 it.each([
   ["VIDEO_DEADLINE_EXCEEDED", "hết thời gian chờ", "tạo lượt video mẫu mới"],
@@ -26,4 +26,29 @@ it.each([
   expect(alert.textContent).toContain(reason);
   expect(alert.textContent).toContain(nextStep);
   expect(document.body.textContent).not.toContain(code);
+});
+
+it.each(["SCARY", "WRONG_CONTENT", "DOES_NOT_MATCH_DRAWING", "LOW_QUALITY", "OTHER"])("sends unsuitable reason %s", async reason => {
+  const unsuitable = vi.spyOn(teacherRunApi, "unsuitable").mockResolvedValue({} as never);
+  const execute = vi.fn(async (_fingerprint, action: (key: string) => Promise<unknown>) => { await action("key"); });
+  const ready = {...base, run_state: "VIDEO_READY", video: {...base.video!, current_generation_id: "generation", playback: {state: "AVAILABLE"}}};
+  render(<TeacherRunVideo run={ready} fail={vi.fn()} execute={execute}/>);
+  fireEvent.change(screen.getByLabelText(text.unsuitableReason), {target: {value: reason}});
+  fireEvent.click(screen.getByRole("button", {name: text.unsuitable}));
+  await waitFor(() => expect(unsuitable).toHaveBeenCalledWith("run", 4, "generation", reason, "key"));
+});
+
+it("explains the next step after an unsuitable video uses the final request", () => {
+  const spent = {...base, video: {...base.video!, state: "REJECTED_BY_ADULT", video_requests_used: 3, video_requests_remaining: 0}};
+  render(<TeacherRunVideo run={spent} fail={vi.fn()} execute={vi.fn()}/>);
+  expect(screen.getByText(/\u0110\u00e3 h\u1ebft s\u1ed1 l\u1ea7n t\u1ea1o video/)).toBeTruthy();
+  expect(screen.queryByRole("button", {name: text.generate})).toBeNull();
+});
+
+it("shows only the new-run guidance when a safety block spends the final request", () => {
+  const spent = {...base, video: {...base.video!, state: "SAFETY_BLOCKED", video_requests_used: 3, video_requests_remaining: 0}};
+  render(<TeacherRunVideo run={spent} fail={vi.fn()} execute={vi.fn()}/>);
+  expect(screen.getByText(text.videoLimit)).toBeTruthy();
+  expect(screen.queryByText(text.blocked)).toBeNull();
+  expect(screen.queryByRole("button", {name: text.generate})).toBeNull();
 });

@@ -7,6 +7,8 @@ import re
 
 import learning_story as ls
 
+from story_writer.lexicon import PLACE_DESCRIPTIONS
+
 if TYPE_CHECKING:
     from story_writer.plan import _Plan
 
@@ -41,7 +43,7 @@ _INSECT = re.compile(r"\b(?:ong|bướm|chuồn chuồn|kiến|bọ|châu chấu
 _CRAWLER = re.compile(r"\b(?:kiến|ant|sâu|caterpillar)\b")
 
 
-_PLANT = re.compile(r"\b(?:cây(?! cầu\b)|bông hoa|hoa hướng dương|flower|plant|tree)\b")
+_PLANT = re.compile(r"^hoa\b|\b(?:cây(?! cầu\b)|bông hoa|hoa hướng dương|flower|plant|tree)\b")
 
 
 _WALKER = re.compile(
@@ -156,6 +158,45 @@ ENGINE_VERBS = {
 }
 TRAVEL_VERBS = ENGINE_VERBS["travel"]
 
+# The verbs the writer is given, by the way the subject moves: every one is an engine verb that the
+# checks accept for that kind (a fish does not "đi", a bus does not "đi dạo").
+_WALKS = ("đi bộ", "đi dạo", "đi tới", "đi đến", "đi qua", "đi ra", "đi vào", "đi tiếp", "đi vòng",
+          "đi sang", "đi tìm", "bước tới", "bước qua", "lại gần", "chạy")
+_FLIES = ("bay", "bay chậm", "bay nhanh", "lượn")
+_SWIMS = ("bơi", "bơi chậm", "bơi nhanh", "lượn")
+_ROLLS = ("lăn bánh", "chạy", "đi tới", "đi đến", "đi qua", "đi tiếp", "đi vào", "đi ra")
+_SAILS = ("đi tới", "đi đến", "đi qua", "đi tiếp", "tiến tới", "tiến đến", "lại gần")
+_RESTS = ("dừng lại", "đứng yên", "nhìn", "ngắm", "nghỉ")
+_STOPS = ("dừng lại", "đứng yên")
+NOT_SHOWN_VI = NOT_SHOWN[:NOT_SHOWN.index("jumps")]
+# Words of feeling and intent: a vehicle or an object has none (see ``_plot_picture_problem``).
+NO_FEELING_WORDS = ("muốn", "mong", "ước", "hy vọng", "vui", "buồn", "mừng", "thích thú", "háo hức",
+                    "lo lắng", "sợ", "nhẹ nhõm")
+
+
+def family_verbs(subject: str, *, tail: bool = False) -> dict[str, tuple[str, ...]]:
+    """The movement words of one subject: ``travel`` for a travelling action, ``in_place`` for a
+    scene that stays, ``never`` for what the video cannot show. ``tail`` says a tail is drawn."""
+
+    spoken = ls._normal(subject)
+    family = motion_family(subject)
+    if family == "walker4":
+        travel = ("bò đi", *_WALKS) if _CRAWLER.search(spoken) else _WALKS
+        in_place = (*_RESTS, "vẫy đuôi") if tail else _RESTS
+    elif family == "walker2":
+        travel, in_place = _WALKS, (*_RESTS, "vẫy tay")
+    elif family == "flyer":
+        travel, in_place = _FLIES, ("bay lên", "cất cánh", "đáp xuống", "đậu", *_RESTS)
+    elif family == "swimmer":
+        travel, in_place = _SWIMS, ("ngoi lên", *_RESTS)
+    elif family == "vehicle":
+        travel = _FLIES if _AIR_VEHICLE.search(spoken) else _SAILS if _WATER_VEHICLE.search(spoken) else _ROLLS
+        in_place = _STOPS
+    else:
+        travel = ()
+        in_place = ("đứng yên", "lắc lư") if _subject_kind(subject) == "plant" else ("đứng yên",)
+    return {"travel": travel, "in_place": in_place, "never": NOT_SHOWN_VI}
+
 
 # Mirrored from the renderer (parity is tested): said with a travel verb, these mean the subject is not
 # travelling now; a heard travel verb turns these stage actions into a way across the picture.
@@ -209,8 +250,13 @@ def unlisted_motion(text: str, subjects: tuple[str, ...] = ()) -> str | None:
     padded = f" {spoken} "
     known = (*MOTION_NOUNS, *ENGINE_VERBS["travel"], *ENGINE_VERBS["in_place"], *ENGINE_VERBS["not_shown"],
              *(verb for verb, pace in ENGINE_TRAVEL_VERBS.items() if pace not in PACES))
-    for phrase in sorted(known, key=len, reverse=True):
-        padded = padded.replace(f" {phrase} ", "  ")
+    # Every known phrase is blanked where it stands, also where two of them share a word
+    # ("bò đi qua" holds "bò đi" and "đi qua").
+    covered: set[int] = set()
+    for phrase in known:
+        for match in re.finditer(f"(?= {re.escape(phrase)} )", padded):
+            covered.update(range(match.start() + 1, match.start() + 1 + len(phrase)))
+    padded = "".join(" " if index in covered else char for index, char in enumerate(padded))
     owners = {word for subject in subjects for word in ls._words(subject)}
     for stem in UNLISTED_MOTION_STEMS:
         for match in re.finditer(f" {re.escape(stem)} ", padded):
@@ -248,10 +294,12 @@ APPROVED_PROPS = (
     "fallen_leaves", "rainbow", "cloud", "raindrops", "market_stall", "ball",
 )
 _PROP_WORDS = (
-    ("dry_branch", ("dry branch", "fallen branch", "dry twig")),
+    ("dry_branch", ("dry branch", "fallen branch", "dry twig", "twig", "stick", "log")),
     ("perch_branch", ("tree branch", "branch", "perch", "bough")),
-    ("flower_bush", ("flower bush", "bush", "shrub")),
-    ("flower", ("yellow flower", "red flower", "flower", "blossom")),
+    ("flower_bush", ("flower bush", "bush", "shrub", "hedge")),
+    ("flower", ("yellow flower", "red flower", "flower", "blossom", "rose", "roses", "sunflower", "sunflowers",
+                "tulip", "tulips", "daisy", "daisies", "lily", "lilies", "orchid", "orchids", "lotus",
+                "poppy", "poppies", "dandelion", "dandelions")),
     ("puddle", ("puddle", "pool of water")),
     ("white_pebble", ("white pebble", "pebble", "stone", "rock")),
     ("seaweed", ("seaweed", "weeds", "weed", "reeds", "reed")),
@@ -260,7 +308,7 @@ _PROP_WORDS = (
     ("cloud", ("clouds", "cloud")),
     ("raindrops", ("raindrops", "raindrop", "rain", "drops")),
     ("market_stall", ("market stalls", "market stall", "stalls", "stall")),
-    ("ball", ("ball",)),
+    ("ball", ("ball", "football", "toy ball", "beach ball")),
 )
 
 
@@ -274,3 +322,95 @@ def approved_prop_code(name: str) -> str | None:
         if any(f" {candidate} " in f" {words} " for candidate in names):
             return code
     return None
+
+
+# The place codes the owner approved (G3 decision). village_road is for road vehicles only.
+APPROVED_PLACES = (
+    "garden", "garden_pond", "garden_path", "meadow", "yard", "tree_branch", "sky_clouds",
+    "lake_bottom", "lake_surface", "village_road", "village_market", "classroom",
+)
+VEHICLE_ONLY_PLACES = frozenset({"village_road"})
+# One English description per code: stored as the scene background, so it names no separate object.
+PLACE_EXAMPLES = PLACE_DESCRIPTIONS
+# The first place a description names is its place. A lake bottom wins over a lake surface.
+_PLACE_PATTERNS = (
+    ("lake_bottom", r"lake bottom|bottom of the lake|lakebed|underwater|sandy bottom|lake floor"),
+    ("garden_path", r"garden path|path through the garden|path in the garden"),
+    ("garden_pond", r"pond"),
+    ("garden", r"garden"),
+    ("meadow", r"meadow|grassy field|field of grass"),
+    ("yard", r"yard|courtyard"),
+    ("tree_branch", r"tree branch|branch of a tree|high branch"),
+    ("sky_clouds", r"sky|clouds"),
+    ("lake_surface", r"lake|water surface|surface of the water"),
+    ("village_road", r"village road|road|street|lane"),
+    ("village_market", r"market|stalls?"),
+    ("classroom", r"classroom|school"),
+)
+
+
+def approved_place_code(background: str) -> str | None:
+    """The approved place code a scene description is about; ``None`` when it names no approved place."""
+
+    text = background.casefold()
+    found = [(match.start(), index, code)
+             for index, (code, pattern) in enumerate(_PLACE_PATTERNS)
+             if (match := re.search(rf"\b(?:{pattern})\b", text))]
+    if not found:
+        return None
+    code = min(found)[2]
+    if code == "lake_surface" and any(item[2] == "lake_bottom" for item in found):
+        return "lake_bottom"
+    return code
+
+
+# Never props (owner): people, animals, vehicles, text, brands, fire, knives and scissors, medicine.
+_NEVER_PROPS = frozenset({
+    "person", "people", "man", "men", "woman", "women", "boy", "girl", "child", "children", "baby",
+    "kid", "mother", "father", "mom", "dad", "grandma", "grandpa", "teacher", "farmer", "friend",
+    "animal", "dog", "puppy", "cat", "kitten", "bird", "fish", "butterfly", "bee", "duck", "chicken",
+    "horse", "cow", "pig", "rabbit", "mouse", "frog", "turtle", "ant", "bug", "insect", "lion", "bear",
+    "elephant", "car", "bus", "truck", "train", "boat", "ship", "bicycle", "bike", "plane", "airplane",
+    "tractor", "vehicle", "motorbike", "scooter",
+    "text", "sign", "signpost", "letter", "word", "writing", "poster", "banner", "label",
+    "brand", "logo",
+    "fire", "flame", "campfire", "candle", "firework", "match",
+    "knife", "knive", "scissor", "blade", "sword", "axe",
+    "medicine", "pill", "syringe", "drug",
+})
+
+
+def never_prop(name: str) -> bool:
+    """Is the name a thing that is never drawn as a prop (see ``_NEVER_PROPS``)?"""
+
+    return any(
+        word in _NEVER_PROPS or word.removesuffix("s") in _NEVER_PROPS or word.removesuffix("es") in _NEVER_PROPS
+        for word in re.findall(r"[a-z]+", name.casefold())
+    )
+
+
+# Flowers the writer may invent are read as the one approved flower code.
+_FLOWER_SPECIES = re.compile(
+    r"\b(?:roses?|sunflowers?|tulips?|daisy|daisies|lil(?:y|ies)|orchids?|lotus|poppy|poppies|dandelions?)\b",
+    re.IGNORECASE,
+)
+# Objects a place description must not add: they are not among the approved props.
+_PLACE_OBJECTS = re.compile(
+    r"\b(?:bench|swing|slide|seesaw|fountain|bridge|castle|tent|treehouse|boat|kite|balloon|"
+    r"statue|lamp|signpost|playground|barn|windmill|well)\b",
+    re.IGNORECASE,
+)
+
+
+def flowers_as_flower(background: str) -> str:
+    """Read a rose, sunflower or tulip in a place description as the approved flower."""
+
+    def read(match: re.Match[str]) -> str:
+        word = match[0].casefold()
+        return "flowers" if word.endswith("s") and word != "lotus" else "flower"
+
+    return _FLOWER_SPECIES.sub(read, background)
+
+
+def unapproved_place_objects(background: str) -> list[str]:
+    return [match[0].casefold() for match in _PLACE_OBJECTS.finditer(background)]

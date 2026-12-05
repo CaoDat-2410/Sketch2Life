@@ -17,6 +17,7 @@ import pytest
 from sketch2life.application.services.story_output import normalize_story_output
 from sketch2life.application.video_pipeline.learning_timeline import timeline_from_learning
 from sketch2life.application.video_pipeline.story_timeline import TimelineError, check_line_text
+from sketch2life.contracts.schemas.ai_story import _sentence_is_complete
 from sketch2life.domain.learning_script import check_learning_script
 
 from test_learning_script import FACTS, NARRATIONS
@@ -31,6 +32,7 @@ def _worker() -> Any:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
+    sys.path.append(str(WORKER.parent))  # the worker imports its own story_writer package
     spec.loader.exec_module(module)
     return module
 
@@ -101,3 +103,74 @@ def test_the_backend_refuses_a_confirmed_text_the_video_cannot_speak() -> None:
 
     with pytest.raises(StoryOutputInvalid):
         _complete(raw, _learning_reservation())
+
+
+SUBJECTS = ["con chim", "chó", "con cá", "mèo", "bé gái", "ô tô", "xe buýt", "ngôi nhà", "bông hoa",
+            "tàu hỏa", "tàu thủy", "thuyền", "máy bay", "con ong", "con kiến"]
+
+
+def _named(label: str, second: str) -> list[str]:
+    return [
+        f"Chú {label} Mít đi vào đồng cỏ.", "Mít dừng lại.", f"Gió thổi bên {second}.",
+        "Mít đi tiếp.", "Đồng cỏ yên ắng.",
+    ]
+
+
+@pytest.mark.parametrize("subject", SUBJECTS)
+def test_the_worker_and_the_backend_apply_one_naming_rule(subject: str) -> None:
+    from sketch2life.domain import learning_script
+
+    worker = _worker()
+    assert worker._subject_names(subject) == learning_script._subject_names(subject)
+    label = learning_script._subject_core(subject)
+    cases = [
+        (_named(label, label), "Mít", True),
+        (_named(label, "lối nhỏ"), "Mít", False),
+        (_named(label, label), "", False),
+        (["Mít đi.", *_named(label, label)[1:]], "Mít", False),
+        (
+            [f"Chú {label}. Mít đi vào đồng cỏ.", *_named(label, label)[1:]],
+            "Mít", False,
+        ),
+    ]
+    for narrations, name, expected in cases:
+        for module in (worker, learning_script):
+            told = module.subject_repeated(narrations, subject=subject, character_name=name)
+            assert told is expected
+
+
+# "nước trong" is clear water, a complete ending; any other final "trong" is unfinished.
+@pytest.mark.parametrize(("sentence", "complete"), [
+    ("Thuyền đi tiếp trên mặt nước trong.", True),
+    ("Thuyền đi tiếp trên mặt hồ trong.", False),
+    ("Thuyền đi tiếp trên mặt nước trên.", False),
+    ("Trong.", False),
+])
+def test_the_worker_and_the_backend_apply_one_rule_to_a_final_trong(
+    sentence: str, complete: bool,
+) -> None:
+    assert _worker().narration_unfinished(sentence) is not complete
+    assert _sentence_is_complete(sentence) is complete
+
+
+@pytest.mark.parametrize("subject", [
+    *(item for item in SUBJECTS if item != "bé gái"), "bé trai", "cây",
+])
+def test_every_approved_template_passes_the_backend_checks(subject: str) -> None:
+    _worker()
+    from story_writer.pipeline import safety_fallback
+
+    data = {
+        "confirmed_subject": subject, "visible_features": [], "adult_confirmed_idea": None,
+        "child_age_months": 60,
+        "learning": {
+            "plot": True, "scene_count": 5, "scene_seconds": 7, "max_words": 23,
+            "fact_source": "OBSERVATION", "fact_count": 0, "facts": [],
+        },
+    }
+    story, learning = safety_fallback(data)
+    normalized, _digest = normalize_story_output(story, confirmed_subject=subject)
+    stored = check_learning_script(normalized, learning, request=data["learning"], subject=subject)
+    assert "character_name" not in stored
+    for scene in normalized["scenes"]:
+        check_line_text(scene["narration"])

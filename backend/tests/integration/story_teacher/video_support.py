@@ -185,7 +185,7 @@ def mark_unsuitable(
     *,
     key: str | None = None,
     revision: int | None = None,
-    reason: str = "QUALITY_LOW",
+    reason: str = "LOW_QUALITY",
 ) -> Any:
     return e.d.client.post(
         f"/v1/story-runs/{run_id}/video-unsuitable",

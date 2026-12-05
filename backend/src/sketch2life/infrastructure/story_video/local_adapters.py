@@ -27,6 +27,7 @@ from sketch2life.application.ports.story_video import (
     ReservationStatus,
     StoryVideoAdapters,
     VideoRequestScope,
+    VideoWorstCase,
 )
 from sketch2life.infrastructure.documents.local_test_adapters import LocalAdapterRefused
 
@@ -77,12 +78,20 @@ class LocalVideoComputeReservation:
         self._lock = threading.Lock()
         self._receipts: dict[tuple[str, str], str] = {}
         self.calls: list[tuple[str, str]] = []
+        self.worst_cases: list[VideoWorstCase | None] = []
 
     def reserve(
-        self, *, scope: VideoRequestScope, request_ref: str, idempotency_key: str, fingerprint: str
+        self,
+        *,
+        scope: VideoRequestScope,
+        request_ref: str,
+        idempotency_key: str,
+        fingerprint: str,
+        worst_case: VideoWorstCase | None = None,
     ) -> ReservationResult:
         with self._lock:
             self.calls.append(("reserve", request_ref))
+            self.worst_cases.append(worst_case)
             existing = self._receipts.get((request_ref, idempotency_key))
             if existing is not None:
                 return ReservationResult(ReservationStatus.RESERVED, existing)

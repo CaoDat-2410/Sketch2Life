@@ -45,6 +45,7 @@ _MOVE_WORDS: Final = {
     "bước đi": "travel",
     "đi lại": "travel",
 }
+MOVE_WORDS: Final = frozenset(_MOVE_WORDS)
 _NOT_MOVING: Final = ("máy bay", "sân bay")
 _CLASSIFIERS: Final = frozenset({"con", "chiếc", "cái", "quả", "bông", "cây", "ngôi"})
 _NUMBER_WORD: Final = re.compile(

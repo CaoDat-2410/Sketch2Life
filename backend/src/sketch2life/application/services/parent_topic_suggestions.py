@@ -151,6 +151,21 @@ class ParentTopicSuggestionService:
             return ()
         return tuple(subject[0] for subject in topic["subjects"])
 
+    def excluded_subject_ids(
+        self, topic_id: str, excluded_subjects: tuple[str, ...]
+    ) -> frozenset[str]:
+        """The catalog subjects an adult has already seen, named by card title or guide subject."""
+
+        topic = _TOPICS.get(topic_id)
+        if topic is None:
+            return frozenset()
+        excluded = {_fold(value) for value in excluded_subjects}
+        return frozenset(
+            subject[0]
+            for subject in topic["subjects"]
+            if excluded & {_fold(subject[0]), _fold(subject[1]), _fold(subject[2])}
+        )
+
     def validate_custom_subject(
         self, *, topic_id: str | None, topic: str, subject: str
     ) -> dict[str, Any]:

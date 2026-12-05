@@ -10,7 +10,6 @@ import pytest
 from sketch2life.application.video_pipeline.age_profile import MAX_SCENE_FRAMES
 from sketch2life.application.video_pipeline.learning_timeline import (
     GROUND_CLAUSE,
-    PLAIN_SETTING,
     STYLE_PREFIX,
     learning_profile,
     timeline_from_learning,
@@ -65,7 +64,8 @@ def test_every_background_asks_for_an_empty_crayon_scene_that_survives_the_drawn
 
     # The first live run painted photographs with a hand and dogs: the style has to be asked for.
     assert background.startswith(STYLE_PREFIX) and "crayon" in background.lower()
-    assert "A sunny farm yard with green grass" in background
+    # Only the approved place code of the setting is sent, never the script's own words.
+    assert background == f"{STYLE_PREFIX} yard.{GROUND_CLAUSE}"
     guarded = drawn_only_prompt(background, person_drawn=False)
     assert guarded.startswith(STYLE_PREFIX) and GROUND_CLAUSE.strip() in guarded
 
@@ -177,5 +177,6 @@ def test_a_setting_that_names_an_animal_is_not_sent_to_the_painter() -> None:
 
     backgrounds = [scene.background_prompt for scene in timeline_from_learning(source).scenes]
 
-    assert "chicken" not in backgrounds[1] and PLAIN_SETTING in backgrounds[1]
-    assert "A sunny field" in backgrounds[2] and "duck" not in backgrounds[2]
+    assert backgrounds[1] == f"{STYLE_PREFIX} meadow.{GROUND_CLAUSE}"  # no place named: the default
+    assert backgrounds[2] == f"{STYLE_PREFIX} garden pond.{GROUND_CLAUSE}"
+    assert not any(word in text for text in backgrounds for word in ("chicken", "duck"))

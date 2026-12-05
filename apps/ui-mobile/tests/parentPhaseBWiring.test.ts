@@ -401,7 +401,7 @@ describe('Run waits and states', () => {
 
     const ready = readVideoPanel(runOf({ run_state: 'VIDEO_READY', video: videoOf() }));
     expect(ready).toMatchObject({ canPlay: true, canComplete: true, canMarkUnsuitable: true, tone: 'success' });
-    expect(readVideoPanel(runOf({ run_state: 'VIDEO_READY', video: videoOf({ video_requests_remaining: 0 }) })).canMarkUnsuitable).toBe(false);
+    expect(readVideoPanel(runOf({ run_state: 'VIDEO_READY', video: videoOf({ video_requests_remaining: 0 }) })).canMarkUnsuitable).toBe(true);
     expect(readVideoPanel(runOf({ run_state: 'VIDEO_READY', video: videoOf({ playback: { state: 'HIDDEN', asset_ref: null, token_route: null } }) }))).toMatchObject({ canPlay: false, canComplete: true });
 
     for (const state of ['ABANDONED', 'FAILED', 'DELETE_PENDING', 'DELETED'] as const) {
@@ -738,8 +738,8 @@ describe('Learning use cases for Phase B', () => {
   it('marks the current ready video unsuitable and completes only at VIDEO_READY', async () => {
     const { api, calls } = fakeApi();
     const cases = new ParentLearningUseCases(api, uploadPort());
-    await cases.markVideoUnsuitableV1(runOf({ run_state: 'VIDEO_READY', video: videoOf() }), 'NOT_MATCHING_STORY', 'k');
-    expect(calls[0].args[1]).toEqual({ expected_revision: 7, generation_id: GENERATION, reason_code: 'NOT_MATCHING_STORY' });
+    await cases.markVideoUnsuitableV1(runOf({ run_state: 'VIDEO_READY', video: videoOf() }), 'DOES_NOT_MATCH_DRAWING', 'k');
+    expect(calls[0].args[1]).toEqual({ expected_revision: 7, generation_id: GENERATION, reason_code: 'DOES_NOT_MATCH_DRAWING' });
     await cases.completeRunV1(runOf({ run_state: 'VIDEO_READY' }), 'k2');
     expect(calls[1].args).toEqual([RUN, 7, 'k2']);
     expect(() => cases.markVideoUnsuitableV1(runOf({ run_state: 'SCRIPT_REVIEW' }), 'OTHER', 'k')).toThrow(ParentApplicationError);

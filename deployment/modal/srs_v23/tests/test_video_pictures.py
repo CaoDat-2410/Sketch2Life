@@ -30,7 +30,7 @@ def asked(*pictures: dict[str, Any]) -> dict[str, Any]:
 
 def picture(**changes: Any) -> dict[str, Any]:
     return {
-        "kind": "background", "text": "A sunny garden with round bushes.", "light": "day",
+        "kind": "background", "text": "garden", "light": "day",
         "seed": 7, **changes,
     }
 
@@ -52,15 +52,16 @@ def run(tmp_path, data, painter, *, now=1_000.0, revision="r1"):
 
 def test_the_picture_words_are_framed_by_code(tmp_path) -> None:
     painter = Painter()
-    prop = picture(kind="prop", text="red barn")
+    prop = picture(kind="prop", text="market_stall")
 
     run(tmp_path, asked(picture(light="night"), prop), painter)
 
     background, thing = painter.batches[0]
     assert background[2:] == (1280, 768) and thing[2:] == (768, 768)
-    assert "no people, no animals" in background[0] and "round bushes" in background[0]
+    assert "no people, no animals" in background[0] and " garden. " in background[0]
     assert "night" in background[0]
-    assert "red barn" in thing[0] and "plain white paper" in thing[0]
+    assert "one market stall," in thing[0] and "plain white paper" in thing[0]
+    assert "market_stall" not in thing[0]
 
 
 def test_all_missing_pictures_are_painted_in_one_batch_in_order(tmp_path) -> None:
@@ -129,6 +130,10 @@ def test_a_damaged_painting_is_refused(tmp_path) -> None:
         {"text": "Khu vườn đầy nắng."},
         {"text": "no"},
         {"text": "x" * 301},
+        {"text": "A sunny garden with round bushes."},
+        {"text": "flower"},  # a prop code is no place
+        {"kind": "prop", "text": "red barn"},
+        {"kind": "prop", "text": "garden"},
         {"light": "noon"},
         {"seed": -1},
         {"seed": True},
@@ -159,7 +164,7 @@ def test_the_painting_app_serves_the_function() -> None:
 
 def test_a_room_is_not_asked_to_have_grass_under_it() -> None:
     prompt = video_pictures.job_of(
-        {"kind": "background", "text": "A cosy room with a lamp.", "light": "day", "seed": 1}
+        {"kind": "background", "text": "classroom", "light": "day", "seed": 1}
     )[0]
 
     assert "a plain floor indoors" in prompt and "ground outdoors" in prompt
@@ -206,7 +211,7 @@ def cuts(tmp_path, items, pictures, sam):
 
 def test_underwater_background_asks_for_a_sandy_bottom_and_filtered_light():
     prompt, *_ = video_pictures.job_of({
-        "kind": "background", "text": "Underwater with rounded rocks at one side.",
+        "kind": "background", "text": "lake_bottom",
         "light": "evening", "seed": 1,
     })
     assert "An open, flat sandy bottom fills the lower quarter." in prompt
@@ -216,12 +221,12 @@ def test_underwater_background_asks_for_a_sandy_bottom_and_filtered_light():
 
 def test_a_prop_comes_back_with_a_mask_and_a_background_without(tmp_path) -> None:
     sam = Sam()
-    items = [picture(), picture(kind="prop", text="red barn", seed=2)]
+    items = [picture(), picture(kind="prop", text="market_stall", seed=2)]
 
     first, second = cuts(tmp_path, items, [painted_png(1), painted_png(2)], sam)
 
     assert first is None and second["png"].startswith(PNG[:4])
-    assert sam.names == ["red barn"]
+    assert sam.names == ["market stall"]
     with Image.open(io.BytesIO(second["png"])) as mask:
         assert mask.size == (64, 64)
 
@@ -234,7 +239,7 @@ def test_only_backgrounds_load_no_cutter(tmp_path) -> None:
 
 
 def test_a_kept_mask_is_not_computed_again(tmp_path) -> None:
-    item = picture(kind="prop", text="red barn")
+    item = picture(kind="prop", text="market_stall")
     first = cuts(tmp_path, [item], [painted_png()], Sam())
     again = Sam()
 
@@ -243,7 +248,7 @@ def test_a_kept_mask_is_not_computed_again(tmp_path) -> None:
 
 
 def test_nothing_found_is_said_and_not_confused_with_not_cut(tmp_path) -> None:
-    item = picture(kind="prop", text="red barn")
+    item = picture(kind="prop", text="market_stall")
 
     assert cuts(tmp_path, [item], [painted_png()], Sam(pieces=[])) == [{"png": None}]
 
@@ -252,7 +257,7 @@ def test_nothing_found_is_said_and_not_confused_with_not_cut(tmp_path) -> None:
     "sam", [Sam(usable=False), Sam(error=RuntimeError("model detail"))], ids=["unusable", "fails"]
 )
 def test_without_a_working_cutter_the_entry_says_not_cut(tmp_path, sam) -> None:
-    item = picture(kind="prop", text="red barn")
+    item = picture(kind="prop", text="market_stall")
 
     assert cuts(tmp_path, [item, {**item, "seed": 9}], [painted_png(1), painted_png(2)], sam) == [
         None, None,
@@ -261,10 +266,18 @@ def test_without_a_working_cutter_the_entry_says_not_cut(tmp_path, sam) -> None:
 
 
 def test_a_name_the_cutter_cannot_take_is_left_uncut_and_the_others_are_cut(tmp_path) -> None:
-    long = picture(kind="prop", text="a very long description of one red barn by the road")
-    short = picture(kind="prop", text="red barn", seed=2)
+    class RefusesOneName(Sam):
+        def named(self, image, name):
+            if name == "puddle":
+                raise ValueError("name not taken")
+            return super().named(image, name)
 
-    first, second = cuts(tmp_path, [long, short], [painted_png(1), painted_png(2)], Sam())
+    refused = picture(kind="prop", text="puddle")
+    taken = picture(kind="prop", text="market_stall", seed=2)
+
+    pictures = [painted_png(1), painted_png(2)]
+
+    first, second = cuts(tmp_path, [refused, taken], pictures, RefusesOneName())
 
     assert first is None and second["png"] is not None
 

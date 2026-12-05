@@ -398,10 +398,14 @@ _STORY_WRITER_FILES = (
     "checks.py",
     "draft_adapter.py",
     "fallback.py",
+    "final_narration.py",
+    "sought_person.py",
     "fallback_templates.md",
     "kinds.py",
+    "lexicon.py",
     "pipeline.py",
     "plan.py",
+    "planned_length.py",
     "preview.py",
     "prompts/__init__.py",
     "prompts/reviewer.txt",
@@ -410,6 +414,8 @@ _STORY_WRITER_FILES = (
     "prompts/writer.txt",
     "review.py",
     "safety.py",
+    "scene_sheet.py",
+    "scorecard.py",
     "staging.py",
     "write.py",
 )
@@ -671,7 +677,7 @@ def _learning_story_response(
 
     import learning_story
     from story_writer.pipeline import safety_fallback
-    from story_writer.safety import check_story_with_fallback
+    from story_writer.safety import CHECKER_VERSION, check_story_with_fallback
 
     try:
         with worker_phase("learning_script"):
@@ -691,6 +697,11 @@ def _learning_story_response(
         if reason in {"LEARNING_UNSAFE", "LEARNING_SAFETY_UNKNOWN"}:
             raise RuntimeError(reason) from None
         raise RuntimeError("MODAL_MODEL_OUTPUT_INVALID") from exc
+    # Stage S5: the director paths mark the source themselves; the script written without a director
+    # has no template scene.
+    if "script_source" not in learning:
+        written = ["MODEL"] * len(learning["scenes"])
+        learning = {**learning, "script_source": "MODEL", "scene_sources": written}
     print(
         json.dumps(
             {
@@ -713,6 +724,7 @@ def _learning_story_response(
         "staging": None,
         "staging_issue": "STAGING_NOT_USED",
         "learning": learning,
+        "safety_checker_version": CHECKER_VERSION,
     }
 
 
@@ -924,7 +936,7 @@ def generate_story_and_storyboard(payload: dict[str, Any]) -> dict[str, Any]:
         config = deepcopy(model.generation_config)
         config.do_sample = False
         config.temperature = 1.0
-        safety_call = set(schema["properties"]) == {"verdict", "categories"}
+        safety_call = set(schema["properties"]) in ({"verdict", "categories"}, {"lines"})
         engine_options = {"force_greedy": True} if safety_call and _qwen_engine_is_vllm() else {}
         config.top_p = 1.0
         config.top_k = 50
@@ -1079,7 +1091,7 @@ def generate_story_and_storyboard(payload: dict[str, Any]) -> dict[str, Any]:
         with worker_phase("business_rule_validation"):
             import learning_story
             from story_writer.pipeline import safety_fallback
-            from story_writer.safety import check_story_with_fallback
+            from story_writer.safety import CHECKER_VERSION, check_story_with_fallback
 
             assembled, _ = check_story_with_fallback(
                 lambda: (_assemble_parent_story_output(content), {}),
@@ -1136,6 +1148,7 @@ def generate_story_and_storyboard(payload: dict[str, Any]) -> dict[str, Any]:
         "result": result,
         "staging": staging_envelope["staging"],
         "staging_issue": staging_envelope["staging_issue"],
+        "safety_checker_version": CHECKER_VERSION,
     }
 
 
@@ -5750,12 +5763,16 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
     """FEAT-093 Amendment C / ADR-0025: the same pinned checkpoint served by vLLM inside the shared worker."""
 
     global _CACHED_TEXT_MODEL, _CACHED_TEXT_PREPROCESSOR
+    import_started = time.perf_counter()
     import qwen_vllm
     import torch
     from transformers import AutoProcessor, GenerationConfig
     from vllm import LLM
 
+    import_seconds = time.perf_counter() - import_started
+    metadata_started = time.perf_counter()
     quantization = _text_quantization_metadata(Path(TEXT_MODEL_DIR))
+    metadata_seconds = time.perf_counter() - metadata_started
     started = time.perf_counter()
     processor = AutoProcessor.from_pretrained(TEXT_MODEL_DIR, local_files_only=True, trust_remote_code=False)
     generation_config = GenerationConfig.from_pretrained(TEXT_MODEL_DIR, local_files_only=True)
@@ -5770,6 +5787,8 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
         json.dumps(
             {
                 "event": "qwen_vllm_engine_loaded",
+                "import_seconds": round(import_seconds, 3),
+                "metadata_seconds": round(metadata_seconds, 3),
                 "load_seconds": round(time.perf_counter() - started, 1),
                 "processor_seconds": round(processor_seconds, 1),
                 "engine_seconds": round(time.perf_counter() - started - processor_seconds, 1),
@@ -6333,9 +6352,13 @@ def check_video_picture(payload: dict[str, Any]) -> dict[str, Any]:
         text = processor.tokenizer.decode(
             output_ids[0][input_ids.shape[-1] :], skip_special_tokens=True,
         )
-        if kind == picture_check.SAFETY_GRID:
+        if kind in (picture_check.SAFETY_GRID, picture_check.FINAL_FRAME_GRID):
             verdict = picture_check.grid_verdict(text)
-            print(json.dumps({"event": "video_asset_safety_checked", "verdict": verdict}), flush=True)
+            event = (
+                "video_final_frames_safety_checked" if kind == picture_check.FINAL_FRAME_GRID
+                else "video_asset_safety_checked"
+            )
+            print(json.dumps({"event": event, "verdict": verdict}), flush=True)
             checks.append({"verdict": verdict})
             continue
         found = picture_check.problems(text, kind)

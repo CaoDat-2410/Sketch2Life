@@ -155,7 +155,7 @@ def test_uneven_feet_have_one_clear_badge_row():
                for x, y in places)
 
 
-def test_larger_dog_crosses_offscreen_and_walks_inside_frame():
+def test_larger_dog_crosses_at_visible_edges_and_walks_inside_frame():
     from test_layer_bend import animal
 
     sketch = animal()

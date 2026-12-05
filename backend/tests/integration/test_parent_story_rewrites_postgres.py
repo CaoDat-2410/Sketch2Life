@@ -419,6 +419,7 @@ def first_story(api: RewriteApi, owner: str, run_id: str, *, key: str | None = N
         )
         story, digest = normalize_story_output(valid_story(), confirmed_subject=SUBJECT)
         repository.complete_story_revision(
+            safety_checker="story_safety_v2",
             reservation=reservation,
             principal=principal_of(owner),
             story=story,

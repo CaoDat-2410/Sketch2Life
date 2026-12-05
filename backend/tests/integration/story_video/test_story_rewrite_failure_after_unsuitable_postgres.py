@@ -68,6 +68,7 @@ class FailingThenWorking:
             raise StoryGenerationFailure()
         story = valid_story()
         story["title"] = f"Rong nho lan {self.calls}"
+        story["_safety_checker"] = "story_safety_v2"
         return StoryGenerationResult(story, f"call-{self.calls}", "fixture-model", "1")
 
 

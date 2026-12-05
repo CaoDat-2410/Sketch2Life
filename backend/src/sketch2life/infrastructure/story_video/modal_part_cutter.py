@@ -17,6 +17,7 @@ from sketch2life.infrastructure.story_video.layers.parts import (
     agreed,
     without_repeats,
 )
+from sketch2life.infrastructure.story_video.modal_asset_integrity import received_sha256
 from sketch2life.infrastructure.story_video.modal_scratch import _ENVIRONMENT
 
 APP_NAME: Final = "sketch2life-srs23-part-segment-dev"
@@ -163,6 +164,7 @@ class ModalPartCutter:
                     raise VideoPipelineError(FAILED)
                 if part["score"] < least:
                     continue
+                received_sha256(part["png"], part.get("sha256"))
                 with Image.open(io.BytesIO(part["png"])) as opened:
                     if opened.size != size:
                         raise VideoPipelineError(FAILED)

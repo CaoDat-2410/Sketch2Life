@@ -31,7 +31,7 @@ import {
   STORY_REWRITE_REVISION_LIMIT,
 } from '../parentPhaseB';
 import { base64ToBytes, uploadRunMedia, type BinaryDigestPort, type RunUploadKeys, type UploadSessionsPort } from '../parentRunUploads';
-import type { ParentVideoReasonCodeV1 } from '../../domain/types';
+import type { ParentVideoReasonCodeV1, ParentVideoUnsuitableReasonCodeV1 } from '../../domain/types';
 
 /** Phone side of the uploads: generic upload sessions, SHA-256 and the bytes of a recorded file. */
 export interface ParentUploadPort {
@@ -393,7 +393,7 @@ export class ParentLearningUseCases {
   }
 
   /** T-1b: the current ready video is not suitable; the run returns to the script review. */
-  markVideoUnsuitableV1(run: ParentStoryRunV1, reason: ParentVideoReasonCodeV1, actionIdentity: ParentActionIdentity) {
+  markVideoUnsuitableV1(run: ParentStoryRunV1, reason: ParentVideoUnsuitableReasonCodeV1, actionIdentity: ParentActionIdentity) {
     const generationId = run.video?.current_generation_id;
     if (run.run_state !== 'VIDEO_READY' || !generationId) {
       throw new ParentApplicationError('INVALID_STATE_TRANSITION', 'Chưa có video sẵn sàng để đánh dấu.');
