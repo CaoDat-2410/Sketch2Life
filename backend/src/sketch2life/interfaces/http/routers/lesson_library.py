@@ -794,7 +794,8 @@ def list_parent_groups(
     db: Session = Depends(get_db),
     service: LessonLibraryService = Depends(get_lesson_library_service),
 ) -> dict[str, object]:
-    _manager(db, principal, organization_id)
+    # A teacher picks the audience group when sharing a lesson; names and counts only.
+    _staff(db, principal, organization_id)
     limit, cursor = _limit_cursor(limit, cursor)
     return _call(lambda: service.list_parent_groups(
         organization_id=organization_id, limit=limit, cursor=cursor

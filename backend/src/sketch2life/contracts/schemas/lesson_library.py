@@ -292,6 +292,8 @@ class ParentGroupV1(StrictLessonModel):
     display_name: str
     state: Literal["ACTIVE", "ARCHIVED"]
     created_at: AwareDatetime
+    # Accepted memberships only; filled by the group list, absent on other responses.
+    member_count: int | None = Field(default=None, ge=0)
 
 
 class ParentGroupPageV1(StrictLessonModel):

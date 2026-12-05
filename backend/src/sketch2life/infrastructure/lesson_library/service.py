@@ -2235,9 +2235,31 @@ class LessonLibraryService:
         if len(rows) > limit:
             rows = rows[:limit]
             next_cursor = self._encode_cursor(rows[-1]["created_at"], rows[-1]["parent_group_id"])
+        member_counts: dict[str, int] = {
+            row["parent_group_id"]: int(row["member_count"])
+            for row in self.db.execute(
+                select(
+                    PARENT_GROUP_MEMBERS.c.parent_group_id.label("parent_group_id"),
+                    func.count().label("member_count"),
+                )
+                .where(
+                    PARENT_GROUP_MEMBERS.c.parent_group_id.in_(
+                        [row["parent_group_id"] for row in rows]
+                    ),
+                    PARENT_GROUP_MEMBERS.c.state == "active",
+                )
+                .group_by(PARENT_GROUP_MEMBERS.c.parent_group_id)
+            ).mappings()
+        }
         return {
             "contract": "ParentGroupPageV1",
-            "items": [self._group_response(row) for row in rows],
+            "items": [
+                {
+                    **self._group_response(row),
+                    "member_count": member_counts.get(row["parent_group_id"], 0),
+                }
+                for row in rows
+            ],
             "next_cursor": next_cursor,
         }
 

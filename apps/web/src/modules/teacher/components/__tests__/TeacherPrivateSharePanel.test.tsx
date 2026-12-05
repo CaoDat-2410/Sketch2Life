@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccessGrant, TeacherLessonDetail } from "../../../../shared/api/backendApi";
-import { createPrivateShare, revokeAccessGrant, StaleAccessGrantRevisionError } from "../../../../shared/api/lessonSharingApi";
+import { createPrivateShare, listParentGroups, revokeAccessGrant, StaleAccessGrantRevisionError } from "../../../../shared/api/lessonSharingApi";
 import { TeacherPrivateSharePanel } from "../TeacherPrivateSharePanel";
 
 vi.mock("../../../../shared/api/lessonSharingApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../shared/api/lessonSharingApi")>();
-  return { ...actual, createPrivateShare: vi.fn(), revokeAccessGrant: vi.fn() };
+  return { ...actual, createPrivateShare: vi.fn(), listParentGroups: vi.fn(), revokeAccessGrant: vi.fn() };
 });
 
 function lesson(state = "ACTIVE", versionId: string | null = "version-1"): TeacherLessonDetail {
@@ -41,7 +41,14 @@ function grant(overrides: Partial<AccessGrant> = {}): AccessGrant {
 const createMock = vi.mocked(createPrivateShare);
 const revokeMock = vi.mocked(revokeAccessGrant);
 
+const groupsMock = vi.mocked(listParentGroups);
+
 beforeEach(() => {
+  groupsMock.mockReset();
+  groupsMock.mockResolvedValue([
+    { parent_group_id: "group-7", display_name: "Lớp Lá", state: "ACTIVE", member_count: 3 },
+    { parent_group_id: "group-8", display_name: "Nhóm cũ", state: "ARCHIVED", member_count: 0 },
+  ]);
   createMock.mockReset();
   revokeMock.mockReset();
   vi.stubGlobal("fetch", vi.fn());
@@ -70,13 +77,17 @@ describe("TeacherPrivateSharePanel", () => {
     expect(await screen.findByText("Đang chia sẻ")).toBeTruthy();
   });
 
-  it("uses a typed parent group id and selected capability", async () => {
+  it("offers the school parent groups with their member counts and shares to the chosen one", async () => {
     createMock.mockResolvedValue(grant({ audience_kind: "PARENT_GROUP", audience_ref: "group-7", capability: "DOWNLOAD" }));
     const { container } = render(<TeacherPrivateSharePanel organizationId="org-1" lesson={lesson()} />);
     const selects = container.querySelectorAll("select");
     fireEvent.change(selects[0], { target: { value: "PARENT_GROUP" } });
-    fireEvent.change(screen.getByLabelText("ID nhóm phụ huynh"), { target: { value: "group-7" } });
-    fireEvent.change(selects[1], { target: { value: "DOWNLOAD" } });
+    expect(await screen.findByRole("option", { name: "Lớp Lá (3 thành viên)", hidden: true })).toBeTruthy();
+    const archived = screen.getByRole("option", { name: "Nhóm cũ (0 thành viên) - đã lưu trữ", hidden: true }) as HTMLOptionElement;
+    expect(archived.disabled).toBe(true);
+    expect(groupsMock).toHaveBeenCalledWith("org-1");
+    fireEvent.change(container.querySelectorAll("select")[1], { target: { value: "group-7" } });
+    fireEvent.change(container.querySelectorAll("select")[2], { target: { value: "DOWNLOAD" } });
     fireEvent.click(screen.getByRole("button", { name: "Tạo chia sẻ" }));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledWith(
