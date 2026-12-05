@@ -341,6 +341,11 @@ export function CapacityPage() {
             <div><dt>Bắt đầu kỳ</dt><dd>{formatDate(data.period_start)}</dd></div>
             <div><dt>Kết thúc kỳ</dt><dd>{formatDate(data.period_end)}</dd></div>
           </dl>
+          <div className="capacity-plan-usage">
+            <div><span>Mức sử dụng</span><strong>{number(data.active_class_count)} / {number(data.capacity)} lớp</strong></div>
+            <meter aria-label="Mức sử dụng sức chứa" min={0} max={data.capacity} value={Math.min(data.active_class_count, data.capacity)} />
+            <p>Còn {number(data.available_slots)} chỗ để mở lớp mới.</p>
+          </div>
           {!hasSubscription && <div className="manager-quota-empty">Trường chưa có gói sức chứa. Sức chứa mặc định gồm 10 lớp.</div>}
         </section>
 
@@ -357,10 +362,9 @@ export function CapacityPage() {
               Xem báo giá
             </Button></div>
             {quote && <div className="capacity-quote">
-              <div className="capacity-quote-total"><span>Tổng tạm tính</span><strong>Tổng tạm tính: {number(quote.amount_vnd)} ₫</strong><p>Ngày gia hạn không thay đổi: {formatDate(quote.period_end)}</p></div>
               <dl className="capacity-quote-facts">
                 <div><dt>Mua thêm</dt><dd>{number(quote.quantity)} slot lớp</dd></div>
-                <div><dt>Sau khi mua</dt><dd>Sức chứa sau khi mua: {number(quote.resulting_capacity)} lớp</dd></div>
+                <div><dt>Sức chứa sau khi mua</dt><dd>{number(quote.resulting_capacity)} lớp</dd></div>
               </dl>
               <details className="capacity-price-details"><summary>Chi tiết cách tính giá</summary><div>
                 <p>Phí gói cơ bản cho 10 slot: {number(quote.base_amount_vnd)} ₫ (tham khảo, không thu lần này)</p>
@@ -369,9 +373,10 @@ export function CapacityPage() {
                 <p>Tỷ lệ thời gian còn lại: {new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 2 }).format(Number(quote.remaining_time_ratio))}</p>
                 <p>Phí được tính theo thời gian còn lại trong kỳ, làm tròn đến đồng.</p>
               </div></details>
-              <div className="capacity-checkout">{quote.vnpay_checkout_enabled
+              <div className="capacity-checkout"><div className="capacity-quote-total"><span>Tổng tạm tính</span><strong aria-label={`Tổng tạm tính: ${number(quote.amount_vnd)} ₫`}>{number(quote.amount_vnd)} ₫</strong></div>{quote.vnpay_checkout_enabled
                 ? <Button type="button" variant="primary" disabled={busy} onClick={() => void buy()}>Thanh toán VNPay</Button>
                 : <p>Chưa có cổng thanh toán khả dụng.</p>}</div>
+              <p className="capacity-renewal-date">Ngày gia hạn không thay đổi: {formatDate(quote.period_end)}</p>
             </div>}
           </> : <p>Cần có gói đang hoạt động để mua thêm slot lớp.</p>}
         </section></div>

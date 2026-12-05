@@ -29,7 +29,7 @@ describe("role inbox routes", () => {
   it("renders the shared inbox at the Teacher route", async () => {
     render(<MemoryRouter initialEntries={["/teacher/t10-inbox"]}><TeacherPortalApp /></MemoryRouter>);
 
-    expect(await screen.findByText("Hộp thư hiện đang trống.")).toBeTruthy();
+    expect(await screen.findByText("Thông báo mới sẽ xuất hiện tại đây.")).toBeTruthy();
     // One call from the inbox page and one from the menu badge in the shell.
     expect(vi.mocked(notificationsApi.listNotifications).mock.calls.map(([options]) => options?.limit ?? "page").sort())
       .toEqual([1, "page"]);
@@ -48,7 +48,7 @@ describe("role inbox routes", () => {
 
     render(<MemoryRouter initialEntries={["/school/inbox"]}><SchoolManagerBe1App /></MemoryRouter>);
 
-    expect(await screen.findByText("Hộp thư hiện đang trống.")).toBeTruthy();
+    expect(await screen.findByText("Thông báo mới sẽ xuất hiện tại đây.")).toBeTruthy();
     // One call from the inbox page and one from the menu badge in the shell.
     expect(vi.mocked(notificationsApi.listNotifications).mock.calls.map(([options]) => options?.limit ?? "page").sort())
       .toEqual([1, "page"]);

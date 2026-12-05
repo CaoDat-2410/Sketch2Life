@@ -458,17 +458,17 @@ export function RosterConsentPage() {
 
       <section className="manager-business-card cozy-form-card cozy-form-card--wide cozy-form-stack koi-roster-unplaced" aria-labelledby="unplaced-title">
         <h2 id="unplaced-title">Hồ sơ chưa được xếp lớp</h2>
-        <p className="manager-business-subtle">Những hồ sơ này được giữ để xem xét và không bao giờ được xếp lớp tự động. Sự đồng ý không được sao chép khi xếp lớp.</p>
+        {unplaced.length > 0 && <p className="manager-business-subtle">Chọn lớp để xếp hồ sơ. Sự đồng ý của phụ huynh không được sao chép sang lớp mới.</p>}
         {unplacedState === "loading" && <Alert role="status">Đang tải mã tham chiếu…</Alert>}
         {unplacedState === "error" && <Alert role="alert" tone="danger">Không tải được mã tham chiếu hồ sơ chưa xếp lớp.</Alert>}
         {placeMessage && <Alert role="status">{placeMessage}</Alert>}
-        {unplacedState === "loaded" && <p>Số hồ sơ cần xem xét: {unplaced.length}</p>}
-        <FormField label="Lớp để xếp hồ sơ" htmlFor="unplaced-target">
+        {unplacedState === "loaded" && <p>{unplaced.length > 0 ? `Số hồ sơ cần xem xét: ${unplaced.length}` : "Không có hồ sơ chờ xếp lớp."}</p>}
+        {unplaced.length > 0 && <FormField label="Lớp để xếp hồ sơ" htmlFor="unplaced-target">
           <Select id="unplaced-target" value={placeTarget} disabled={placePrompt !== null || placeBusy} onChange={(event) => setPlaceTarget(event.target.value)}>
             <option value="">Chọn lớp đang hoạt động</option>
             {classes.filter((item) => item.state === "active").map((item) => <option key={item.class_id} value={item.class_id}>{item.display_name}</option>)}
           </Select>
-        </FormField>
+        </FormField>}
         {unplaced.length > 0 && <div className="manager-business-table-wrap koi-unplaced-table"><table className="manager-business-table">
           <thead><tr><th>Hồ sơ</th><th>Mã tham chiếu</th><th>Thao tác</th></tr></thead>
           <tbody>{unplaced.map((childId, index) => <tr key={childId}>
@@ -642,11 +642,11 @@ export function RosterConsentPage() {
             <p className="manager-business-subtle">Quản lý trường xem sĩ số và mã tham chiếu ẩn danh. Tên, tuổi, ảnh, video và nội dung câu chuyện không được hiển thị.</p>
           </article>}
 
-          <TeacherAssignmentCard
+          {selectedClass && <TeacherAssignmentCard
             key={selectedClass?.class_id ?? "none"}
             selectedClass={selectedClass}
             onAssigned={() => setReloadCount((value) => value + 1)}
-          />
+          />}
 
           {selectedClassId && <article className="manager-business-card">
             <div className="manager-business-card-heading">

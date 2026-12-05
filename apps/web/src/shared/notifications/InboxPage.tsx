@@ -4,6 +4,7 @@ import { resolveNotificationText } from "./notificationTemplates";
 import { useInbox } from "./useInbox";
 import { Button, formatDateTimeDdMmYyyy } from "../ui";
 import "./InboxPage.css";
+import { Bell } from "lucide-react";
 
 function unreadLabel(count: number): string {
   return count === 100 ? "99+" : String(count);
@@ -15,7 +16,7 @@ export function InboxPage() {
 
   return (
     <div className="s2l-page tw-page s2l-inbox">
-      <PageHeading eyebrow="Thông báo" title="Hộp thư" description="Thông báo trong ứng dụng của tài khoản hiện tại." />
+      <PageHeading eyebrow="Thông báo" title="Hộp thư" description="Cập nhật và thông báo dành cho bạn." />
 
       {inbox.status === "loading" && (
         <div className="s2l-data-card" role="status" aria-busy="true">
@@ -51,7 +52,7 @@ export function InboxPage() {
       ) : null}
 
       {inbox.status === "ready" && !hasItems && (
-        <p className="s2l-empty-copy">Hộp thư hiện đang trống.</p>
+        <div className="s2l-inbox-empty"><span className="s2l-inbox-empty-icon"><Bell size={28} strokeWidth={1.6} aria-hidden="true" /></span><h2>Chưa có thông báo</h2><p className="s2l-empty-copy">Thông báo mới sẽ xuất hiện tại đây.</p></div>
       )}
 
       {hasItems && (

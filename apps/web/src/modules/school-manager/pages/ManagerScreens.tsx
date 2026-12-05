@@ -248,27 +248,23 @@ function ManagerApiReviewPage({ showToast }: { showToast: Toast }) {
 
   const pageHeading = (
     <PageHeading
-      eyebrow="HỌC LIỆU / QUYỀN CÔNG KHAI"
+      eyebrow="Quản lý trường"
       title="Duyệt học liệu công khai"
-      description="Xem nội dung đúng phiên bản cố định được gửi duyệt trước khi ra quyết định. Màn này không tải ảnh, video hoặc câu chuyện của trẻ."
+      description="Xem xét và phê duyệt yêu cầu công khai học liệu."
       actions={<button type="button" className="manager-button is-outline" disabled={loadState === "loading" || busy} onClick={() => setReload((value) => value + 1)}><MgIcon name="refresh" size={16} variant="navigation" /> Tải lại</button>}
     />
   );
 
   return (
-    <div className="manager-page">
+    <div className="manager-page manager-review-page">
       {pageHeading}
       {error && <StatusPanel title="Không tải hoặc cập nhật được hàng đợi" kind="error">{error}</StatusPanel>}
       {loadState === "loading" && <StatusPanel title="Đang xác minh quyền và hàng đợi" kind="loading">Đang tải danh sách yêu cầu công khai đang chờ duyệt.</StatusPanel>}
       {pageError && <StatusPanel title="Không tải được trang tiếp theo" kind="error">{pageError}</StatusPanel>}
 
-      <div className="manager-review-counts" aria-label="Tóm tắt trạng thái duyệt">
-        <div><span className="manager-count-dot is-pending" aria-hidden="true" /><strong>{loadState === "ready" ? grants.length : "—"}</strong><span>Yêu cầu đang hiển thị · chờ duyệt</span></div>
-        <div><span className="manager-count-dot is-approved" aria-hidden="true" /><strong>—</strong><span>Đã duyệt</span></div>
-        <div><span className="manager-count-dot is-changes" aria-hidden="true" /><strong>—</strong><span>Yêu cầu chỉnh sửa</span></div>
-      </div>
+      {loadState === "ready" && grants.length > 0 && <p className="manager-review-summary">{grants.length} yêu cầu đang hiển thị</p>}
 
-      {loadState === "ready" && grants.length === 0 && <StatusPanel kind="empty" title="Chưa có yêu cầu công khai đang chờ">Hiện chưa có học liệu công khai nào đang chờ duyệt.</StatusPanel>}
+      {loadState === "ready" && grants.length === 0 && <StatusPanel kind="empty" title="Không có yêu cầu chờ duyệt">Yêu cầu mới sẽ xuất hiện tại đây.</StatusPanel>}
       {loadState === "ready" && grants.length > 0 && (
         <div className="manager-review-grid">
           <section className="manager-section-card manager-review-queue" aria-labelledby="manager-review-queue-title">

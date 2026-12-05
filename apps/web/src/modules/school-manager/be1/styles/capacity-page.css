@@ -1,5 +1,5 @@
 .manager-capacity-page { max-width: 1360px; margin-inline: auto; }
-.manager-capacity-page .capacity-overview-grid { display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.4fr); gap: 24px; align-items: start; }
+.manager-capacity-page .capacity-overview-grid { display: grid; grid-template-columns: minmax(280px, .9fr) minmax(0, 1.3fr); gap: 24px; align-items: start; }
 html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .manager-business-card { padding: 28px; border-radius: 22px; border-color: #e4d8f2; box-shadow: 0 5px 20px rgb(65 30 100 / 3%); }
 html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .manager-quota-section { display: block; }
 html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-plan,
@@ -19,8 +19,8 @@ html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .manager-quota-subscri
 html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-quantity-row button,
 html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-checkout button { width: auto; flex: 0 0 auto; white-space: nowrap; }
 .manager-capacity-page .capacity-quote { margin-top: 24px; padding-top: 24px; border-top: 1px solid #ddceed; }
-.manager-capacity-page .capacity-quote-total > span { display: none; }
-.manager-capacity-page .capacity-quote-total > strong { display: block; color: #58298c; font-size: clamp(1.25rem, 2vw, 1.7rem); letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.manager-capacity-page .capacity-quote-total > span { display: block; color: #75637f; font-size: .8rem; margin-bottom: 7px; }
+.manager-capacity-page .capacity-quote-total > strong { display: block; color: #58298c; font-size: clamp(1.5rem, 2.4vw, 2rem); letter-spacing: -.035em; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .manager-capacity-page .capacity-quote-total p { margin: 8px 0 22px; font-size: .8rem; color: #75637f; }
 .manager-capacity-page .capacity-quote-facts { display: grid; grid-template-columns: .7fr 1.3fr; gap: 18px; padding: 18px; background: #fff; border: 1px solid #e5d9f1; border-radius: 14px; }
 .manager-capacity-page .capacity-quote-facts dt { font-size: .75rem; color: #75637f; }
@@ -28,7 +28,16 @@ html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-checkout but
 .manager-capacity-page .capacity-price-details { margin: 18px 0 22px; font-size: .8rem; color: #6d567e; }
 .manager-capacity-page .capacity-price-details summary { cursor: pointer; padding: 5px 0; width: fit-content; color: #6837a1; }
 .manager-capacity-page .capacity-price-details p { margin: 10px 0 0; line-height: 1.6; }
-.manager-capacity-page .capacity-checkout { display: flex; justify-content: flex-end; }
+.manager-capacity-page .capacity-checkout { display: flex; justify-content: space-between; align-items: center; gap: 20px; border-top: 1px solid #ddceed; padding-top: 22px; }
+.manager-capacity-page .capacity-renewal-date { margin: 16px 0 0; color: #75637f; font-size: .8rem; line-height: 1.5; }
+.manager-capacity-page .capacity-plan-usage { margin-top: 28px; border-top: 1px solid #ddceed; padding-top: 24px; }
+.manager-capacity-page .capacity-plan-usage > div { display: flex; justify-content: space-between; gap: 12px; font-size: .8rem; color: #75637f; }
+.manager-capacity-page .capacity-plan-usage strong { font-size: .85rem; color: #58298c; font-variant-numeric: tabular-nums; }
+.manager-capacity-page .capacity-plan-usage meter { display: block; width: 100%; height: 12px; margin-top: 12px; border: 0; border-radius: 6px; background: #e7d9f4; }
+.manager-capacity-page .capacity-plan-usage meter::-webkit-meter-bar { border: 0; border-radius: 6px; background: #e7d9f4; }
+.manager-capacity-page .capacity-plan-usage meter::-webkit-meter-optimum-value { background: #8246c3; border-radius: 6px; }
+.manager-capacity-page .capacity-plan-usage meter::-moz-meter-bar { background: #8246c3; border-radius: 6px; }
+.manager-capacity-page .capacity-plan-usage p { margin: 12px 0 0; color: #75637f; font-size: .8rem; }
 .manager-capacity-page .capacity-history-count { color: #75637f; font-size: .8rem; white-space: nowrap; }
 .manager-capacity-page .capacity-table-scroll { overflow-x: auto; }
 .manager-capacity-page .capacity-invoice-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .85rem; }
@@ -58,6 +67,6 @@ html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-invoice-acti
   .manager-capacity-page .capacity-quantity-row { align-items: stretch; flex-direction: column; }
   .manager-capacity-page .capacity-quote-facts { grid-template-columns: minmax(0, 1fr); }
   .manager-capacity-page .capacity-period { gap: 16px; }
-  .manager-capacity-page .capacity-checkout { justify-content: stretch; }
+  .manager-capacity-page .capacity-checkout { align-items: stretch; flex-direction: column; }
   html[data-cozy="1"] .s2l-app-shell .manager-capacity-page .capacity-checkout button { width: 100%; }
 }

@@ -245,7 +245,7 @@ describe("Capacity purchases", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Xem báo giá" }));
     fireEvent.click(await screen.findByRole("button", { name: "Thanh toán VNPay" }));
-    expect(await screen.findByText(/Tổng tạm tính: 6.000/)).toBeTruthy();
+    expect(await screen.findByLabelText(/Tổng tạm tính: 6.000/)).toBeTruthy();
     expect(screen.getByText("Báo giá đã thay đổi. Hãy xem lại số tiền mới và bấm thanh toán để xác nhận lại.")).toBeTruthy();
     expect(quote).toHaveBeenCalledTimes(2);
     expect(checkout).toHaveBeenCalledTimes(1);
@@ -264,12 +264,12 @@ describe("Capacity purchases", () => {
     renderPage();
     expect(await screen.findByText("Giá thử nghiệm giả lập (sandbox), chưa phải giá thương mại chính thức.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Xem báo giá" }));
-    expect(await screen.findByText(/Tổng tạm tính: 5.000/)).toBeTruthy();
+    expect(await screen.findByLabelText(/Tổng tạm tính: 5.000/)).toBeTruthy();
     expect(screen.queryByText("MoMo")).toBeNull();
     expect(screen.getByText(/Ngày gia hạn không thay đổi/)).toBeTruthy();
     expect(screen.getByText(/Phí gói cơ bản cho 10 slot: 100.000/)).toBeTruthy();
     expect(screen.getByText("Chu kỳ gói: 1 tháng")).toBeTruthy();
-    expect(screen.getByText("Sức chứa sau khi mua: 21 lớp")).toBeTruthy();
+    expect(screen.getByText("21 lớp")).toBeTruthy();
     expect(screen.getByText(/Tỷ lệ thời gian còn lại: 50/)).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toBeTruthy();

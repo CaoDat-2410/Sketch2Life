@@ -160,14 +160,13 @@ export function ClassesPage() {
       <PageHeading
         eyebrow="Quản lý trường"
         title="Lớp học"
-        description="Danh sách và quản lý lớp học trong phạm vi nhà trường."
+        description="Tạo lớp và quản lý trạng thái hoạt động."
         action={<button type="button" className="manager-business-button" onClick={() => void refresh()} disabled={loading || changingState}><RefreshCw size={16} aria-hidden="true" />Làm mới</button>}
       />
 
       <section className="manager-business-card cozy-form-card cozy-form-card--wide manager-business-create-class" aria-labelledby="create-class-heading">
         <div>
           <h2 id="create-class-heading">Tạo lớp</h2>
-          <p className="manager-business-subtle">Tên lớp tối đa 200 ký tự.</p>
         </div>
         <form className="cozy-form-stack" noValidate onSubmit={(event) => { event.preventDefault(); void createClass(); }}>
           {capacityReached && <Alert role="alert" tone="danger">
@@ -228,7 +227,7 @@ export function ClassesPage() {
               <div><dt>Tên lớp</dt><dd>{selected.display_name}</dd></div>
               <div><dt>Trạng thái</dt><dd>{classStateLabel(selected.state)}</dd></div>
             </dl>
-          ) : <p>Chọn một lớp trong danh sách để xem chi tiết.</p>}
+          ) : <div className="manager-class-detail-empty"><School size={28} strokeWidth={1.5} aria-hidden="true" /><p>Chọn một lớp trong danh sách để xem chi tiết.</p></div>}
           {selected?.state === "suspended" && <p className="s2l-note">Lớp tạm ngưng chỉ đọc, mọi dữ liệu vẫn được giữ.</p>}
           {selected?.state === "archived" && <p className="s2l-note">Lớp đã lưu trữ: chỉ Quản lý trường còn xem được; không có thao tác khôi phục.</p>}
           {selected && commands.length > 0 && (
@@ -261,7 +260,6 @@ export function ClassesPage() {
               )}
             </div>
           )}
-          <p className="s2l-note">Lớp đã lưu trữ không thể khôi phục.</p>
         </aside>
       </section>
     </div>
