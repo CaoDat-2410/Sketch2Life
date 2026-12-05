@@ -56,3 +56,49 @@ html[data-portal="school-be1"] .s2l-account-menu-action:focus-visible { outline:
   html[data-portal="school-be1"] .s2l-topbar-account-name { display: none; }
   html[data-portal="school-be1"] .s2l-topbar-account > summary { min-height: 40px; padding: 4px 8px 4px 4px; }
 }
+
+/* Keep shared tabs and all manager page types on the same content axis. */
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .s2l-main {
+  width: min(100%, 1440px);
+  box-sizing: border-box;
+  padding: 32px clamp(20px, 3vw, 40px) 56px;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .s2l-main > :is(.s2l-page, .manager-page, .s2l-review-wrap) {
+  width: 100%; max-width: none; margin-inline: 0; min-width: 0;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .s2l-review-wrap > .manager-page {
+  max-width: none; margin-inline: 0;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-create-class .cozy-form-inline-action {
+  align-self: end; padding-top: 0; padding-bottom: 0;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-business-create-class .cozy-form-grid {
+  align-items: end; grid-template-columns: minmax(0, 1fr) auto;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-invitation-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start; gap: 16px 20px;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-invitation-form > .cozy-form-actions {
+  margin: 0; padding-top: 27px; align-self: start;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-directory > .cozy-form-actions {
+  margin: 0; padding: 0; align-items: center;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-directory__scroll {
+  border: 1px solid #e5d9f2; border-radius: 14px; min-width: 0;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-directory table {
+  min-width: 760px;
+}
+html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-directory th {
+  color: #584367; font-weight: 650;
+}
+@media (max-width: 700px) {
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .s2l-main { padding: 24px 16px 40px; }
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.manager-teacher-invitation-form, .manager-business-create-class .cozy-form-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell .manager-teacher-invitation-form > .cozy-form-actions { padding-top: 0; }
+  html[data-cozy="1"][data-portal="school-be1"] .s2l-app-shell :is(.manager-teacher-invitation-form, .manager-business-create-class) .cozy-form-actions > button { width: 100%; }
+}

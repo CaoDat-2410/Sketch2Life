@@ -64,11 +64,11 @@ export function SchoolTeachersPage() {
       setNotice(result.message);
     } finally { sendingRef.current = false; setSending(null); }
   };
-  return <div className="s2l-page manager-business-page">
+  return <div className="s2l-page manager-business-page manager-teachers-page">
     <PageHeading eyebrow="Quản lý trường" title="Giáo viên" description="Theo dõi giáo viên và lời mời trong trường của bạn." />
     <TeacherInvitationsPanel onInvited={refresh} />
     <section className="manager-business-card cozy-form-stack manager-teacher-directory" aria-label="Danh sách giáo viên">
-      <div className="cozy-form-actions"><h2>Danh sách giáo viên</h2><Button type="button" onClick={refresh} disabled={loading}>Tải lại</Button><Link to="/school/teacher-assignments">Phân công theo lớp →</Link></div>
+      <div className="cozy-form-actions"><h2>Danh sách giáo viên</h2><Button type="button" onClick={refresh} disabled={loading}>Tải lại</Button></div>
       {error && <Alert tone="danger" role="alert">{error}</Alert>}
       {notice && <p role="status">{notice}</p>}
       {loading && <p role="status">Đang tải giáo viên…</p>}
