@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Gauge, RefreshCw } from "lucide-react";
+import { Gauge, RefreshCw, CalendarDays, Plus, ReceiptText } from "lucide-react";
 import { createIdempotencyKey } from "../../../../shared/api/backendApi";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { Button } from "../../../../shared/ui";
@@ -7,6 +7,8 @@ import { AdminBe1Error } from "../services/be1Client";
 import { capacityService, safeCapacityCheckoutUrl, type Be1OrganizationCapacity, type CapacityCommand, type CapacityQuote, type CapacityPurchase } from "../services/capacityService";
 import { classService, type Be1Class } from "../services/classService";
 import { managerBusinessService, type Be1Organization } from "../services/managerBusinessService";
+
+import "../styles/capacity-page.css";
 
 type ConfirmAction = "cancel_renewal" | "downgrade" | null;
 type CapacityPageData = { organization: Be1Organization; capacity: Be1OrganizationCapacity };
@@ -42,14 +44,6 @@ function purchaseKindLabel(kind: CapacityPurchase["kind"]) {
     ADDON: "Mua thêm slot",
   };
   return labels[kind];
-}
-
-function attemptLabel(state: string) {
-  const labels: Record<string, string> = {
-    REQUESTING: "Đang tạo yêu cầu", OPEN: "Đang chờ thanh toán", UNKNOWN: "Chờ xác minh",
-    FAILED: "Thanh toán thất bại", CANCELED: "Đã hủy", PAID: "Đã thanh toán",
-  };
-  return labels[state] ?? "Trạng thái chưa xác định";
 }
 
 function providerLabel(provider: string) {
@@ -337,63 +331,79 @@ export function CapacityPage() {
           <article className="manager-quota-subscription-stat"><span>Trạng thái gói</span><strong>{subscriptionLabel(data.subscription_state)}</strong></article>
         </section>
 
-        <section className="manager-business-card manager-quota-section">
+        <div className="capacity-overview-grid">
+        <section className="manager-business-card manager-quota-section capacity-plan">
           <div className="manager-business-card-heading">
-            <div><p className="manager-business-eyebrow">Kỳ sức chứa</p><h2><Gauge size={18} />Thông tin gói</h2></div>
+            <div><h2><CalendarDays size={20} strokeWidth={1.7} />Thông tin gói</h2></div>
             <span className={hasSubscription ? "manager-business-chip" : "manager-business-chip is-pending"}>{subscriptionLabel(data.subscription_state)}</span>
           </div>
-          <dl className="s2l-class-details">
+          <dl className="s2l-class-details capacity-period">
             <div><dt>Bắt đầu kỳ</dt><dd>{formatDate(data.period_start)}</dd></div>
             <div><dt>Kết thúc kỳ</dt><dd>{formatDate(data.period_end)}</dd></div>
           </dl>
           {!hasSubscription && <div className="manager-quota-empty">Trường chưa có gói sức chứa. Sức chứa mặc định gồm 10 lớp.</div>}
         </section>
 
-        <section className="manager-business-card manager-quota-section">
-          <h2>Mua thêm slot lớp</h2>
-          <p className="manager-business-alert">Giá thử nghiệm giả lập (sandbox), chưa phải giá thương mại chính thức.</p>
+        <section className="manager-business-card manager-quota-section capacity-purchase">
+          <div className="manager-business-card-heading"><h2><Plus size={20} strokeWidth={1.7} />Mua thêm slot lớp</h2><span className="capacity-test-label">Chạy thử</span></div>
+          <p className="capacity-sandbox-note">Giá thử nghiệm giả lập (sandbox), chưa phải giá thương mại chính thức.</p>
           {hasSubscription && (data.subscription_state === "ACTIVE" || data.subscription_state === "CANCEL_AT_PERIOD_END") ? <>
-            <label htmlFor="purchase-slots">Số slot muốn mua thêm</label>
+            <div className="capacity-quantity-row"><div><label htmlFor="purchase-slots">Số slot muốn mua thêm</label>
             <input
               id="purchase-slots" className="cozy-input" type="number" min={1} max={1000} step={1}
               value={purchaseQuantity} onChange={(event) => { setPurchaseQuantity(event.target.value); setQuote(null); }}
             />
-            <Button type="button" variant="secondary" disabled={busy || !/^\d+$/.test(purchaseQuantity) || Number(purchaseQuantity) < 1 || Number(purchaseQuantity) > 1000} onClick={() => void showQuote()}>
+            </div><Button type="button" variant="secondary" disabled={busy || !/^\d+$/.test(purchaseQuantity) || Number(purchaseQuantity) < 1 || Number(purchaseQuantity) > 1000} onClick={() => void showQuote()}>
               Xem báo giá
-            </Button>
-            {quote && <div className="cozy-form-section cozy-form-stack">
-              <p>Phí gói cơ bản cho 10 slot: {number(quote.base_amount_vnd)} ₫ (tham khảo, không thu lần này)</p>
-              <p>Chu kỳ gói: {quote.cycle_months % 12 === 0 ? `${number(quote.cycle_months / 12)} năm` : `${number(quote.cycle_months)} tháng`}</p>
-              <p>Đơn giá mỗi slot: {number(quote.slot_amount_vnd)} ₫ · Số lượng: {quote.quantity}</p>
-              <p>Sức chứa sau khi mua: {number(quote.resulting_capacity)} lớp</p>
-              <p>Tỷ lệ thời gian còn lại: {new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 2 }).format(Number(quote.remaining_time_ratio))}</p>
-              <p>Số lượng × đơn giá × tỷ lệ thời gian còn lại; làm tròn nửa lên đến đồng.</p>
-              <strong>Tổng tạm tính: {number(quote.amount_vnd)} ₫</strong>
-              <p>Ngày gia hạn không thay đổi: {formatDate(quote.period_end)}</p>
-              {quote.vnpay_checkout_enabled
+            </Button></div>
+            {quote && <div className="capacity-quote">
+              <div className="capacity-quote-total"><span>Tổng tạm tính</span><strong>Tổng tạm tính: {number(quote.amount_vnd)} ₫</strong><p>Ngày gia hạn không thay đổi: {formatDate(quote.period_end)}</p></div>
+              <dl className="capacity-quote-facts">
+                <div><dt>Mua thêm</dt><dd>{number(quote.quantity)} slot lớp</dd></div>
+                <div><dt>Sau khi mua</dt><dd>Sức chứa sau khi mua: {number(quote.resulting_capacity)} lớp</dd></div>
+              </dl>
+              <details className="capacity-price-details"><summary>Chi tiết cách tính giá</summary><div>
+                <p>Phí gói cơ bản cho 10 slot: {number(quote.base_amount_vnd)} ₫ (tham khảo, không thu lần này)</p>
+                <p>Chu kỳ gói: {quote.cycle_months % 12 === 0 ? `${number(quote.cycle_months / 12)} năm` : `${number(quote.cycle_months)} tháng`}</p>
+                <p>Đơn giá mỗi slot: {number(quote.slot_amount_vnd)} ₫ · Số lượng: {quote.quantity}</p>
+                <p>Tỷ lệ thời gian còn lại: {new Intl.NumberFormat("vi-VN", { style: "percent", maximumFractionDigits: 2 }).format(Number(quote.remaining_time_ratio))}</p>
+                <p>Phí được tính theo thời gian còn lại trong kỳ, làm tròn đến đồng.</p>
+              </div></details>
+              <div className="capacity-checkout">{quote.vnpay_checkout_enabled
                 ? <Button type="button" variant="primary" disabled={busy} onClick={() => void buy()}>Thanh toán VNPay</Button>
-                : <p>Chưa có cổng thanh toán khả dụng.</p>}
+                : <p>Chưa có cổng thanh toán khả dụng.</p>}</div>
             </div>}
           </> : <p>Cần có gói đang hoạt động để mua thêm slot lớp.</p>}
-          <h3>Hóa đơn sức chứa</h3>
+        </section></div>
+        <section className="manager-business-card manager-quota-section capacity-history">
+          <div className="manager-business-card-heading"><h2><ReceiptText size={20} strokeWidth={1.7} />Hóa đơn sức chứa</h2><span className="capacity-history-count">{purchases.length} hóa đơn</span></div>
           {(() => {
             const invoiceId = new URLSearchParams(window.location.search).get("invoice");
             if (!invoiceId) return null;
             const returned = purchases.find((item) => item.invoice_id === invoiceId);
             return <p role="status">{returned ? `Trạng thái giao dịch: ${purchaseLabel(returned)}.` : "Chưa có thông tin giao dịch trả về."}</p>;
           })()}
-          {purchases.map((item) => <div className="manager-quota-product" key={item.invoice_id}>
-            <p>Mã đơn: {item.invoice_id.slice(0, 8)} · {purchaseKindLabel(item.kind)} · {providerLabel(item.provider)} · {item.provider === "SANDBOX" ? `${number(item.units)} slot bổ sung trong gói` : `${number(item.units)} slot`} · {number(item.amount_vnd)} ₫ · {purchaseLabel(item)}</p>
-            {item.created_at && <p>Ngày tạo: {formatDate(item.created_at, true)}</p>}
-            {item.attempts.map((attempt, index) => <p key={index}>
-              Trạng thái cổng: {attemptLabel(attempt.state)} {attempt.expires_at && <>· Hết hạn: {formatDate(attempt.expires_at, true)}</>}
-              {item.provider === "VNPAY" && item.state === "PENDING" && (!attempt.expires_at || Date.parse(attempt.expires_at) > Date.now()) && checkoutLink(attempt.checkout_url) && <> · <a href={checkoutLink(attempt.checkout_url) ?? undefined} target="_blank" rel="noreferrer">Mở lại thanh toán</a></>}
-            </p>)}
-            {item.provider === "VNPAY" && item.state === "PENDING" && <>
-              <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "reconcile")}>Kiểm tra trạng thái</Button>
-              {item.attempts.some((attempt) => attempt.expires_at && Date.parse(attempt.expires_at) <= Date.now()) && <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "cancel")}>Hủy đơn đã hết hạn</Button>}
-            </>}
-          </div>)}
+          {!purchases.length ? <p className="capacity-empty">Chưa có hóa đơn sức chứa.</p> : <div className="capacity-table-scroll"><table className="capacity-invoice-table"><thead><tr><th>Hóa đơn</th><th>Nội dung</th><th>Số tiền</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
+          {purchases.map((item) => {
+            const attempt = item.attempts[0];
+            const expired = Boolean(attempt?.expires_at && Date.parse(attempt.expires_at) <= Date.now());
+            const pending = item.provider === "VNPAY" && item.state === "PENDING";
+            const link = !expired && pending ? checkoutLink(attempt?.checkout_url ?? null) : null;
+            return <tr key={item.invoice_id}>
+              <td><strong>{item.invoice_id.slice(0, 8)}</strong><small>{item.created_at ? formatDate(item.created_at, true) : "Chưa có ngày tạo"}</small></td>
+              <td><strong>{purchaseKindLabel(item.kind)}</strong><small>{number(item.units)} {item.provider === "SANDBOX" ? "slot bổ sung trong gói" : "slot lớp"} · {providerLabel(item.provider)}</small></td>
+              <td className="capacity-invoice-amount">{number(item.amount_vnd)} ₫</td>
+              <td><span className={`capacity-invoice-state is-${item.state.toLowerCase()}`}>{pending && expired ? "Hết hạn" : purchaseLabel(item)}</span></td>
+              <td><div className="capacity-invoice-actions">
+                {link && <a href={link} target="_blank" rel="noreferrer">Mở lại thanh toán</a>}
+                {pending && (expired
+                  ? <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "cancel")}>Hủy đơn đã hết hạn</Button>
+                  : <Button type="button" variant="secondary" disabled={busy} onClick={() => void purchaseAction(item.invoice_id, "reconcile")}>Kiểm tra trạng thái</Button>)}
+                {!pending && <span className="capacity-no-action">Không có thao tác</span>}
+              </div></td>
+            </tr>;
+          })}</tbody></table></div>}
+
         </section>
 
         {data.scheduled_change && <section className="manager-business-card manager-quota-section" aria-label="Thay đổi đã lên lịch">
@@ -406,8 +416,8 @@ export function CapacityPage() {
           </dl>
         </section>}
 
-        {hasSubscription && <section className="manager-business-card manager-quota-section">
-          <div className="manager-business-card-heading"><div><p className="manager-business-eyebrow">Thao tác gói</p><h2>Quản lý gia hạn và sức chứa</h2></div></div>
+        {hasSubscription && <section className="manager-business-card manager-quota-section capacity-management">
+          <div className="manager-business-card-heading"><h2><Gauge size={20} strokeWidth={1.7} />Quản lý gia hạn và sức chứa</h2></div>
           {canManageRenewal && <div className="cozy-form-actions" style={{ marginTop: 0 }}>
             <Button type="button" variant="secondary" disabled={busy || loading} onClick={() => { setConfirmAction("cancel_renewal"); setCommandError(""); }}>
               Tắt gia hạn

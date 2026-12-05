@@ -103,9 +103,9 @@ describe("CapacityPage", () => {
     expect(screen.getByRole("heading", { name: "Hóa đơn sức chứa" })).toBeTruthy();
     expect(screen.getByText(/Đăng ký gói/)).toBeTruthy();
     expect(screen.getByText(/Gia hạn gói/)).toBeTruthy();
-    expect(container.textContent).toContain("· Mua thêm slot ·");
-    expect(container.textContent).toContain("· Thử nghiệm (quản trị) ·");
-    expect(container.textContent).toContain("· 12 slot bổ sung trong gói ·");
+    expect(screen.getByText("Mua thêm slot")).toBeTruthy();
+    expect(container.textContent).toContain("Thử nghiệm (quản trị)");
+    expect(container.textContent).toContain("12 slot bổ sung trong gói");
     expect(screen.queryByRole("link", { name: "Mở lại thanh toán" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Kiểm tra trạng thái" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Hủy đơn đã hết hạn" })).toBeNull();
@@ -295,9 +295,10 @@ describe("Capacity purchases", () => {
     vi.mocked(capacityService.purchases).mockResolvedValue([{ invoice_id: "12345678-1234-1234-1234-123456789abc", kind: "ADDON", state, provider: "MOMO", units: 1, amount_vnd: 5000, activated, created_at: "2026-01-01T00:00:00Z", attempts: [{ state: "UNKNOWN", checkout_url: null, expires_at: null }] }]);
     const { container } = renderPage();
     expect(await screen.findByText(`Trạng thái giao dịch: ${label}.`)).toBeTruthy();
-    expect(container.textContent).toContain("Mã đơn: 12345678 · Mua thêm slot · MoMo");
-    expect(container.textContent).toContain("Ngày tạo:");
-    expect(container.textContent).toContain("Chờ xác minh");
+    expect(screen.getByRole("cell", { name: /12345678/ })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: /Mua thêm slot.*MoMo/ })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: /12345678/ }).textContent).toContain("01/01/2026");
+    expect(screen.getByRole("table").textContent).toContain(label);
     expect(container.textContent).not.toContain("12345678-1234-1234-1234-123456789abc");
     expect(container.textContent).not.toContain("UNKNOWN");
     window.history.replaceState({}, "", "/");
