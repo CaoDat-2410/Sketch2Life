@@ -9,7 +9,10 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from sketch2life.application.ports.identity import VerifiedPrincipal
-from sketch2life.application.ports.parent_story_runs import ParentStoryRunError
+from sketch2life.application.ports.parent_story_runs import (
+    ParentStoryRevisionReservation,
+    ParentStoryRunError,
+)
 from sketch2life.infrastructure.persistence import parent_story_repository as repository_module
 from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
@@ -19,6 +22,7 @@ _PRINCIPAL = VerifiedPrincipal("parent-user", "firebase", frozenset({"parent"}))
 _RUN_ID = "22222222-2222-4222-8222-222222222222"
 _ACCOUNT_ID = "parent-account-1"
 _SOURCE_HASH = "a" * 64
+_CREATED = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 _ACTIVITY_ID = "33333333-3333-4333-8333-333333333333"
 
 
@@ -40,6 +44,7 @@ class _Session:
         self.active_run_id = active_run_id
         self.statements: list[Any] = []
         self.scalar_queries: list[str] = []
+        self.checked: list[Any] = []
         self.commits = 0
         self.rollbacks = 0
         self.raise_active_lock_conflict = False
@@ -49,7 +54,9 @@ class _Session:
         if getattr(statement, "is_select", False):
             sql = str(statement.compile(dialect=postgresql.dialect()))
             if "story_revisions" in sql:
-                return _Result(rows=[self.latest_story])
+                return _Result(
+                    rows=[{"request_sha256": self.first_story_sha256(), **self.latest_story}]
+                )
             raise AssertionError(f"unexpected read query: {sql}")
         table = getattr(getattr(statement, "table", None), "name", "")
         if (
@@ -79,6 +86,57 @@ class _Session:
         self.rollbacks += 1
 
 
+def _selection() -> dict[str, Any]:
+    snapshot = {"title": "Quan sát mai rùa"}
+    return {
+        "actor_scope_ref": repository_module._principal_scope_ref(_PRINCIPAL),
+        "activity_selection_id": _ACTIVITY_ID,
+        "activity_snapshot_sha256": repository_module._sha256_json(snapshot),
+        "activity_snapshot": snapshot,
+        "created_at": _CREATED,
+    }
+
+
+def _understanding() -> dict[str, Any]:
+    snapshot = {"result": {"visible_features": ["mai tròn", "bốn chân"]}}
+    return {
+        "revision_no": 1,
+        "result_snapshot": snapshot,
+        "canonical_result_sha256": repository_module._sha256_json(snapshot),
+    }
+
+
+def _input_row() -> dict[str, Any]:
+    context = {"age_months": 72, "topic": "Thiên nhiên"}
+    return {
+        "context_confirmed_by": "adult-1",
+        "context_confirmed_at": _CREATED,
+        "original_sha256": _SOURCE_HASH,
+        "context_snapshot": context,
+        "context_snapshot_sha256": repository_module._sha256_json(context),
+        "context_revision": 1,
+        "typed_idea": "đi chậm trong vườn",
+        "voice_asset_ref": None,
+        "lesson_pin_snapshot": {
+            "schema_version": "sketch2life.parent-lesson-pin.v1",
+            "subject_learning_notes": "Rùa có mai bảo vệ cơ thể và di chuyển bằng bốn chân.",
+            "script_direction": "Kể chuyện khám phá khu vườn.",
+            "script_following_allowed": True,
+        },
+    }
+
+
+def _first_story_request_sha256(input_row: dict[str, Any]) -> str:
+    return repository_module._parent_first_story_request_sha256(
+        run=_run(),
+        input_row=input_row,
+        understanding_revision=1,
+        idea_text="đi chậm trong vườn",
+        visible_features=["mai tròn", "bốn chân"],
+        selection=_selection(),
+    )
+
+
 def _run(**overrides: Any) -> dict[str, Any]:
     return {
         "run_id": _RUN_ID,
@@ -92,6 +150,9 @@ def _run(**overrides: Any) -> dict[str, Any]:
         "revision": 7,
         "current_input_revision": 2,
         "active_owner_parent_account_id": None,
+        "actor_scope_kind": repository_module._OWNER_SCOPE_KIND,
+        "actor_scope_ref": repository_module._principal_scope_ref(_PRINCIPAL),
+        "result_sha256": _understanding()["canonical_result_sha256"],
         **overrides,
     }
 
@@ -105,6 +166,7 @@ def _latest_story(**overrides: Any) -> dict[str, Any]:
         "context_revision": 1,
         "understanding_revision": 1,
         "activity_selection_id": _ACTIVITY_ID,
+        "created_at": _CREATED,
         **overrides,
     }
 
@@ -129,41 +191,17 @@ def _repository(
         "_store_pending_idempotency_receipt",
         lambda **_kwargs: "receipt-1",
     )
+    monkeypatch.setattr(repository_module, "latest_selection_row", lambda *_args: _selection())
+    monkeypatch.setattr(repository, "_latest_understanding", lambda _run_id: _understanding())
+    monkeypatch.setattr(repository, "_current_input", lambda _run: _input_row())
+    # The input safety gate has its own tests; here it only has to be asked before the writes.
     monkeypatch.setattr(
-        repository,
-        "_latest_activity_selection",
-        lambda **_kwargs: {
-            "actor_scope_ref": repository_module._principal_scope_ref(_PRINCIPAL),
-            "activity_selection_id": _ACTIVITY_ID,
-            "activity_snapshot_sha256": "b" * 64,
-            "activity_snapshot": {"title": "Quan sát mai rùa"},
-        },
+        repository_module,
+        "_check_worker_with_receipts",
+        lambda _session, _run_id, _attempt, worker_input: session.checked.append(worker_input),
     )
-    monkeypatch.setattr(
-        repository,
-        "_latest_understanding",
-        lambda _run_id: {
-            "revision_no": 1,
-            "result_snapshot": {"result": {"visible_features": ["mai tròn", "bốn chân"]}},
-        },
-    )
-    monkeypatch.setattr(
-        repository,
-        "_current_input",
-        lambda _run: {
-            "context_confirmed_by": "adult-1",
-            "context_confirmed_at": datetime.now(UTC),
-            "original_sha256": _SOURCE_HASH,
-            "context_snapshot": {"age_months": 72, "topic": "Thiên nhiên"},
-            "context_revision": 1,
-            "typed_idea": "đi chậm trong vườn",
-            "lesson_pin_snapshot": {
-                "schema_version": "sketch2life.parent-lesson-pin.v1",
-                "subject_learning_notes": "Rùa có mai bảo vệ cơ thể và di chuyển bằng bốn chân.",
-                "script_direction": "Kể chuyện khám phá khu vườn.",
-                "script_following_allowed": True,
-            },
-        },
+    session.first_story_sha256 = lambda: _first_story_request_sha256(
+        repository._current_input(_run())
     )
     return repository, session
 
@@ -200,6 +238,7 @@ def test_quality_rejected_story_rewrite_is_reserved_on_same_run_and_reacquires_o
     assert reservation.worker_input["lesson_subject_learning_notes"].startswith("Rùa có mai")
     assert reservation.worker_input["lesson_direction"] == "Kể chuyện khám phá khu vườn."
     assert "interests_summary" not in reservation.worker_input
+    assert session.checked == [reservation.worker_input]
     assert session.commits == 1
     assert session.rollbacks == 0
     assert any("active_owner_parent_account_id" in query for query in session.scalar_queries)
@@ -317,3 +356,47 @@ def test_partial_unique_index_race_maps_to_active_run_conflict(
     assert conflict.value.code == "ACTIVE_RUN_EXISTS"
     assert session.commits == 0
     assert session.rollbacks == 1
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    ("STORY_SAFETY_UNSAFE", "STORY_SAFETY_UNKNOWN", "LEARNING_UNSAFE", "LEARNING_SAFETY_UNKNOWN"),
+)
+def test_a_failed_legacy_rewrite_returns_to_review_and_keeps_its_slot_in_the_receipt(
+    monkeypatch: pytest.MonkeyPatch, error_code: str
+) -> None:
+    repository, session = _repository(monkeypatch, run=_run(run_state="SCRIPT_GENERATING"))
+    session.scalar = lambda *_args: "DRAFT"  # type: ignore[method-assign]
+    recovered: list[dict[str, Any]] = []
+    def _recover(**kwargs: Any) -> None:
+        kwargs["close_receipt"]()
+        recovered.append(kwargs)
+
+    monkeypatch.setattr(repository, "recover_failed_rewrite", _recover)
+    monkeypatch.setattr(repository, "_append_g2_failure_receipt", lambda *_args: None)
+
+    repository.fail_story_revision(
+        principal=_PRINCIPAL,
+        reservation=ParentStoryRevisionReservation(
+            run_id=_RUN_ID,
+            story_revision_id="55555555-5555-4555-8555-555555555555",
+            revision_no=3,
+            understanding_revision=1,
+            context_revision=1,
+            source_asset_sha256=_SOURCE_HASH,
+            worker_input={},
+            request_sha256="d" * 64,
+            receipt_id="receipt-1",
+        ),
+        error_code=error_code,
+        outcome_unknown=False,
+    )
+
+    assert [call["error_code"] for call in recovered] == [error_code]
+    assert error_code in repository_module._STORY_SAFETY_ERRORS
+    (receipt_update,) = session.statements
+    values = receipt_update.compile(dialect=postgresql.dialect()).params
+    assert values["state"] == "FINAL"
+    assert values["response_status"] == 502
+    assert values["response_body"] == {"error_code": error_code, "story_revision_no": 3}
+    assert session.commits == 1

@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING, Any
 import learning_story as ls
 from story_lint import _THINGS
 
-from story_writer.kinds import _plot_direction, _subject_kind
+from story_writer.kinds import (
+    APPROVED_PROPS,
+    _plot_direction,
+    _subject_kind,
+    motion_family,
+)
+from story_writer.planned_length import story_voice_tempo
 
 if TYPE_CHECKING:
     from story_writer.plan import _Plan
@@ -30,7 +36,7 @@ _FLAGS = {
 _SHOWN = ("age_unfit", "mismatch", "new_claim", "unreviewed")  # doubts left to the adult
 
 
-PLAIN_BACKGROUND = "A calm open crayon landscape under a pale blue sky with flat ground below."
+PLAIN_BACKGROUND = "A calm open meadow under a pale blue sky with flat ground below."
 
 
 # Painted when the writer described no usable place: the scenery of the place the stage names.
@@ -139,10 +145,12 @@ def _scenery(name: str) -> bool:
 
 def _props(scene: Mapping[str, Any], own: set[str], background: str) -> list[dict[str, str]]:
     """The props to paint: small things only, nothing that is the drawing's own subject or part, no
-    picture frame, no scenery, and nothing the background shows already.
+    picture frame, no scenery, and nothing the background shows already. In a ``coded`` scene an
+    approved prop code is always painted: its background is painted from the place code alone.
     """
 
     listed = scene.get("props")
+    codes = APPROVED_PROPS if scene.get("coded") else ()
     allowed = [
         {"name_en": " ".join(prop["name_en"].split()), "side": prop["side"], "size": prop["size"]}
         for prop in (listed if isinstance(listed, list) else [])
@@ -161,7 +169,8 @@ def _props(scene: Mapping[str, Any], own: set[str], background: str) -> list[dic
     new = [
         prop
         for prop in kept.values()
-        if not _scenery(prop["name_en"]) and not _shows(background, prop["name_en"])
+        if prop["name_en"] in codes
+        or not _scenery(prop["name_en"]) and not _shows(background, prop["name_en"])
     ]
     return new[:MOST_PROPS]
 
@@ -286,6 +295,7 @@ def _assemble(
     from story_writer.fallback import log_fallback_usage
 
     place = _story_place(written, problems)
+    code_told: set[int] = set()  # scenes of the director in which no drafted sentence survived
     facts = [fact for scene_facts in plan.assigned for fact in scene_facts]
     if narrations is None:
         subject_words = set(ls._words(plan.subject))
@@ -315,7 +325,10 @@ def _assemble(
                             and not visual_findings(plan, n, sentence, direction, [*earlier, *story])):
                         story.append(sentence)
             narrations.append(_narration(plan, n, story, seen, fallback_reasons))
-            earlier.extend(sentence for sentence in story if sentence in narrations[-1])
+            told = [sentence for sentence in story if sentence in narrations[-1]]
+            if not told:
+                code_told.add(n)
+            earlier.extend(told)
         narrations = _named(plan, narrations, fallback_reasons)
         log_fallback_usage(fallback_reasons)
     scenes = []
@@ -353,15 +366,32 @@ def _assemble(
     )
     if error:
         raise ls.LearningStoryError(error)
+    tempo = story_voice_tempo(
+        motion_family(plan.subject), len(scenes), plan.block["scene_seconds"]
+    )
     story, block = ls.assemble(
-        script, plan.assigned, list(facts), source=plan.block["fact_source"],
+        script, plan.assigned, list(facts), source=plan.block["fact_source"], voice_tempo=tempo,
         seconds=plan.block["scene_seconds"], features=plan.data["visible_features"] or [plan.subject],
     )
     colours: dict[str, str] = {}
     for entry, scene, n in zip(block["scenes"], scenes, plan.numbers, strict=True):
         props = _props(written[n], own, scene["setting_en"])
-        props = _carry_prop_colours(props, scene["narration"] + " " + scene["setting_en"], colours)
+        # A coded prop is one fixed picture: a colour word cannot change it.
+        if not written[n].get("coded"):
+            props = _carry_prop_colours(props, scene["narration"] + " " + scene["setting_en"], colours)
         entry["direction"] = {"background_en": scene["setting_en"], "props": props}
+    # Stage S5: where each scene's narration came from. Metadata for the stored block only.
+    # TEMPLATE is text no model wrote: an approved template row, or a beat built by code.
+    sources = [
+        "TEMPLATE" if written[n].get("approved_template") or n in code_told
+        or written[n].get("code_built") == narration else "MODEL"
+        for n, narration in zip(plan.numbers, (scene["narration"] for scene in scenes), strict=True)
+    ]
+    block["scene_sources"] = sources
+    block["script_source"] = sources[0] if len(set(sources)) == 1 else "MIXED"
+    if character_name:
+        # Transient: the backend applies the naming rule with it and stores no name field.
+        block["character_name"] = character_name
     block["review"] = {
         "scenes": [
             {"scene_index": n, "flags": sorted({_FLAGS[name] for name in doubts})}

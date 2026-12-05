@@ -126,11 +126,8 @@ def test_firebase_provisioner_logs_exception_types_without_provider_message(
     with pytest.raises(IdentityAccountProvisioningUnavailable):
         provisioner.delete_account(uid)
 
-    assert "firebase_account_provisioning_failed stage=create" in caplog.text
-    assert "firebase_account_provisioning_failed stage=delete" in caplog.text
-    assert "error_type=RuntimeError" in caplog.text
-    assert "error_type=ValueError" in caplog.text
-    assert "cause_type=OSError" in caplog.text
+    assert "firebase_account_create_failed error_type=RuntimeError error_code=NONE" in caplog.text
+    assert "firebase_account_delete_failed error_type=ValueError error_code=NONE" in caplog.text
     for sensitive_value in (
         create_message,
         delete_message,
@@ -144,3 +141,36 @@ def test_firebase_provisioner_logs_exception_types_without_provider_message(
     ):
         assert sensitive_value not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("code", "logged"),
+    [
+        ("PERMISSION_DENIED", "PERMISSION_DENIED"),
+        ("private-parent@example.invalid", "NONE"),
+        ("private-firebase-uid", "NONE"),
+        ("eyJhbGciOiJSUzI1NiJ9.private.token", "NONE"),
+        (None, "NONE"),
+    ],
+)
+def test_firebase_failure_logs_carry_only_a_constant_error_code(
+    caplog, monkeypatch, code: str | None, logged: str
+) -> None:
+    class ProviderFailure(RuntimeError):
+        pass
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        error = ProviderFailure("private provider detail")
+        error.code = code
+        raise error
+
+    monkeypatch.setattr(provisioner_module, "get_firebase_admin_app", lambda _settings: object())
+    monkeypatch.setattr(auth, "create_user", fail)
+
+    with pytest.raises(IdentityAccountProvisioningUnavailable):
+        FirebaseAdminAccountProvisioner(SimpleNamespace()).create_password_account(
+            email="private-parent@example.invalid", password="private-password-value"
+        )
+
+    assert f"error_type=ProviderFailure error_code={logged} " in caplog.text
+    assert "private" not in caplog.text

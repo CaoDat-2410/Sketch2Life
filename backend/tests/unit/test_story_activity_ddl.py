@@ -78,7 +78,7 @@ def test_the_revision_is_the_only_child_of_its_parent_and_the_review_epoch_follo
     assert constants["revision"] == _REVISION and len(_REVISION) <= 32
     assert constants["down_revision"] == _PARENT
     assert constants["branch_labels"] is None  # the frc08_lifecycle label is inherited
-    assert constants["depends_on"] == ("20261122_parent_activity_selection",)
+    assert constants["depends_on"] is None
     graph = _graph()
     assert {rev for rev, (downs, _) in graph.items() if _PARENT in downs} == {_REVISION}
     # V4-A T-1b-fix: DDL-B1c (``20261123_rv_0001``) is the one child; V4-B T-12b adds DDL-D
@@ -88,15 +88,16 @@ def test_the_revision_is_the_only_child_of_its_parent_and_the_review_epoch_follo
     }
 
 
-def test_revision_graph_has_twelve_raw_and_one_effective_head() -> None:
+def test_revision_graph_has_thirteen_raw_and_nine_effective_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     graph = _graph()
-    # The final Story receipt repair depends on the other branch heads, leaving one effective head.
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (12, 1)
+    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
     assert _REVISION not in heads_down_only and _PARENT not in heads_down_only
     assert "20261122_parent_activity_selection" in heads_down_only
     assert "20261123_rv_0001" not in heads_down_only
@@ -104,8 +105,8 @@ def test_revision_graph_has_twelve_raw_and_one_effective_head() -> None:
     assert "20261125_as_0002" not in heads_down_only
     assert "20261125_as_0002" not in heads_with_depends
     assert "20261122_t6b_0001" in heads_down_only
-    assert "20261122_t6b_0001" not in heads_with_depends
-    assert "20261126_as_0003" in heads_down_only and "20261126_as_0003" in heads_with_depends
+    assert "20261122_t6b_0001" in heads_with_depends
+    assert "20261203_pm_0001" in heads_down_only and "20261203_pm_0001" in heads_with_depends
     assert "20261123_ppg_0001" not in heads_down_only
     assert "20261121_psn_0002" not in heads_down_only
 

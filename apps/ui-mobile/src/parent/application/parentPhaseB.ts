@@ -17,6 +17,7 @@ import type {
   ParentTranscriptConfirmedV1,
   ParentVideoGenerationAcceptedV1,
   ParentVideoReasonCodeV1,
+  ParentVideoUnsuitableReasonCodeV1,
 } from '../domain/types';
 
 /**
@@ -431,15 +432,27 @@ export function rewritesLeft(storyRevisionNo: number | null | undefined): number
 
 // --------------------------------------------------------------------------- video panel
 
-export const VIDEO_REASON_LABELS: Record<ParentVideoReasonCodeV1, string> = {
+export const VIDEO_REQUEST_REASON_LABELS: Record<ParentVideoReasonCodeV1, string> = {
   QUALITY_LOW: 'Hình hoặc tiếng chưa rõ',
   NOT_MATCHING_STORY: 'Chưa đúng với câu chuyện',
   CONTENT_CONCERN: 'Nội dung chưa phù hợp với bé',
   OTHER: 'Lý do khác',
 };
 
-export const VIDEO_REASON_CODES: readonly ParentVideoReasonCodeV1[] = [
+export const VIDEO_REQUEST_REASON_CODES: readonly ParentVideoReasonCodeV1[] = [
   'QUALITY_LOW', 'NOT_MATCHING_STORY', 'CONTENT_CONCERN', 'OTHER',
+];
+
+export const VIDEO_REASON_LABELS: Record<ParentVideoUnsuitableReasonCodeV1, string> = {
+  SCARY: 'Gây sợ hãi',
+  WRONG_CONTENT: 'Nội dung không phù hợp',
+  DOES_NOT_MATCH_DRAWING: 'Không giống bức tranh',
+  LOW_QUALITY: 'Chất lượng chưa tốt',
+  OTHER: 'Lý do khác',
+};
+
+export const VIDEO_REASON_CODES: readonly ParentVideoUnsuitableReasonCodeV1[] = [
+  'SCARY', 'WRONG_CONTENT', 'DOES_NOT_MATCH_DRAWING', 'LOW_QUALITY', 'OTHER',
 ];
 
 export type VideoPanel = {
@@ -579,7 +592,7 @@ export function readVideoPanel(
         detail: playable ? 'Xem video, rồi hoàn tất buổi học hoặc đánh dấu video chưa phù hợp.' : 'Hãy tải lại sau ít phút.',
         tone: playable ? 'success' : 'warning',
         canPlay: playable,
-        canMarkUnsuitable: playable && remaining > 0,
+        canMarkUnsuitable: playable,
         canComplete: true,
       };
     }

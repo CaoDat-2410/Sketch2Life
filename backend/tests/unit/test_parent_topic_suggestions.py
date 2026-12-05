@@ -1,231 +1,231 @@
+"""Parent topic and subject cards: the repository picks the batch, the service renders it.
+
+Cards for a typed topic outside the catalog are drafted elsewhere (``test_parent_open_topic``).
+"""
+
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from sketch2life.application.services.parent_topic_suggestions import (
+    CATALOG_REVISION,
+    TOPICS,
     ParentTopicSuggestionService,
 )
+from sketch2life.infrastructure.persistence.parent_models import (
+    ParentTopicRotationReceiptModel,
+    ParentTopicRotationStateModel,
+)
+from sketch2life.infrastructure.persistence.parent_topic_rotation_repository import (
+    SqlParentTopicRotationRepository,
+)
+
+DRAFT_ID = UUID("82ea8c04-8f1d-4b7d-b707-6cb1cf395f78")
 
 
-def test_topic_cards_are_stable_for_a_draft_and_rotate_away_from_excluded_set() -> None:
+class _RotationSession:
+    """One account's rotation rows in memory: enough of a session for ``allocate``."""
+
+    def __init__(self) -> None:
+        self.states: dict[tuple[str, str], ParentTopicRotationStateModel] = {}
+        self.receipts: dict[UUID, ParentTopicRotationReceiptModel] = {}
+
+    def execute(self, *_args: object) -> None:
+        return None
+
+    def scalar(self, statement):
+        entity = statement.column_descriptions[0]["entity"]
+        values = set(statement.compile().params.values())
+        if entity is ParentTopicRotationReceiptModel:
+            return next((row for key, row in self.receipts.items() if key in values), None)
+        return next((row for key, row in self.states.items() if set(key) <= values), None)
+
+    def add(self, row) -> None:
+        if isinstance(row, ParentTopicRotationReceiptModel):
+            self.receipts[row.request_id] = row
+        else:
+            self.states[(row.rotation_kind, row.scope_id)] = row
+
+    def flush(self) -> None:
+        return None
+
+
+def _allocate(session, candidates, *, kind="SUBJECT", scope="animals", request_id=None,
+              fingerprint="00" * 32, excluded=frozenset()):
+    return SqlParentTopicRotationRepository(session).allocate(
+        account_id="account-1",
+        request_id=request_id or uuid4(),
+        draft_id=DRAFT_ID,
+        rotation_kind=kind,
+        scope_id=scope,
+        catalog_revision=CATALOG_REVISION,
+        candidate_ids=candidates,
+        request_fingerprint=fingerprint,
+        excluded_ids=excluded,
+    )
+
+
+def test_topic_cards_render_exactly_the_allocated_batch_and_replay_unchanged() -> None:
     service = ParentTopicSuggestionService()
-    draft_id = UUID("82ea8c04-8f1d-4b7d-b707-6cb1cf395f78")
+    session = _RotationSession()
+    candidates = tuple(row["topic_id"] for row in TOPICS)
+    request_id = uuid4()
+    first = _allocate(session, candidates, kind="TOPIC", scope="all-topics", request_id=request_id)
+    replay = _allocate(session, candidates, kind="TOPIC", scope="all-topics", request_id=request_id)
+    following = _allocate(session, candidates, kind="TOPIC", scope="all-topics")
 
-    first = service.topic_set(draft_id=draft_id)
-    replay = service.topic_set(draft_id=draft_id)
-    next_set = service.topic_set(
-        draft_id=draft_id,
-        excluded_set_ids=(first["set_id"],),
-    )
+    def render(allocation):
+        return service.topic_set(
+            draft_id=DRAFT_ID,
+            request_id=allocation.request_id,
+            selected_topic_ids=allocation.selected_ids,
+            set_id=allocation.set_id,
+        )
 
-    assert first == replay
-    assert first["draft_id"] == draft_id
-    assert isinstance(first["draft_id"], UUID)
-    assert len(first["cards"]) == 3
-    assert len({card["topic_id"] for card in first["cards"]}) == 3
-    assert next_set["set_id"] != first["set_id"]
-    assert next_set["cards"] != first["cards"]
-
-    new_draft = service.topic_set(
-        draft_id=UUID("8b77fa21-e414-4954-bd80-d5bc7b7261d0"),
-        excluded_set_ids=(first["set_id"],),
-    )
-    assert new_draft["set_id"] != first["set_id"]
-    assert new_draft["cards"] != first["cards"]
+    assert replay.replayed is True
+    assert render(first) == render(replay)
+    assert [card["topic_id"] for card in render(first)["cards"]] == list(first.selected_ids)
+    assert len(set(first.selected_ids)) == 3
+    assert following.set_id != first.set_id
+    assert not set(following.selected_ids) & set(first.selected_ids)
 
 
 def test_catalog_subject_cards_are_exactly_three_and_topic_scoped() -> None:
-    result = ParentTopicSuggestionService().drawing_subject_set(
-        draft_id=UUID("3492fab9-6973-420b-88f1-c7f14c1d4e4e"),
+    service = ParentTopicSuggestionService()
+    subject_ids = service.catalog_subject_ids("animals")
+
+    result = service.drawing_subject_set(
+        draft_id=DRAFT_ID,
+        request_id=uuid4(),
         topic_id="animals",
         topic="Động vật",
+        selected_subject_ids=subject_ids[:3],
+        set_id="pds_" + "a" * 24,
     )
 
     assert result["generation_source"] == "CURATED_CATALOG"
     assert result["review_required"] is True
     assert result["topic_id"] == "animals"
-    assert len(result["cards"]) == 3
-    assert len({card["subject_id"] for card in result["cards"]}) == 3
+    assert [card["subject_id"] for card in result["cards"]] == list(subject_ids[:3])
 
 
-def test_catalog_subject_refresh_excludes_every_subject_already_shown() -> None:
+def test_catalog_subject_refresh_shows_every_subject_once_before_a_new_cycle() -> None:
+    session = _RotationSession()
+    subject_ids = ParentTopicSuggestionService().catalog_subject_ids("animals")
+
+    batches = [_allocate(session, subject_ids) for _ in range(len(subject_ids) // 3)]
+    shown = [subject for batch in batches for subject in batch.selected_ids]
+    next_cycle = _allocate(session, subject_ids)
+
+    assert sorted(shown) == sorted(subject_ids)
+    assert {batch.cycle_number for batch in batches} == {1}
+    assert next_cycle.cycle_number == 2
+    assert len(set(next_cycle.selected_ids)) == 3
+
+
+def test_excluded_subjects_are_named_by_card_title_or_guide_subject() -> None:
     service = ParentTopicSuggestionService()
-    draft_id = UUID("3492fab9-6973-420b-88f1-c7f14c1d4e4e")
-    first = service.drawing_subject_set(
-        draft_id=draft_id,
-        topic_id="animals",
-        topic="Động vật",
-    )
-    next_set = service.drawing_subject_set(
-        draft_id=draft_id,
-        topic_id="animals",
-        topic="Động vật",
-        excluded_set_ids=(first["set_id"],),
-        excluded_subjects=tuple(
-            label for card in first["cards"] for label in (card["title_vi"], card["guide_subject"])
-        ),
-    )
-
-    assert next_set["generation_source"] == "CURATED_CATALOG"
-    assert not {card["subject_id"] for card in first["cards"]}.intersection(
-        card["subject_id"] for card in next_set["cards"]
-    )
-
-
-def test_unknown_custom_topic_fails_closed_without_qwen_draft() -> None:
-    with pytest.raises(ValueError, match="PARENT_TOPIC_SUBJECTS_NEEDS_AI_DRAFT"):
-        ParentTopicSuggestionService().drawing_subject_set(
-            draft_id=UUID("70878657-899c-4758-bae2-9e4f856f4aab"),
-            topic_id="custom",
-            topic="Khủng long",
-        )
-
-
-def test_custom_topic_qwen_draft_is_labeled_and_reviewable() -> None:
-    service = ParentTopicSuggestionService()
-    draft_id = UUID("70878657-899c-4758-bae2-9e4f856f4aab")
-    generated = (
-        {
-            "title_vi": "Khủng long cổ dài",
-            "guide_subject": "khủng long cổ dài",
-            "relation_to_topic_vi": "Là một loài khủng long ăn thực vật.",
-        },
-        {
-            "title_vi": "Khủng long ba sừng",
-            "guide_subject": "khủng long ba sừng",
-            "relation_to_topic_vi": "Đây là một loài khủng long có ba sừng.",
-        },
-        {
-            "title_vi": "Khủng long bạo chúa",
-            "guide_subject": "khủng long bạo chúa",
-            "relation_to_topic_vi": "Đây là một loài khủng long nổi tiếng.",
-        },
-    )
-
     result = service.drawing_subject_set(
-        draft_id=draft_id,
+        draft_id=DRAFT_ID,
+        request_id=uuid4(),
+        topic_id="animals",
+        topic="Động vật",
+        selected_subject_ids=service.catalog_subject_ids("animals")[:3],
+        set_id="pds_" + "a" * 24,
+    )
+    first, second = result["cards"][:2]
+
+    assert service.excluded_subject_ids(
+        "animals", (first["title_vi"], f" {second['guide_subject'].upper()} ", "không có")
+    ) == {first["subject_id"], second["subject_id"]}
+
+
+def test_a_refresh_shows_no_excluded_subject_while_three_others_exist() -> None:
+    session = _RotationSession()
+    subject_ids = ParentTopicSuggestionService().catalog_subject_ids("animals")
+    excluded = frozenset(subject_ids[:6])
+
+    batches = [_allocate(session, subject_ids, excluded=excluded) for _ in range(4)]
+
+    assert all(set(batch.selected_ids) == set(subject_ids[6:]) for batch in batches)
+
+
+def test_a_refresh_passes_over_excluded_subjects_without_losing_the_others() -> None:
+    session = _RotationSession()
+    subject_ids = ParentTopicSuggestionService().catalog_subject_ids("animals")
+    first = _allocate(session, subject_ids)
+    second = _allocate(session, subject_ids, excluded=frozenset(first.selected_ids))
+    seen = frozenset(first.selected_ids) | frozenset(second.selected_ids)
+    third = _allocate(session, subject_ids, excluded=seen)
+
+    assert seen | set(third.selected_ids) == set(subject_ids)
+
+
+def test_when_fewer_than_three_subjects_remain_they_come_first_in_a_full_batch() -> None:
+    session = _RotationSession()
+    subject_ids = ParentTopicSuggestionService().catalog_subject_ids("animals")
+
+    batch = _allocate(session, subject_ids, excluded=frozenset(subject_ids[1:]))
+
+    assert batch.selected_ids[0] == subject_ids[0]
+    assert len(set(batch.selected_ids)) == 3
+
+
+def test_a_reused_rotation_request_with_another_input_is_refused() -> None:
+    session = _RotationSession()
+    subject_ids = ParentTopicSuggestionService().catalog_subject_ids("animals")
+    request_id = uuid4()
+    _allocate(session, subject_ids, request_id=request_id)
+
+    with pytest.raises(ValueError, match="PARENT_TOPIC_ROTATION_IDEMPOTENCY_CONFLICT"):
+        _allocate(session, subject_ids, request_id=request_id, fingerprint="11" * 32)
+
+
+def test_unknown_custom_topic_gets_no_catalog_cards() -> None:
+    result = ParentTopicSuggestionService().drawing_subject_set(
+        draft_id=DRAFT_ID,
+        request_id=uuid4(),
         topic_id="custom",
         topic="  Khủng long  ",
-        generated_subjects=generated,
     )
 
-    assert result["generation_source"] == "QWEN_DRAFT"
+    assert result["generation_source"] == "CUSTOM_INPUT_REQUIRED"
     assert result["review_required"] is True
     assert result["topic"] == "Khủng long"
     assert result["topic_id"].startswith("custom-")
-    assert len(result["cards"]) == 3
-    assert all(card["relation_to_topic_vi"] for card in result["cards"])
-
-    duplicate = (generated[0], generated[0], generated[2])
-    with pytest.raises(ValueError, match="PARENT_TOPIC_SUBJECT_AI_OUTPUT_INVALID"):
-        service.drawing_subject_set(
-            draft_id=draft_id,
-            topic_id="custom",
-            topic="Khủng long",
-            generated_subjects=duplicate,
-        )
-
-    with pytest.raises(ValueError, match="SUGGESTION_SET_UNAVAILABLE"):
-        service.drawing_subject_set(
-            draft_id=draft_id,
-            topic_id="custom",
-            topic="Khủng long",
-            excluded_set_ids=(result["set_id"],),
-            generated_subjects=generated,
-        )
-
-
-def test_qwen_fills_catalog_only_after_fewer_than_three_unseen_items_remain() -> None:
-    service = ParentTopicSuggestionService()
-    generated = (
-        {
-            "title_vi": "Khủng long cổ dài",
-            "guide_subject": "khủng long cổ dài",
-            "relation_to_topic_vi": "Là một loài khủng long ăn thực vật.",
-        },
-        {
-            "title_vi": "Khủng long ba sừng",
-            "guide_subject": "khủng long ba sừng",
-            "relation_to_topic_vi": "Đây là một loài khủng long có ba sừng.",
-        },
-        {
-            "title_vi": "Khủng long bạo chúa",
-            "guide_subject": "khủng long bạo chúa",
-            "relation_to_topic_vi": "Đây là một loài khủng long nổi tiếng.",
-        },
-    )
-    excluded = ("Con bướm", "Gà mái", "Con mèo", "Rùa con", "Chú chó", "Cá nhỏ", "Hươu con")
-    assert (
-        len(
-            service.eligible_catalog_subjects(
-                topic_id="animals", topic="Động vật", excluded_subjects=excluded
-            )
-        )
-        == 2
-    )
-
-    result = service.drawing_subject_set(
-        draft_id=UUID("70878657-899c-4758-bae2-9e4f856f4aab"),
-        topic_id="animals",
-        topic="Động vật",
-        excluded_subjects=excluded,
-        generated_subjects=generated,
-    )
-
-    assert len(result["cards"]) == 3
-    assert result["generation_source"] == "QWEN_DRAFT"
-    assert sum(card["subject_id"].startswith("ai-") for card in result["cards"]) == 1
-    assert not {card["title_vi"] for card in result["cards"]}.intersection(excluded)
-
-
-def test_custom_subject_gate_rejects_cross_topic_and_holds_ambiguous_input() -> None:
-    service = ParentTopicSuggestionService()
-
-    off_topic = service.validate_custom_subject(
-        topic_id="nature", topic="Thiên nhiên", subject="con hươu"
-    )
-    ambiguous = service.validate_custom_subject(
-        topic_id="nature", topic="Thiên nhiên", subject="chiếc đĩa bay"
-    )
-
-    assert off_topic["decision"] == "OUT_OF_TOPIC"
-    assert off_topic["normalized_subject"] is None
-    assert ambiguous["decision"] == "NEEDS_CLARIFICATION"
-    assert ambiguous["normalized_subject"] is None
+    assert result["cards"] == []
 
 
 @pytest.mark.parametrize(
-    ("environment", "provider", "enabled", "allowed"),
+    ("pick", "set_id", "code"),
     [
-        ("local", "modal_dev", True, True),
-        ("test", "modal_dev", True, True),
-        ("production", "modal_dev", True, False),
-        ("local", "disabled", True, False),
-        ("local", "modal_dev", False, False),
+        (lambda ids: ids[:2], "pds_" + "a" * 24, "PARENT_TOPIC_ROTATION_SELECTION_INVALID"),
+        (
+            lambda ids: (ids[0], ids[0], ids[1]),
+            "pds_" + "a" * 24,
+            "PARENT_TOPIC_ROTATION_SELECTION_INVALID",
+        ),
+        (
+            lambda ids: (*ids[:2], "not-in-catalog"),
+            "pds_" + "a" * 24,
+            "PARENT_TOPIC_ROTATION_CATALOG_MISMATCH",
+        ),
+        (lambda ids: ids[:3], None, "PARENT_TOPIC_ROTATION_SET_ID_REQUIRED"),
     ],
 )
-def test_topic_ai_gate_uses_app_runtime_settings(
-    environment: str,
-    provider: str,
-    enabled: bool,
-    allowed: bool,
-    monkeypatch,
+def test_a_catalog_batch_that_the_repository_could_not_have_made_is_refused(
+    pick, set_id: str | None, code: str
 ) -> None:
-    from types import SimpleNamespace
+    service = ParentTopicSuggestionService()
 
-    from fastapi import HTTPException
-
-    from sketch2life.interfaces.http.routers import parent_topic_suggestions
-
-    settings = SimpleNamespace(
-        env=environment, ai_provider=provider, parent_topic_subject_ai_enabled=enabled
-    )
-    monkeypatch.setattr(parent_topic_suggestions, "get_settings", lambda: settings)
-    if allowed:
-        parent_topic_suggestions._require_topic_ai()
-    else:
-        with pytest.raises(HTTPException) as exc:
-            parent_topic_suggestions._require_topic_ai()
-        assert exc.value.status_code == 503
+    with pytest.raises(ValueError, match=code):
+        service.drawing_subject_set(
+            draft_id=DRAFT_ID,
+            request_id=uuid4(),
+            topic_id="animals",
+            topic="Động vật",
+            selected_subject_ids=pick(service.catalog_subject_ids("animals")),
+            set_id=set_id,
+        )

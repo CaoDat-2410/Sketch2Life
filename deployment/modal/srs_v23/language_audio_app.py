@@ -398,6 +398,8 @@ _STORY_WRITER_FILES = (
     "checks.py",
     "draft_adapter.py",
     "fallback.py",
+    "final_narration.py",
+    "sought_person.py",
     "fallback_templates.md",
     "kinds.py",
     "lexicon.py",
@@ -5761,12 +5763,16 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
     """FEAT-093 Amendment C / ADR-0025: the same pinned checkpoint served by vLLM inside the shared worker."""
 
     global _CACHED_TEXT_MODEL, _CACHED_TEXT_PREPROCESSOR
+    import_started = time.perf_counter()
     import qwen_vllm
     import torch
     from transformers import AutoProcessor, GenerationConfig
     from vllm import LLM
 
+    import_seconds = time.perf_counter() - import_started
+    metadata_started = time.perf_counter()
     quantization = _text_quantization_metadata(Path(TEXT_MODEL_DIR))
+    metadata_seconds = time.perf_counter() - metadata_started
     started = time.perf_counter()
     processor = AutoProcessor.from_pretrained(TEXT_MODEL_DIR, local_files_only=True, trust_remote_code=False)
     generation_config = GenerationConfig.from_pretrained(TEXT_MODEL_DIR, local_files_only=True)
@@ -5781,6 +5787,8 @@ def _load_vllm_text_model() -> tuple[Any, Any]:
         json.dumps(
             {
                 "event": "qwen_vllm_engine_loaded",
+                "import_seconds": round(import_seconds, 3),
+                "metadata_seconds": round(metadata_seconds, 3),
                 "load_seconds": round(time.perf_counter() - started, 1),
                 "processor_seconds": round(processor_seconds, 1),
                 "engine_seconds": round(time.perf_counter() - started - processor_seconds, 1),

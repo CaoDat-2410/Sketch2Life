@@ -39,6 +39,8 @@ def _constants(path: Path) -> dict[str, object]:
 
 
 def test_migration_is_the_notification_leaf_and_preserves_head_counts() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     constants = _constants(_MIGRATION)
     assert constants == {
         "revision": _REVISION,
@@ -58,10 +60,10 @@ def test_migration_is_the_notification_leaf_and_preserves_head_counts() -> None:
     down_targets = {down for parents in graph.values() for down in parents}
     assert _REVISION in down_targets
     assert graph["20261126_sl_0001"] == (_REVISION,)
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_heads = {revision for revision in graph if revision not in down_targets}
-    assert len(down_heads) == 12
-    assert {"20261122_t6b_0001", "20261126_as_0003"} <= down_heads
+    assert len(down_heads) == 13
+    assert {"20261122_t6b_0001", "20261203_pm_0001"} <= down_heads
 
 
 def test_orm_mirror_has_only_the_approved_delivery_columns_and_constraints() -> None:

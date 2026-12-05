@@ -485,7 +485,15 @@ def _draft_rejection_reason(
         return "ADULT_SUPPORT_NOT_EXPLICIT"
     if not any(marker in safety for marker in _SAFETY_MARKERS):
         return "SAFETY_NOTE_MISSING"
-    if _contains_unsafe_action(materials_and_steps):
+    if _contains_unsafe_action(materials_and_steps) or any(
+        _contains_unsafe_action(value)
+        for value in (
+            activity.title,
+            activity.objective,
+            activity.observation_notes,
+            activity.safety_notes,
+        )
+    ):
         return "UNSAFE_ACTION_TEXT"
     if not (context_terms & _tokens(text)):
         return "ACTIVITY_CONTEXT_MISMATCH"

@@ -125,25 +125,37 @@ def test_completeness_v1_validator_ignores_visual_prompt_and_title_punctuation()
             assert normalized["scenes"][0]["visual_prompt"] == case["text"]
 
 
-def test_default_story_output_normalization_unchanged_without_completeness_rules() -> None:
+def test_incomplete_text_is_rejected_even_without_completeness_rules() -> None:
     story = _valid_story()
     story["story"]["opening"] = "Bạn nhỏ nhìn quanh"
 
-    normalized, _ = normalize_story_output(story, confirmed_subject="con rong")
+    with pytest.raises(StoryOutputInvalid) as error:
+        normalize_story_output(story, confirmed_subject="con rong")
 
-    assert normalized["story"]["opening"] == "Bạn nhỏ nhìn quanh"
+    assert error.value.code == STORY_OUTPUT_INVALID
 
 
 def test_validator_failure_diagnostics_carry_field_path_and_reason_only() -> None:
-    raw_story = _valid_story()
-    raw_story["story"]["opening"] = "Private sentinel runs under the leaves và."
-    incomplete = StoryRevisionDraftV1.model_validate(raw_story)
+    # The schema refuses incomplete text on construction, so the story is broken afterwards.
+    incomplete = StoryRevisionDraftV1.model_validate(_valid_story())
+    incomplete.story["opening"] = "Private sentinel runs under the leaves và."
 
     with pytest.raises(ValueError) as error:
         validate_story_sentence_completeness_v1(incomplete)
 
     assert str(error.value) == "story.opening:DANGLING_VI_ENDING"
     assert "Private sentinel" not in str(error.value)
+
+
+def test_rejected_story_text_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    story = _valid_story()
+    story["story"]["opening"] = "Private sentinel runs under the leaves và."
+
+    with pytest.raises(StoryOutputInvalid):
+        normalize_story_output(story, confirmed_subject="con rong")
+
+    assert "story_output_rejected" in caplog.text
+    assert "Private sentinel" not in caplog.text
 
 
 @pytest.mark.parametrize("case_name", ["empty_after_strip", "over_900_character_boundary"])

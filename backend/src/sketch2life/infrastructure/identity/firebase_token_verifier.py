@@ -16,6 +16,7 @@ from sketch2life.infrastructure.identity.firebase_admin_app import (
     FirebaseAdminUnavailable,
     decode_firebase_admin_json,
     get_firebase_admin_app,
+    provider_error_code,
 )
 
 FIREBASE_AUTH_CLOCK_SKEW_SECONDS = 10
@@ -74,12 +75,13 @@ def _log_verification_failure(
 ) -> None:
     diagnostics = _safe_token_claim_diagnostics(encoded_token, project_id)
     _LOGGER.warning(
-        "firebase_token_verification_failed stage=%s error_type=%s error_module=%s "
+        "firebase_token_verification_failed stage=%s error_type=%s error_code=%s error_module=%s "
         "token_payload_decodable=%s token_audience_matches_project=%s "
         "token_issuer_matches_project=%s token_subject_present=%s "
         "token_expiration_in_future=%s",
         stage,
         type(error).__name__,
+        provider_error_code(error),
         type(error).__module__,
         diagnostics["token_payload_decodable"],
         diagnostics["token_audience_matches_project"],

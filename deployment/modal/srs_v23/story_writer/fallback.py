@@ -17,9 +17,11 @@ from story_writer.checks import (
     _FEELINGS,
     _PART_FUNCTION,
     _PART_START,
+    _VIETNAMESE_LETTERS,
     _character_intro,
     _count,
     _fits_narration,
+    _may_be_shown,
     _part_visible,
     _plot_actor,
     _plot_has_terms,
@@ -34,11 +36,22 @@ from story_writer.kinds import (
     _WATER_VEHICLE,
     APPROVED_PROPS,
     FAMILY_ACTIONS,
+    NOT_SHOWN,
+    TRAVEL_ACTIONS,
     _subject_kind,
     approved_prop_code,
     motion_family,
 )
+from story_writer.lexicon import PLACE_DESCRIPTIONS
 from story_writer.plan import STORY_KEYS, _idea_text
+from story_writer.planned_length import (
+    BAND_TARGET_SECONDS,
+    ESTIMATE_MARGIN_SECONDS,
+    MAX_SILENCE_SHARE,
+    planned_silence_share,
+    planned_total_seconds,
+    story_voice_tempo,
+)
 from story_writer.staging import (
     _PLOT_PROPS,
     PLACE_SCENERY,
@@ -62,7 +75,40 @@ _FALLBACK_BACKGROUNDS = {
     "swimmer": ("water", "A clear lake with a sandy bottom and a sheltered underwater home."),
     "vehicle": ("road", "A quiet road with a green hill and round shade trees."),
     "static": ("garden", "A small sunny garden with soft green grass."),
+    "air": ("sky", PLACE_DESCRIPTIONS["sky_clouds"]),
+    "rail": ("road", PLACE_DESCRIPTIONS["village_road"]),
+    "water": ("water", PLACE_DESCRIPTIONS["lake_surface"]),
+    "insect": ("garden", PLACE_DESCRIPTIONS["garden"]),
+    "crawler": ("garden", PLACE_DESCRIPTIONS["garden_path"]),
 }
+# Sections whose last two beats are told in another place than the first three.
+_LATE_PLACES = {
+    "walker4": ("meadow", PLACE_DESCRIPTIONS["meadow"]),
+    "crawler": ("meadow", PLACE_DESCRIPTIONS["meadow"]),
+    "insect": ("meadow", PLACE_DESCRIPTIONS["meadow"]),
+    "rail": ("road", PLACE_DESCRIPTIONS["village_market"]),
+}
+_RAIL_VEHICLE = re.compile(r"\btàu\b")
+_FLYING_INSECT = re.compile(r"\b(?:ong|bướm|chuồn chuồn)\b")
+_NAMED_CRAWLER = re.compile(r"\b(?:kiến|sâu)\b")
+_BODY_SHAPE = re.compile(
+    r"^thân (?P<subject>.+?) (?:thường )?(?:có )?hình bầu dục(?P<effect> giúp .+)?$"
+)
+
+
+def template_section(plan: _Plan, family: str) -> str:
+    """The approved template section of a subject; the motion family when it has no own one."""
+
+    subject = ls._normal(plan.subject)
+    if family == "vehicle" and not _ROAD_VEHICLE.search(subject):
+        for pattern, section in ((_AIR_VEHICLE, "air"), (_WATER_VEHICLE, "water"), (_RAIL_VEHICLE, "rail")):
+            if pattern.search(subject):
+                return section
+    if family == "flyer" and _FLYING_INSECT.search(subject):
+        return "insect"
+    if family == "walker4" and _NAMED_CRAWLER.search(subject):
+        return "crawler"
+    return family
 
 
 @cache
@@ -79,6 +125,11 @@ ANIMAL_CALL = "chú"
 
 def _approved_call(plan: _Plan, family: str) -> str:
     subject = ls._normal(plan.subject)
+    section = template_section(plan, family)
+    if section in ("air", "rail", "water"):
+        return "chiếc"
+    if section in ("insect", "crawler"):
+        return ANIMAL_CALL
     if family == "vehicle":
         return "chiếc" if _ROAD_VEHICLE.search(subject) else ""
     if family == "static":
@@ -92,6 +143,15 @@ def _approved_call(plan: _Plan, family: str) -> str:
 
 def _approved_fact_line(plan: _Plan, number: int, move: str) -> str:
     fact = plan.facts_of(number)[0]
+    def fit(line: str) -> str:
+        return line if _count(line) <= _APPROVED_SENTENCE_WORDS else fact
+
+    if (motion_family(plan.subject) == "swimmer"
+            and (shape := _BODY_SHAPE.fullmatch(ls._fact_signature(fact))) and not shape["effect"]
+            and _says(" ".join(plan.data["visible_features"]), "hình bầu dục")
+            and _says(fact, _subject_core(plan))):
+        return fit(f"Nắng soi rõ thân {_subject_core(plan)} hình bầu dục của {plan.name}.")
+
     _, have, feature = fact.rstrip(".!").partition(" có ")
     if not have or (not plan.observation and not _PART_START.match(ls._normal(feature))):
         return fact
@@ -107,27 +167,27 @@ def _approved_fact_line(plan: _Plan, number: int, move: str) -> str:
     family = motion_family(plan.subject)
     if family == "walker4":
         if _says(part, "tai"):
-            return f"{name} khẽ động đôi {feature}."
+            return fit(f"{name} khẽ động đôi {feature}.")
         if _says(part, "mũi"):
-            return f"{name} hướng chiếc {feature} về trước."
+            return fit(f"{name} hướng chiếc {feature} về trước.")
         if _says(part, "đuôi"):
-            return f"{name} vẫy chiếc {feature}."
+            return fit(f"{name} vẫy chiếc {feature}.")
         if _says(part, "chân"):
-            return f"{name} trụ bằng đôi {feature}."
+            return fit(f"{name} trụ bằng đôi {feature}.")
     if family == "swimmer" and _says(part, "vây"):
-        return f"{name} khẽ quạt {feature}."
+        return fit(f"{name} khẽ quạt {feature}.")
     if family == "vehicle" and _says(part, "bánh xe") and move != "stay":
-        return f"{name} lăn nhẹ trên {feature}."
+        return fit(f"{name} lăn nhẹ trên {feature}.")
     if part.startswith("màu "):
-        return f"Nắng làm {feature} của {name} nổi bật."
+        return fit(f"Nắng làm {feature} của {name} nổi bật.")
     detail = f"{feature} của {name}"
-    return (
+    return fit((
         f"Nắng soi rõ {detail}.",
         f"Ánh sáng rọi xuống {detail}.",
         f"Nắng lướt qua {detail}.",
         f"Một vệt sáng soi {detail}.",
         f"Nắng làm rõ {detail}.",
-    )[number - 1]
+    )[number - 1])
 
 
 # The only call words the approved templates render, by family (see "Fixed values" in
@@ -141,8 +201,12 @@ APPROVED_CALLS = {
 # The only {subject} values the templates render, by family; {Subject} is the same word with a capital.
 # Other drawn labels are written in these words ("ô tô" and "xe buýt" as "xe", "bông hoa" as "hoa").
 APPROVED_SUBJECTS = {
-    "walker4": ("chó", "mèo"), "walker2": ("bé",), "flyer": ("chim",), "swimmer": ("cá",),
+    "walker4": ("chó", "mèo", "thỏ", "bò", "trâu", "lợn", "heo", "dê", "cừu", "voi", "hươu", "ngựa", "gấu",
+                "sư tử", "hổ", "rùa"),
+    "walker2": ("bé",), "flyer": ("chim", "vẹt", "thiên nga", "cú mèo"), "swimmer": ("cá", "tôm", "sứa"),
     "vehicle": ("xe",), "static": ("hoa", "cây", "nhà"),
+    "air": ("máy bay",), "rail": ("tàu",), "water": ("thuyền", "tàu"),
+    "insect": ("ong", "bướm", "chuồn chuồn"), "crawler": ("kiến", "sâu"),
 }
 
 
@@ -150,13 +214,14 @@ def approved_subject(plan: _Plan, family: str) -> str:
     """The approved word for the drawn subject, or an empty string when the family has none for it."""
 
     spoken = ls._normal(plan.subject)
+    section = template_section(plan, family)
     if family == "walker2":
         return "bé"
-    if family == "vehicle":
+    if section == "vehicle":
         return "xe"
     if family == "static":
         return next((word for word in ("hoa", "cây", "nhà") if _says(spoken, word)), "")
-    return next((word for word in APPROVED_SUBJECTS.get(family, ()) if _says(spoken, word)), "")
+    return next((word for word in APPROVED_SUBJECTS.get(section, ()) if _says(spoken, word)), "")
 
 
 def approved_values(plan: _Plan, family: str, call: str, intro: str) -> dict[str, str]:
@@ -168,7 +233,7 @@ def approved_values(plan: _Plan, family: str, call: str, intro: str) -> dict[str
     subject = approved_subject(plan, family)
     if (
         call not in APPROVED_CALLS.get(family, ())
-        or subject not in APPROVED_SUBJECTS.get(family, ())
+        or subject not in APPROVED_SUBJECTS.get(template_section(plan, family), ())
         or intro not in {f"{form.capitalize()} {plan.name}" for form in forms}
     ):
         raise ls.LearningStoryError("LEARNING_FALLBACK_UNAVAILABLE")
@@ -184,90 +249,250 @@ def _declared_props(cell: str) -> list[str]:
     return codes
 
 
+_MARKER = re.compile(r"\[(\/?)([a-z]+)\]")
+_ALT = re.compile(r"\[alt\]([^\[\]~]+)~([^\[\]~]+)\[/alt\]")
+_OBSTACLE_WORDS = {
+    "puddle": "v\u0169ng n\u01b0\u1edbc", "fallen_leaves": "l\u00e1 r\u1ee5ng", "dry_branch": "c\u00e0nh kh\u00f4",
+    "seaweed": "rong", "cloud": "m\u00e2y",
+}
+
+
+def _marked_sentences(cell: str) -> list[tuple[str, str]]:
+    """Parse whole-sentence markers and reject malformed or unknown markup."""
+    cell = _ALT.sub(lambda match: match[1], cell)
+    result = []
+    for raw in re.split(r"(?<=\.)\s+|(?<=\])\s+", cell):
+        markers = list(_MARKER.finditer(raw))
+        if markers:
+            if (len(markers) != 2 or markers[0].start() != 0 or markers[1].end() != len(raw)
+                    or markers[0].group(1) or markers[1].group(1) != "/"
+                    or markers[0].group(2) != markers[1].group(2)
+                    or markers[0].group(2) not in {"keep", "resolve", "part"}):
+                raise ValueError(f"Invalid story marker: {raw}")
+            kind = markers[0].group(2)
+            raw = raw[markers[0].end():markers[1].start()]
+        else:
+            kind = "optional"
+        if "[" in raw or "]" in raw:
+            raise ValueError(f"Invalid story marker: {raw}")
+        result.append((kind, raw))
+    return result
+
+
+def _template_rows(section: str, family: str) -> list[tuple]:
+    rows = []
+    for beat in _APPROVED_BEATS:
+        source = next(line for line in section.splitlines() if line.startswith(f"| {beat} | "))
+        cells = [cell.strip() for cell in source.strip("|").split("|")]
+        _, narration, move, prop, obstacle, part, replacement = cells
+        lines = _marked_sentences(narration)
+        if replacement != "\u2013":
+            replacement_lines = _marked_sentences(replacement)
+            if len(replacement_lines) != 1 or replacement_lines[0][0] != "optional":
+                raise ValueError("Invalid no-part replacement")
+            replacement = replacement_lines[0][1]
+        if (sum(kind in {"keep", "resolve"} for kind, _ in lines) not in (1, 2)
+                or sum(kind == "part" for kind, _ in lines) != (part != "\u2013")
+                or (part != "\u2013") != (replacement != "\u2013")):
+            raise ValueError(f"Invalid story slots: {family} {beat}")
+        rows.append((lines, move, _declared_props(prop), _declared_props(obstacle), part, replacement))
+    for start, row in enumerate(rows):
+        for obstacle in row[3]:
+            resolves = [i for i in range(start, len(rows)) if any(k == "resolve" for k, _ in rows[i][0])]
+            if len(resolves) != 1:
+                raise ValueError(f"Invalid obstacle resolution: {family} {obstacle}")
+            end = resolves[0]
+            resolution = " ".join(text for kind, text in rows[end][0] if kind == "resolve")
+            if family == "static":
+                valid = (obstacle == "raindrops" and end > start
+                         and all(obstacle in rows[i][2] for i in range(start, end))
+                         and obstacle not in rows[end][2] and "cloud" in rows[end][2]
+                         and resolution == "Gi\u00f3 \u0111\u1ea9y m\u00e2y ra xa kh\u1ecfi {subject}."
+                         and all(action.strip() not in TRAVEL_ACTIONS for action in rows[end][1].split("/")))
+            else:
+                valid = (obstacle in _OBSTACLE_WORDS and _OBSTACLE_WORDS[obstacle] in resolution.lower()
+                         and all(obstacle in rows[i][2] for i in range(start, end + 1))
+                         and rows[end][1] in TRAVEL_ACTIONS
+                         and not any(_says(resolution, word) for word in NOT_SHOWN))
+            if not valid:
+                raise ValueError(f"Invalid obstacle resolution: {family} {obstacle}")
+    return rows
+
+
+def _pace_rows(rows: dict[int, dict[str, Any]], selected: dict[int, list[tuple[str, str]]],
+               alternatives: dict[int, tuple[str, str]], tempo: float = 1.0) -> None:
+    """Lengthen approved variants against silence, then drop optional sentences to fit the band target."""
+
+    limit = BAND_TARGET_SECONDS - ESTIMATE_MARGIN_SECONDS
+
+    def narrations() -> list[str]:
+        return [" ".join(row[key] for key in STORY_KEYS if row[key]) for row in rows.values()]
+
+    def update(number: int) -> None:
+        rows[number].update(dict.fromkeys(STORY_KEYS, ""))
+        rows[number].update(zip(STORY_KEYS, (text for _, text in selected[number])))
+
+    for number in (1, 3, 5):
+        if planned_silence_share(narrations(), tempo) <= MAX_SILENCE_SHARE:
+            break
+        if number not in alternatives:
+            continue
+        short, long = alternatives[number]
+        index = next((i for i, (_, text) in enumerate(selected[number]) if text == short), None)
+        if index is None:
+            continue
+        kind, _ = selected[number][index]
+        selected[number][index] = (kind, long)
+        update(number)
+        words = [_count(text) for _, text in selected[number]]
+        if (sum(words) > _APPROVED_MAX_WORDS or max(words) > _APPROVED_SENTENCE_WORDS
+                or planned_total_seconds(narrations(), tempo) > limit):
+            selected[number][index] = (kind, short)
+            update(number)
+
+    dropped = []
+    for number in reversed(rows):
+        while planned_total_seconds(narrations(), tempo) > limit:
+            index = next((i for i in range(len(selected[number]) - 1, -1, -1)
+                          if selected[number][i][0] == "optional"), None)
+            if index is None:
+                break
+            selected[number].pop(index)
+            dropped.append(number)
+            update(number)
+    if dropped:
+        logging.getLogger("video_director").info("story_fallback_pacing_drops scenes=%s", dropped)
+
+
+# Approved template props are catalogue codes: each listed one is stored.
+TEMPLATE_MARKS = {"coded": True, "approved_template": True}
+
+
 def approved_rows(plan: _Plan) -> dict[int, dict[str, Any]]:
     """Fill approved beats and include any assigned, verified scene fact."""
 
     family = motion_family(plan.subject)
+    last_resort = not approved_subject(plan, family) or not _approved_call(plan, family)
+    if last_resort:
+        from story_writer.safety import hard_rule_categories
+
+        subject = plan.subject.lower()
+        raw_subject = plan.data["confirmed_subject"]
+        if (not isinstance(raw_subject, str) or not re.fullmatch(r"[^\W\d_]+(?: +[^\W\d_]+){0,2}", raw_subject.strip())
+                or not 1 <= len(subject.split()) <= 3
+                or any(not word or not set(word) <= _VIETNAMESE_LETTERS for word in subject.split())
+                or not _may_be_shown(subject) or hard_rule_categories(subject)
+                or set(ls._words(subject)) & ls._PERSON_WORDS
+                or _subject_kind(subject) == "person"):
+            raise ls.LearningStoryError("LEARNING_FALLBACK_UNAVAILABLE")
+        family = "static"
     call = _approved_call(plan, family)
-    if not call or not plan.name or len(plan.numbers) != len(_APPROVED_BEATS):
+    if (not call and not last_resort) or not plan.name or len(plan.numbers) != len(_APPROVED_BEATS):
         raise ls.LearningStoryError("LEARNING_FALLBACK_UNAVAILABLE")
 
-    section = _approved_sections()[family]
-    replacements = re.findall(r'"([^"]+)"', " ".join(section.split("No part:", 1)[1].split())) if "No part:" in section else []
-    no_part = {
-        "walker4": {3: (1, 0)}, "walker2": {3: (1, 0), 5: (1, 1)},
-        "flyer": {3: (0, 0)}, "vehicle": {3: (1, 0)},
-    }.get(family, {})
+    key = "static" if last_resort else template_section(plan, family)
+    section = _approved_sections()[key]
+    template_rows = _template_rows(section, family)
     evidence = " ".join(plan.data["visible_features"])
-    place, background = _FALLBACK_BACKGROUNDS[family]
+    place, background = _FALLBACK_BACKGROUNDS[key]
     rows = {}
+    chosen: dict[int, list[tuple[str, str]]] = {}
+    alternatives: dict[int, tuple[str, str]] = {}
     earlier: list[str] = []
-    intro = _character_intro(plan, call)
-    values = approved_values(plan, family, call, intro)
+    if last_resort:
+        values = {"name": plan.name, "intro": f"{subject.capitalize()} {plan.name}", "call": "",
+                  "subject": subject, "Subject": subject.capitalize()}
+    else:
+        intro = _character_intro(plan, call)
+        values = approved_values(plan, family, call, intro)
 
     for number, beat in enumerate(_APPROVED_BEATS, 1):
+        marked, move, props, _, part, replacement = template_rows[number - 1]
         source = next(line for line in section.splitlines() if line.startswith(f"| {beat} | "))
-        narration, move, prop, part = source.split(" | ")[1:5]
-        part = part.removesuffix(" |")
-        lines = re.split(r"(?<=\.) ", narration)
+        cells = [cell.strip() for cell in source.strip("|").split("|")]
+        cell = cells[6] if number == 3 and part != "–" and not _part_visible(part, evidence) else cells[1]
+        if match := _ALT.search(cell):
+            alternatives[number] = (match[1].format(**values), match[2].format(**values))
         if " / " in move:
             plant, obj = move.split(" / ")
             move = plant if _subject_kind(plan.subject) == "plant" else obj
-        if part != "–" and not _part_visible(part, evidence) and not any(
+        if part != "\u2013" and not _part_visible(part, evidence) and not any(
             _says(evidence, alias) for alias in _EXTRA_PARTS.get(part, ())
         ):
-            line_index, replacement_index = no_part[number]
-            lines[line_index] = replacements[replacement_index]
-            part = "–"
+            marked = [(kind, replacement if kind == "part" else text) for kind, text in marked]
+            part = "\u2013"
             if move == "wave":
                 move = "stay"
-        lines = [line.format(**values) for line in lines]
+        marked = [(kind, text.format(**values)) for kind, text in marked]
+        lines = [text for _, text in marked]
         if move not in FAMILY_ACTIONS[family]:
             raise ls.LearningStoryError("LEARNING_SCRIPT_INVALID")
         scene_background = background
         scene_place = place
-        if family == "walker4" and number >= 4:
+        if key in _LATE_PLACES and number >= 4:
             # The meadow's own flowers are the goal: it is painted only from the beat that reaches them.
-            scene_place = "meadow"
-            scene_background = PLACE_SCENERY[scene_place]
+            scene_place, scene_background = _LATE_PLACES[key]
+            if key == "walker4":
+                scene_background = PLACE_SCENERY[scene_place]
         row = {
             **dict(zip(STORY_KEYS, [*lines, *([""] * (len(STORY_KEYS) - len(lines)))], strict=True)),
             "title": f"Cảnh {number}",
             "key_term": plan.subject,
             "part": None if part == "–" else part,
             "background_en": scene_background,
-            "props": [{"name_en": code, "side": "right", "size": "medium"} for code in _declared_props(prop)],
+            "props": [{"name_en": code, "side": "right", "size": "medium"} for code in props],
             "stage": {"place": scene_place, "move": move, "view": "medium", "light": "day"},
         }
         if move == "land_on":
             row["stage"]["things"] = ["branch"]
+        fact_line = None
         if plan.assigned[number - 1] and not _plot_has_terms(plan, number, " ".join(lines)):
             fact_line = _approved_fact_line(plan, number, move)
-            candidates = ([*lines[:2], fact_line], [lines[0], fact_line], [lines[1], fact_line],
-                          *([[lines[0], lines[2], fact_line], [lines[2], fact_line]] if len(lines) > 2 else []))
-        else:
-            candidates = (lines, lines[:2])
-        for candidate in candidates:
+        selected = list(marked)
+        while True:
+            candidate = [text for _, text in selected] + ([fact_line] if fact_line else [])
             if family == "walker4" and number in (2, 4) and _says(" ".join(lines), _subject_core(plan)) and not _says(
                 " ".join(candidate), _subject_core(plan)
             ):
-                continue
-            reason = narration_failure_reason(plan, number, candidate, row, earlier, approved=True)
+                reason = "SUBJECT"
+            elif len(candidate) > len(STORY_KEYS):
+                reason = "LENGTH"
+            else:
+                reason = narration_failure_reason(plan, number, candidate, row, earlier, approved=True)
             if not reason:
                 break
-        else:
-            logging.getLogger("video_director").warning("story_fallback_failed scene=%s reason_code=%s", number, reason)
-            raise ls.LearningStoryError("LEARNING_FALLBACK_TOO_LONG" if reason == "LENGTH" else "LEARNING_SCRIPT_INVALID")
+            removable = next((i for kind in ("optional", "part") for i in range(len(selected) - 1, -1, -1)
+                              if selected[i][0] == kind), None)
+            if removable is None:
+                logging.getLogger("video_director").warning("story_fallback_failed scene=%s reason_code=%s", number, reason)
+                raise ls.LearningStoryError("LEARNING_FALLBACK_TOO_LONG" if reason == "LENGTH" else "LEARNING_SCRIPT_INVALID")
+            if selected[removable][0] == "part":
+                row["part"] = None
+            selected.pop(removable)
         row.update(dict.fromkeys(STORY_KEYS, ""))
         row.update(zip(STORY_KEYS, candidate))
+        chosen[number] = selected + ([("fact", fact_line)] if fact_line else [])
         earlier.extend(candidate)
         rows[number] = row
-    names = (_subject_core(plan), approved_subject(plan, family))
+    tempo = story_voice_tempo(family, plan.block["scene_count"], plan.block["scene_seconds"])
+    _pace_rows(rows, chosen, alternatives if family == "walker4" else {}, tempo)
+    names = (_subject_core(plan), subject if last_resort else approved_subject(plan, family))
     if sum(
         any(_says(" ".join(row[key] for key in STORY_KEYS), name) for name in names) for row in rows.values()
     ) < 3:
         raise ls.LearningStoryError("LEARNING_SUBJECT_NOT_REPEATED")
     return rows
+
+
+def approved_scene_rows(plan: _Plan) -> dict[int, dict[str, Any]] | None:
+    """The approved template row of every beat, marked as template text; ``None`` when the subject
+    has no approved template. The wording is the approved one, unchanged."""
+
+    try:
+        rows = approved_rows(plan)
+    except ls.LearningStoryError:
+        return None
+    return {n: {**row, **TEMPLATE_MARKS} for n, row in rows.items()}
 
 
 _FALLBACK_BEATS = {

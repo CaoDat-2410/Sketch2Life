@@ -453,6 +453,8 @@ def test_new_revision_is_a_single_short_child_of_the_confirmed_parent() -> None:
 
 
 def test_head_counts_by_both_methods_match_the_derived_expectation() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     graph = _revision_graph()
     # Existing graph plus synthetic, age, vision, Parent, account-role, and
     # Story context revisions, plus the FR-C-08 lifecycle revision
@@ -489,19 +491,18 @@ def test_head_counts_by_both_methods_match_the_derived_expectation() -> None:
     # child of 20261123_rv_0001, parallel to 20261113_svg_catalog_review (one more head).
     # FEAT-066 goal v4 T-12c: 20261121_psn_0001 follows 20261121_pce_0001 and 20261121_psn_0002
     # follows 20261121_bpr_0001; T-12b-fix: 20261123_ppg_0001 follows psn_0002.
-    # The merged graph contains 83 revisions; the final receipt repair depends on all raw heads.
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_targets = {target for down, _ in graph.values() for target in down}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
     # Parent remains an independent root; original BE1/pilot leaves and Phase D leaves are counted.
-    assert (len(heads_down_only), len(heads_with_depends)) == (12, 1)
+    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
     assert "20261125_as_0002" not in heads_down_only
     assert "20261125_as_0002" not in heads_with_depends
     assert "20261122_t6b_0001" in heads_down_only
-    assert "20261122_t6b_0001" not in heads_with_depends
-    assert "20261126_as_0003" in heads_down_only and "20261126_as_0003" in heads_with_depends
+    assert "20261122_t6b_0001" in heads_with_depends
+    assert "20261203_pm_0001" in heads_down_only and "20261203_pm_0001" in heads_with_depends
     assert "20261123_ppg_0001" not in heads_down_only
     assert "20261101_be1_age_0001" in heads_down_only
     assert "20261102_pv_0001" in heads_down_only

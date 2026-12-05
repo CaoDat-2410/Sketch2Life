@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -14,10 +15,10 @@ if str(MODAL_DIR) not in sys.path:
 import pipeline_trials  # noqa: E402
 
 PICTURES = [
-    {"kind": "background", "text": "A quiet pond with reeds.", "light": "day", "seed": 1},
-    {"kind": "prop", "text": "red flower", "light": "day", "seed": 2},
-    {"kind": "background", "text": "A sunny meadow with flowers.", "light": "night", "seed": 3},
-    {"kind": "prop", "text": "grey rock", "light": "day", "seed": 4},
+    {"kind": "background", "text": "garden_pond", "light": "day", "seed": 1},
+    {"kind": "prop", "text": "flower", "light": "day", "seed": 2},
+    {"kind": "background", "text": "meadow", "light": "night", "seed": 3},
+    {"kind": "prop", "text": "white_pebble", "light": "day", "seed": 4},
 ]
 
 
@@ -74,6 +75,20 @@ def test_the_trial_app_is_separate_and_needs_no_key() -> None:
     assert "Secret" not in source and "HF_TOKEN" not in source
     assert "black-forest-labs/FLUX.2-klein-4B" in source
     assert '"/root/video_pictures.py"' in source and '"/root/pipeline_trials.py"' in source
+    assert '"/root/approved_catalogue.py"' in source  # the picture module imports it
+
+
+def test_the_fixed_trial_pictures_are_requests_the_video_path_accepts() -> None:
+    source = (MODAL_DIR / "pipeline_trials_app.py").read_text(encoding="utf-8")
+    assigned = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.Assign) and node.targets[0].id == "_TRIAL_PICTURES"
+    )
+    pictures = eval(compile(ast.Expression(assigned.value), "trial", "eval"), {})
+
+    jobs, _batch = pipeline_trials.read_request({"pictures": list(pictures), "batch": 1})
+
+    assert len(jobs) == 20
 
 
 def test_a_wrong_image_fails_before_the_gpu_and_the_weights_are_fetched_once() -> None:

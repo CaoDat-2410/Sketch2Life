@@ -13,7 +13,7 @@ from story_lint import NAMES
 from story_writer.checks import (
     _ABOUT_THE_PICTURE,
     _ANIMAL_VI,
-    _PART_NAMES,
+    _OBJECT_NAMES,
     _PART_PREFIX,
     _PART_START,
     _PART_WORDS,
@@ -27,6 +27,7 @@ from story_writer.checks import (
     _usable_sentence,
 )
 from story_writer.kinds import _subject_kind
+from story_writer.lexicon import PLACE_WORDS, PROP_WORDS, without_medium_words
 
 _ADULT_NAME_FIELDS = ("rewrite_instruction", "adult_confirmed_idea")
 
@@ -72,6 +73,12 @@ class _Plan:
             self.assigned = ls.assign_facts(self.block["scene_count"], list(facts))
 
     def facts_of(self, number: int) -> list[str]:
+        """The fact sentences of a scene; what was seen is said without the drawing medium."""
+
+        said = self._fact_sentences(number)
+        return [without_medium_words(text) for text in said] if self.observation else said
+
+    def _fact_sentences(self, number: int) -> list[str]:
         facts = self.assigned[number - 1]
         if self.plot and self.observation:
             # Older Parent requests provide observation metadata phrased as picture notes.
@@ -168,7 +175,7 @@ def _plot_input(data: Mapping[str, Any]) -> Mapping[str, Any]:
 def _observed_facts(subject: str, descriptions: Sequence[str]) -> list[dict[str, Any]]:
     features = []
     for feature in descriptions:
-        visible = ls._normal(feature).strip(" .,;!")
+        visible = ls._normal(without_medium_words(feature)).strip(" .,;!")
         # "đầu có hai tai cụp và mũi đen" reports two separate features.
         pieces = re.split(rf"[,;]|\bvà (?={_PART_PREFIX}(?:{_PART_WORDS})\b)", visible)
         for piece in pieces:
@@ -282,7 +289,7 @@ def _lesson_statements(data: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _plot_fact_words(data: Mapping[str, Any]) -> int:
-    return min(10 if data["child_age_months"] < 72 else ls.MAX_FACT_WORDS, data["learning"]["max_words"] - 6)
+    return min(10 if data["child_age_months"] < 72 else 12, data["learning"]["max_words"] - 6)
 
 
 def _plot_facts(data: Mapping[str, Any], facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -338,6 +345,22 @@ def _idea_text(plan: _Plan) -> str:
     return ls._normal(" ".join(str(plan.data.get(field) or "") for field in (*_ADULT_NAME_FIELDS, "lesson_direction")))
 
 
+_CATALOGUE_NOUNS = frozenset(ls._words(" ".join([
+    *_OBJECT_NAMES, *_PART_WORDS.split("|"), *PLACE_WORDS,
+    *(word for aliases in PROP_WORDS.values() for word in aliases),
+])))
+
+
+def code_name(plan: _Plan, start: int) -> str:
+    """Preserve the preferred slot unless it shares a word with story nouns or supplied text."""
+    used = _CATALOGUE_NOUNS.union(ls._words(" ".join([
+        plan.subject, _idea_text(plan), *plan.data["visible_features"],
+        *(line for n in plan.numbers for line in plan.facts_of(n)),
+    ])))
+    names = NAMES[start:] + NAMES[:start]
+    return next((name for name in names if used.isdisjoint(ls._words(name))), "")
+
+
 def _make_plot_plan(
     data: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], *, name_syllables: int = 2
 ) -> _Plan:
@@ -347,8 +370,7 @@ def _make_plot_plan(
     lesson = _lesson_statements(data) if data["learning"]["fact_source"] == "LESSON" else []
     plan = _Plan(data, _plot_facts(data, [*facts, *lesson]))
     digest = str(data.get("drawing_sha256") or hashlib.sha256(plan.subject.encode()).hexdigest())
-    names = [name for name in NAMES if not _says(plan.subject, name)] or NAMES
     plan.name = _adult_name(plan, max_syllables=name_syllables)
     if not plan.name and _subject_kind(plan.subject) not in ("object", "vehicle"):
-        plan.name = names[int(digest[:8], 16) % len(names)]
+        plan.name = code_name(plan, int(digest[:8], 16) % len(NAMES))
     return plan

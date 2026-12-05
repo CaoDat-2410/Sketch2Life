@@ -93,21 +93,23 @@ def test_the_revision_is_the_one_child_of_the_story_head_with_no_label() -> None
 
 
 def test_revision_graph_and_effective_head_counts_are_pinned() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     graph = _graph()
     # T-12a: pce_0001 (Parent root); T-12b: this revision; T-12c: psn_0001, psn_0002
     # Integration base plus Phase D's three revisions; T-6b starts two branches and T-6c
     # continues the Story owner-transfer branch.
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_targets = {target for downs, _ in graph.values() for target in downs}
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (12, 1)
+    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
     assert _REVISION not in heads_down_only and _REVISION not in heads_with_depends
     assert "20261125_as_0002" not in heads_down_only and "20261125_as_0002" not in heads_with_depends
     assert "20261122_t6b_0001" in heads_down_only
-    assert "20261122_t6b_0001" not in heads_with_depends
-    assert "20261126_as_0003" in heads_down_only and "20261126_as_0003" in heads_with_depends
+    assert "20261122_t6b_0001" in heads_with_depends
+    assert "20261203_pm_0001" in heads_down_only and "20261203_pm_0001" in heads_with_depends
     assert "20261123_ppg_0001" not in heads_down_only
     assert "20261121_psn_0002" not in heads_down_only
     assert _PARENT not in heads_down_only and _PARENT not in heads_with_depends

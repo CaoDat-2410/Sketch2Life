@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 
 from sketch2life.domain.learning_script import (
+    SOURCE_KEYS,
     LearningScriptError,
     band_for_age_months,
     check_learning_script,
     learning_view,
+    without_source_pair,
 )
 
 FACTS = [
@@ -356,3 +358,174 @@ def test_the_checker_requires_the_derived_scene_lengths() -> None:
     with pytest.raises(LearningScriptError) as error:
         _check(story, max_words=23, scene_seconds=7)
     assert error.value.code == "LEARNING_SCENE_LENGTH"
+
+
+# ------------------------------------------------------------------- stage S5: the source pair
+BAND_MONTHS = [48, 84, 114]  # 36-71, 72-107 and 108-120 months: 5, 6 and 7 scenes
+
+
+def _band_script(months: int) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """A script that passes every rule with the scene count of the age band."""
+
+    count = band_for_age_months(months).scene_count
+    narrations = [
+        *NARRATIONS,
+        *(f"Gà Vàng nghỉ chân bên khóm cỏ số {n} trong vườn." for n in range(count - 5)),
+    ]
+    learning = _learning()
+    learning["scenes"] += [
+        {**copy.deepcopy(learning["scenes"][4]), "scene_index": index}
+        for index in range(6, count + 1)
+    ]
+    return _story(narrations), learning, _request(scene_count=count)
+
+
+def _band_check(months: int, **pair: Any) -> dict[str, Any]:
+    story, learning, request = _band_script(months)
+    return check_learning_script(story, {**learning, **pair}, request=request, subject="con gà")
+
+
+@pytest.mark.parametrize("months", BAND_MONTHS)
+@pytest.mark.parametrize("kind", ["MODEL", "TEMPLATE", "MIXED"])
+def test_a_consistent_source_pair_is_stored_for_every_band(months: int, kind: str) -> None:
+    count = band_for_age_months(months).scene_count
+    scenes = ["MODEL"] * (count - 1) + ["TEMPLATE"] if kind == "MIXED" else [kind] * count
+
+    block = _band_check(months, script_source=kind, scene_sources=scenes)
+
+    assert (block["script_source"], block["scene_sources"]) == (kind, scenes)
+    assert len(block["scene_sources"]) == len(block["scenes"]) == count
+
+
+BROKEN_PAIRS = {
+    "only_script": (lambda n: {"script_source": "MODEL"}, "LEARNING_SOURCE_INCOMPLETE"),
+    "only_scenes": (lambda n: {"scene_sources": ["MODEL"] * n}, "LEARNING_SOURCE_INCOMPLETE"),
+    "script_not_text": (
+        lambda n: {"script_source": 1, "scene_sources": ["MODEL"] * n},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "script_null": (
+        lambda n: {"script_source": None, "scene_sources": ["MODEL"] * n},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "script_unknown": (
+        lambda n: {"script_source": "SECRET words", "scene_sources": ["MODEL"] * n},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "scenes_not_list": (
+        lambda n: {"script_source": "MODEL", "scene_sources": "MODEL"},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "scenes_null": (
+        lambda n: {"script_source": "MODEL", "scene_sources": None},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "scene_mixed": (
+        lambda n: {"script_source": "MIXED", "scene_sources": ["MIXED"] * n},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "scene_not_text": (
+        lambda n: {"script_source": "MODEL", "scene_sources": [{}] * n},
+        "LEARNING_SOURCE_INVALID",
+    ),
+    "too_short": (
+        lambda n: {"script_source": "MODEL", "scene_sources": ["MODEL"] * (n - 1)},
+        "LEARNING_SOURCE_LENGTH",
+    ),
+    "too_long": (
+        lambda n: {"script_source": "MODEL", "scene_sources": ["MODEL"] * (n + 1)},
+        "LEARNING_SOURCE_LENGTH",
+    ),
+    "empty": (lambda n: {"script_source": "MODEL", "scene_sources": []}, "LEARNING_SOURCE_LENGTH"),
+    "model_with_template": (
+        lambda n: {"script_source": "MODEL", "scene_sources": ["TEMPLATE"] + ["MODEL"] * (n - 1)},
+        "LEARNING_SOURCE_INCONSISTENT",
+    ),
+    "template_with_model": (
+        lambda n: {"script_source": "TEMPLATE", "scene_sources": ["MODEL"] * n},
+        "LEARNING_SOURCE_INCONSISTENT",
+    ),
+    "mixed_all_model": (
+        lambda n: {"script_source": "MIXED", "scene_sources": ["MODEL"] * n},
+        "LEARNING_SOURCE_INCONSISTENT",
+    ),
+    "mixed_all_template": (
+        lambda n: {"script_source": "MIXED", "scene_sources": ["TEMPLATE"] * n},
+        "LEARNING_SOURCE_INCONSISTENT",
+    ),
+}
+
+
+@pytest.mark.parametrize("months", BAND_MONTHS)
+@pytest.mark.parametrize("broken", sorted(BROKEN_PAIRS))
+def test_a_broken_source_pair_is_dropped_and_logged_by_code_only(
+    months: int, broken: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    make, code = BROKEN_PAIRS[broken]
+
+    block = _band_check(months, **make(band_for_age_months(months).scene_count))
+
+    assert block == _band_check(months)
+    assert "script_source" not in block and "scene_sources" not in block
+    assert [record.getMessage() for record in caplog.records] == [
+        f"learning_source_dropped reason={code}"
+    ]
+
+
+def test_a_block_without_the_pair_stays_not_recorded_and_silent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    block = _check()
+
+    assert not set(SOURCE_KEYS) & set(block) and not caplog.records
+
+
+def test_the_adult_view_and_the_content_filter_never_carry_the_pair() -> None:
+    block = _band_check(48, script_source="MODEL", scene_sources=["MODEL"] * 5)
+    content = {"opening": "a", "learning": block}
+
+    assert not set(SOURCE_KEYS) & set(learning_view(block) or {})
+    assert without_source_pair(content) == {"opening": "a", "learning": _band_check(48)}
+    assert content["learning"] is block and "script_source" in block  # the stored row is not edited
+    assert without_source_pair({"opening": "a"}) == {"opening": "a"}
+
+
+def _named_block(
+    second_scene_word: str, name: Any = "Vàng"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    story = _story([
+        "Chú gà Vàng sống ở sân vườn, là một loài chim.",
+        "Vàng dùng chiếc mỏ nhỏ để mổ từng hạt thóc.",
+        f"Buổi trưa, {second_scene_word} đi tìm bóng mát dưới gốc cây.",
+        "Khi lớn lên, chim mái đẻ trứng cho mọi người.",
+        "Vàng vẫy đuôi chào buổi chiều trong vườn.",
+    ])
+    learning = _learning()
+    learning["facts"][2]["text"] = "Chim mái đẻ trứng."
+    learning["character_name"] = name
+    return story, learning
+
+
+def test_the_introduced_name_counts_and_is_never_stored() -> None:
+    story, learning = _named_block("chú gà")
+
+    stored = _check(story, learning)
+
+    assert "character_name" not in stored
+    assert "Vàng" not in str(stored)
+
+
+@pytest.mark.parametrize(
+    ("second_scene_word", "name"),
+    [
+        ("Vàng", "Vàng"), ("chú gà", ""), ("chú gà", None), ("chú gà", 7),
+        ("chú gà", "Vàng " * 20),
+    ],
+)
+def test_one_scene_with_the_subject_word_or_an_unusable_name_is_refused(
+    second_scene_word: str, name: Any
+) -> None:
+    story, learning = _named_block(second_scene_word, name)
+
+    with pytest.raises(LearningScriptError, match="LEARNING_SUBJECT_NOT_REPEATED"):
+        _check(story, learning)

@@ -312,6 +312,7 @@ def get_drawing_subject_suggestions(
             scope_id=category_id,
             catalog_revision=CATALOG_REVISION,
             candidate_ids=subject_ids,
+            excluded_ids=service.excluded_subject_ids(category_id, tuple(exclude_subjects)),
             request_fingerprint=_rotation_fingerprint(
                 draft_id=draft_id,
                 rotation_kind="SUBJECT",

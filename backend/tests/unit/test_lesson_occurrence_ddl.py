@@ -67,7 +67,7 @@ def _graph() -> dict[str, tuple[str, ...]]:
 
 
 _NON_LIBRARY_BRANCH_ROOTS = frozenset(
-    {"20261119_admin_foundation", "20261122_t6b_0001"}
+    {"20261119_admin_foundation", "20261122_t6b_0001", "20261110_parent_profiles"}
 )
 
 

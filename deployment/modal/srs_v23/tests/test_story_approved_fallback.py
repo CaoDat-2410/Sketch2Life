@@ -32,7 +32,7 @@ _CALLS = {"walker4": "chú", "walker2": "bé", "flyer": "chú", "swimmer": "chú
     ],
 )
 def test_fallback_uses_five_approved_beats_and_keeps_the_family(family, subject, intro, word):
-    from story_writer.fallback import _approved_sections
+    from story_writer.fallback import _ALT, _approved_sections, _marked_sentences
     from story_writer.kinds import FAMILY_ACTIONS
     from story_writer.pipeline import safety_fallback
 
@@ -43,9 +43,13 @@ def test_fallback_uses_five_approved_beats_and_keeps_the_family(family, subject,
     )]
     assert len(templates) == len(story["scenes"]) == 5
     for (template, move), scene, direction in zip(templates, story["scenes"], block["scenes"], strict=True):
-        assert scene["narration"] == template.format(
-            name="Mít", intro=intro, call=_CALLS[family], subject=word, Subject=word.capitalize(),
-        )
+        values = {"name": "Mít", "intro": intro, "call": _CALLS[family], "subject": word, "Subject": word.capitalize()}
+        marked = [(kind, text.format(**values)) for kind, text in _marked_sentences(template)]
+        marked.extend(("optional", match[2].format(**values)) for match in _ALT.finditer(template))
+        spoken = [sentence + "." for sentence in scene["narration"].split(". ")]
+        spoken[-1] = spoken[-1].rstrip(".") + "."
+        assert all(sentence in [text for _, text in marked] for sentence in spoken)
+        assert all(text in spoken for kind, text in marked if kind in {"keep", "resolve"})
         assert 2 <= scene["narration"].count(".") <= 3
         assert direction["stage"]["move"] in FAMILY_ACTIONS[family]
         assert direction["stage"]["move"] in move.split(" / ")
@@ -58,7 +62,7 @@ def test_fallback_uses_five_approved_beats_and_keeps_the_family(family, subject,
         ("bé gái", 3, "Cỏ xanh mềm dưới lối đi."),
         ("bé gái", 5, "Mít đứng yên ngắm hoa."),
         ("chim", 3, "Gió trên cao vẫn lạnh."),
-        ("ô tô", 3, "Lối vòng vẫn còn hẹp."),
+        ("ô tô", 3, "Lối đi vẫn còn hẹp."),
     ],
 )
 def test_fallback_uses_the_approved_no_part_sentence(subject, scene, replacement):
@@ -82,13 +86,25 @@ def test_filled_length_counts_the_actual_three_syllable_name(monkeypatch):
         safety_fallback(_request("chó"))
 
 
-@pytest.mark.parametrize("subject", ["kiến", "tàu hỏa", "thuyền", "máy bay"])
-def test_unsupported_subjects_have_no_approved_fallback(subject):
-    from learning_story import LearningStoryError
+@pytest.mark.parametrize("subject", [
+    "kiến", "con kiến", "sâu", "tàu hỏa", "thuyền", "tàu thủy", "máy bay", "con ong", "con bướm",
+    "chuồn chuồn", "thỏ", "con bò", "rùa", "vẹt", "thiên nga", "tôm", "sứa",
+])
+@pytest.mark.parametrize("features", [[], ["đôi cánh", "đôi chân", "bánh xe"]])
+def test_every_approved_subject_has_a_fallback(subject, features):
     from story_writer.pipeline import safety_fallback
 
-    with pytest.raises(LearningStoryError, match="LEARNING_FALLBACK_UNAVAILABLE"):
-        safety_fallback(_request(subject))
+    story, block = safety_fallback(_request(subject, features))
+    assert len(story["scenes"]) == 5
+    assert len(block["scenes"]) == 5
+
+
+@pytest.mark.parametrize("subject", ["vịt", "gà"])
+def test_unsupported_subjects_use_last_resort(subject):
+    from story_writer.pipeline import safety_fallback
+
+    story, _ = safety_fallback(_request(subject))
+    assert story["scenes"][0]["narration"].startswith(subject.capitalize())
 
 
 @pytest.mark.parametrize(('subject', 'feature', 'part', 'fact'), [
@@ -231,8 +247,8 @@ def test_a_person_is_always_be_never_nguoi():
 
 
 @pytest.mark.parametrize(("family", "label", "call", "intro"), [
-    ("walker4", "bò", "chú", "Chú bò Mít"), ("walker4", "cừu", "chú", "Chú cừu Mít"),
-    ("flyer", "bướm", "chú", "Chú bướm Mít"), ("swimmer", "tôm", "chú", "Chú tôm Mít"),
+    ("walker4", "khỉ", "chú", "Chú khỉ Mít"), ("walker4", "sóc", "chú", "Chú sóc Mít"),
+    ("flyer", "gà", "chú", "Chú gà Mít"), ("swimmer", "mực", "chú", "Chú mực Mít"),
     ("static", "tảng đá", "cây", "Cây Mít"),
 ])
 def test_a_label_outside_the_listed_words_has_no_approved_template(family, label, call, intro):

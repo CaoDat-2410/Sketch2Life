@@ -673,9 +673,56 @@ def _script_prompt(
 def narration_unfinished(text: str) -> bool:
     return any(
         (words := _words(sentence)) and words[-1] in _DANGLING
-        and words[-2:] != ["bên", "dưới"]
+        and words[-2:] not in (["bên", "dưới"], ["nước", "trong"])  # "nước trong" is clear water
         for sentence in re.split(r"[.!…]+", text)
     )
+
+
+def _subject_names(subject: str) -> list[str]:
+    """The words that name the subject in a narration; the backend keeps the same function
+    (``sketch2life.domain.learning_script``)."""
+
+    words = set(_words(subject))
+    spoken = _words(subject)
+    names = [" ".join(word for word in spoken if word not in _CLASSIFIERS) or " ".join(spoken)]
+    if _PERSON_WORDS & words:
+        names.append("bé")
+    if "xe" in words or {"ô", "tô"} <= words or {"car", "bus", "truck"} & words:
+        names.append("xe")
+    own = ("chó", "mèo", "chim", "cá", "hoa", "cây", "nhà", "tàu")
+    names.extend(word for word in own if word in words)
+    return names
+
+
+def _name_is_paired(narrations: Sequence[str], names: Sequence[str], called: str) -> bool:
+    """Does the first mention of the name follow a subject word ("chú chó Na")?"""
+
+    for narration in narrations:
+        for sentence in re.split(r"[.!?…]+", narration):
+            spoken = f" {' '.join(_words(sentence))} "
+            at = spoken.find(f" {called} ")
+            if at >= 0:
+                before = spoken[:at + 1]
+                return any(before.endswith(f" {name} ") for name in names)
+    return False
+
+
+def subject_repeated(narrations: Sequence[str], *, subject: str, character_name: str = "") -> bool:
+    """The subject word in at least two scenes and the character in at least three (owner decision
+    OD-2): once the first mention pairs the subject word with the name, the name alone counts.
+
+    The backend keeps the same rule (``sketch2life.domain.learning_script``)."""
+
+    names = [name for name in _subject_names(subject) if name]
+    called = " ".join(_words(character_name))
+    paired = bool(called) and _name_is_paired(narrations, names, called)
+    by_word = named = 0
+    for narration in narrations:
+        spoken = f" {' '.join(_words(narration))} "
+        word = any(f" {name} " in spoken for name in names)
+        by_word += word
+        named += word or (paired and f" {called} " in spoken)
+    return by_word >= 2 and named >= 3
 
 
 def check_script(
@@ -691,11 +738,7 @@ def check_script(
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or len(scenes) != len(assigned) or not str(script.get("title") or "").strip():
         return "LEARNING_SCENE_COUNT"
-    words = _words(subject)
-    called = " ".join(_words(character_name))
-    core = " ".join(word for word in words if word not in _CLASSIFIERS) or " ".join(words)
-    person = bool(_PERSON_WORDS & set(words))
-    named = 0
+    person = bool(_PERSON_WORDS & set(_words(subject)))
     for scene, told in zip(scenes, assigned, strict=True):
         if not isinstance(scene, dict) or any(
             not isinstance(scene.get(key), str) or not scene[key].strip()
@@ -720,13 +763,14 @@ def check_script(
             return "LEARNING_NARRATION_UNFINISHED"
         if not person and _normal(narration).startswith(_CHILD_OPENINGS):
             return "LEARNING_CHILD_AS_PROTAGONIST"
-        spoken = f" {' '.join(_words(narration))} "
-        named += f" {core} " in spoken or (bool(called) and f" {called} " in spoken)
         for key in ("action_en", "setting_en"):
             value = scene[key]
             if any(ch.isalpha() and not ch.isascii() for ch in value) or _PEOPLE_EN.search(value):
                 return "LEARNING_PROMPT_NOT_ALLOWED"
-    return None if named >= 3 else "LEARNING_SUBJECT_NOT_REPEATED"
+    repeated = subject_repeated(
+        [scene["narration"] for scene in scenes], subject=subject, character_name=character_name,
+    )
+    return None if repeated else "LEARNING_SUBJECT_NOT_REPEATED"
 
 
 def _unlisted_claims(
@@ -761,7 +805,9 @@ MIN_SCENE_SECONDS = 5
 MIN_VIDEO_SECONDS = 30
 
 
-def scene_seconds_for(narrations: Sequence[str], nominal: int, *, fit_voice: bool) -> list[int]:
+def scene_seconds_for(
+    narrations: Sequence[str], nominal: int, *, fit_voice: bool, voice_tempo: float = 1.0,
+) -> list[int]:
     """Whole seconds of every scene. The five-scene video of seven seconds a scene (``fit_voice``) takes each
     length from its narration, between MIN_SCENE_SECONDS and ``nominal``, and reaches MIN_VIDEO_SECONDS; any
     other request keeps ``nominal`` for every scene."""
@@ -770,7 +816,8 @@ def scene_seconds_for(narrations: Sequence[str], nominal: int, *, fit_voice: boo
         return [nominal] * len(narrations)
     letters = [sum(ch.isalnum() for ch in " ".join(text.split())) for text in narrations]
     seconds = [
-        min(nominal, max(MIN_SCENE_SECONDS, math.ceil((count / SPEECH_LETTERS_PER_SECOND * 1000 + VOICE_MARGIN_MS) / 1000)))
+        min(nominal, max(MIN_SCENE_SECONDS, math.ceil(
+            (count / (SPEECH_LETTERS_PER_SECOND * voice_tempo) * 1000 + VOICE_MARGIN_MS) / 1000)))
         for count in letters
     ]
     order = sorted(range(len(seconds)), key=lambda index: (-letters[index], index))
@@ -789,14 +836,23 @@ def assemble(
     source: str,
     seconds: int,
     features: Sequence[str],
+    voice_tempo: float = 1.0,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The story in the stored v1 shape (what is shown is what is spoken) and its learning block."""
 
     anchors = [feature.strip()[:70] for feature in features if feature.strip()][:3]
     narrations = [" ".join(scene["narration"].split()) for scene in script["scenes"]]
+    from story_writer.planned_length import over_band_scenes
+
+    # Refused when the video would plan past its band target.
+    if over_band_scenes(narrations, seconds, voice_tempo):
+        raise LearningStoryError("LEARNING_PLAN_OVER_BAND_LIMIT")
     lengths = [
         length * 1000
-        for length in scene_seconds_for(narrations, seconds, fit_voice=len(narrations) == 5 and seconds == 7)
+        for length in scene_seconds_for(
+            narrations, seconds, fit_voice=len(narrations) == 5 and seconds == 7,
+            voice_tempo=voice_tempo,
+        )
     ]
     starts = [sum(lengths[:position]) for position in range(len(lengths))]
     story = {
@@ -822,6 +878,8 @@ def assemble(
     block = {
         "fact_source": source,
         "facts": facts,
+        # Missing means the voice as synthesized (1.0); the backend renders with this value.
+        **({"voice_tempo": voice_tempo} if voice_tempo != 1.0 else {}),
         "scenes": [
             {
                 "scene_index": index,

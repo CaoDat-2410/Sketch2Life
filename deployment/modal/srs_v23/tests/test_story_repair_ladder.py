@@ -20,7 +20,7 @@ from story_writer.draft_adapter import repair_sentences
 from story_writer.fallback import approved_scene_rows
 from story_writer.pipeline import generate, generate_reviewed_story
 from story_writer.plan import STORY_KEYS, _make_plot_plan
-from story_writer.scene_sheet import mixed_findings
+from story_writer.scene_sheet import default_sheet, mixed_findings
 from test_story_review_adapter import _data
 
 UNLISTED = "Mít lội theo lối nhỏ."
@@ -130,6 +130,55 @@ def test_one_bad_scene_is_written_again_alone(caplog):
     assert _report(caplog)["fallback_used"] == 0
 
 
+def _list_requests(model):
+    return [json.loads(prompt.rsplit("\nSTORY: ", 1)[1])
+            for kind, prompt in zip(model.asked, model.prompts, strict=True) if kind == "list"]
+
+
+def test_a_rewrite_lists_only_the_changed_sentence(caplog):
+    lines = _lines()
+    good = list(lines[2])
+    lines[2][0] = UNLISTED
+    model = Writer(lines, rewrites={3: good})
+
+    story, block = _run(model, caplog)
+
+    assert _list_requests(model)[-1] == [{"scene": 3, "sentences": [good[0]]}]
+    assert block["script_source"] == "MODEL"
+    _passes_the_backend(story, block)
+
+
+def test_terminal_default_sheet_lists_only_rows_that_can_be_used(caplog):
+    lines = _lines()
+    lines[2][0] = UNLISTED
+    model = Writer(lines, sheet=default_sheet(_plan()).rows, defaults=lines)
+
+    story, block = _run(model, caplog)
+
+    assert [entry["scene"] for entry in _list_requests(model)[-1]] == [1, 2, 4, 5]
+    assert block["scene_sources"][2] == "TEMPLATE"
+    assert model.asked[-1] == "safety"
+    _passes_the_backend(story, block)
+
+
+def test_a_static_solid_obstacle_is_repaired_before_writing():
+    data = _data(confirmed_subject="ngôi nhà", visible_features=[],
+                 adult_confirmed_idea="Ngôi nhà tên là Mít.")
+    plan = _make_plot_plan(data, (), name_syllables=3)
+    rows = approved_scene_rows(plan)
+    lines = [[rows[n][key] for key in STORY_KEYS if rows[n][key]] for n in plan.numbers]
+    sheet = default_sheet(plan).rows
+    sheet[1] = {**sheet[1], "props": [*sheet[1]["props"], "dry_branch"]}
+    model = Writer(lines, sheet=sheet, defaults=lines)
+
+    _, block = generate_reviewed_story(data, (), model)
+
+    assert model.asked.count("write") == 1
+    assert len([kind for kind in model.asked if kind.startswith("rewrite")]) == 0
+    assert block["script_source"] == "MODEL"
+    assert model.asked[-1] == "safety"
+
+
 def test_a_scene_that_keeps_failing_takes_its_template_row_alone(caplog):
     lines = _lines()
     lines[2] = [UNLISTED, *lines[2][1:]]
@@ -235,15 +284,23 @@ def test_the_subject_rule_holds_over_the_assembled_story():
 @pytest.mark.parametrize(("kind", "code"), [("OTHER", "UNLISTED_THING"), ("ball", "OBJECT_NOT_IN_SCENE")])
 def test_a_listed_thing_that_is_not_on_screen_fails_its_scene_only(kind, code, caplog):
     lines = _lines()
-    model = Writer(lines, things=[[{"scene": 2, "sentence": 2, "as": kind}]], rewrites={2: lines[1][:2]})
+    model = Writer(lines, things=[[{"scene": 2, "sentence": 2, "as": kind}]], rewrites={2: lines[1][::2]})
     _, block = _run(model, caplog)
 
     assert "rewrite [2]" in model.asked
     assert _report(caplog)["faults"] == {code: 1}
     assert block["script_source"] == "MODEL"
-    # The second list reads the rewritten scene alone.
-    listed = model.prompts[len(model.asked) - 1 - model.asked[::-1].index("list")]
-    assert '"scene": 1' not in listed.split("STORY: ")[1]
+    assert model.asked.count("list") == 1
+
+
+def test_removing_a_different_sentence_does_not_clear_a_cached_finding(caplog):
+    lines = _lines()
+    model = Writer(lines, things=[[{"scene": 2, "sentence": 2, "as": "OTHER"}]], rewrites={2: lines[1][1:]})
+
+    _, block = _run(model, caplog)
+
+    assert model.asked.count("list") == 1
+    assert block["scene_sources"][1] == "TEMPLATE"
 
 
 def test_the_same_sentences_keep_the_things_listed_for_them(caplog):

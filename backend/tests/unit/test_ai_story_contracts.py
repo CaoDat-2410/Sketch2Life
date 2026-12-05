@@ -151,3 +151,35 @@ def test_story_contract_still_rejects_bare_dangling_endings(sentence: str) -> No
 
     with pytest.raises(ValidationError, match="STORY_TEXT_INCOMPLETE"):
         StoryRevisionDraftV1.model_validate(payload)
+
+
+@pytest.mark.parametrize("action", ["Rùa bò chậm và", "Rùa bò chậm và."])
+def test_story_contract_rejects_dangling_action_with_or_without_punctuation(action: str) -> None:
+    payload = _story()
+    payload["scenes"][0]["action"] = action
+
+    with pytest.raises(ValidationError, match="STORY_TEXT_INCOMPLETE"):
+        StoryRevisionDraftV1.model_validate(payload)
+
+
+@pytest.mark.parametrize("field", ["opening", "middle", "ending", "narration"])
+def test_story_contract_requires_terminal_punctuation_for_prose(field: str) -> None:
+    payload = _story()
+    if field == "narration":
+        payload["scenes"][0][field] = "Rùa bò chậm"
+    else:
+        payload["story"][field] = "Rùa bò chậm"
+
+    with pytest.raises(ValidationError, match="STORY_TEXT_INCOMPLETE"):
+        StoryRevisionDraftV1.model_validate(payload)
+
+
+def test_story_contract_accepts_bare_action_and_decimal() -> None:
+    payload = _story()
+    payload["scenes"][0]["action"] = "Rùa bò chậm"
+    payload["story"]["middle"] = "Kết quả đo được là 2.5."
+
+    validated = StoryRevisionDraftV1.model_validate(payload)
+
+    assert validated.scenes[0].action == payload["scenes"][0]["action"]
+    assert validated.story["middle"] == payload["story"]["middle"]

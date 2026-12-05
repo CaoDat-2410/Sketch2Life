@@ -84,6 +84,7 @@ def test_the_revision_is_the_only_child_of_the_story_head() -> None:
     assert {rev for rev, downs in graph.items() if "20261123_rv_0001" in downs} == {
         "20261113_svg_catalog_review",
         "20261121_bpr_0001",
+        "20261125_vp_0001",
     }
     assert {rev for rev, downs in graph.items() if "20261121_bpr_0001" in downs} == {
         "20261121_psn_0002"
@@ -105,7 +106,9 @@ def test_the_revision_is_the_only_child_of_the_story_head() -> None:
     assert {rev for rev, downs in graph.items() if "20261122_t6c_0001" in downs} == {
         "20261126_as_0003"
     }
-    assert not {rev for rev, downs in graph.items() if "20261126_as_0003" in downs}
+    assert {rev for rev, downs in graph.items() if "20261126_as_0003" in downs} == {
+        "20261127_mg_0001"
+    }
     assert graph["20261120_b2_0001"] == (_PARENT,)
 
 
@@ -195,10 +198,12 @@ def test_every_run_state_is_classified_as_holding_the_lock_or_not() -> None:
     """A state added by a later task must be classified in the trigger and the CHECK together."""
 
     states = set(re.findall(r"'([A-Z_]+)'", _state_check()))
-    assert len(states) == 18
+    assert len(states) == 20
     keeps = states - set(LOCK_FREE_STATES)
     assert {"SAFETY_BLOCKED", "VIDEO_READY", "SCRIPT_REVIEW", "INPUT_PROCESSING"} <= keeps
-    assert len(keeps) == 13
+    # work in flight, or with an unknown outcome, keeps the lock
+    assert {"SCRIPT_GENERATING", "SCRIPT_GENERATION_UNKNOWN"} <= keeps
+    assert len(keeps) == 15
 
 
 # ----------------------------------------------------------------------------- the trigger text

@@ -98,10 +98,11 @@ def test_worker_contract_and_prompt_keep_three_realistic_bounded_drafts():
             "candidate_activities": [],
         }
     )
-    assert "đời sống thường ngày" in prompt
-    assert "đúng 3 bước" in prompt
-    assert "tối đa 150 ký tự" in prompt
-    assert "Không gợi ý ra đường" in prompt
+    assert activity_schema["steps"]["minItems"] == activity_schema["steps"]["maxItems"] == 3
+    assert "specific everyday location" in " ".join(prompt.split())
+    assert "three actions children can do independently" in prompt
+    assert "150 each for preparation_text, observation_notes and safety_notes" in prompt
+    assert "Avoid roads, bodies of water, climbing" in prompt
 
 
 def test_worker_parser_and_backend_contract_accept_complete_detail_over_300_chars():
@@ -252,9 +253,9 @@ def test_backend_contract_accepts_one_to_five_fallback_drafts_and_rejects_six_or
 
     for count in (1, 2, 3, 4, 5):
         ParentActivitySuggestionWorkerResponseV2.model_validate(
-            {**payload, "fallback_activities": (drafts + drafts)[:count]}
+            {**payload, "fallback_activities": (drafts * 6)[:count]}
         )
-    for bad in ([], drafts + drafts):
+    for bad in ([], (drafts * 6)[:6]):
         with pytest.raises(ValidationError):
             ParentActivitySuggestionWorkerResponseV2.model_validate(
                 {**payload, "fallback_activities": bad}

@@ -677,11 +677,11 @@ def test_firebase_token_rejection_logs_typed_diagnostics_without_provider_messag
         with pytest.raises(IdentityVerificationUnavailable):
             asyncio.run(verifier.verify("synthetic-token"))
 
-    assert "firebase_id_token_verification_rejected" in caplog.text
-    assert "InvalidIdTokenError" in caplog.text
+    assert "firebase_token_verification_failed" in caplog.text
+    assert "error_type=InvalidIdTokenError error_code=INVALID_ARGUMENT " in caplog.text
     assert "synthetic private provider detail" not in caplog.text
     assert "synthetic-token" not in caplog.text
-    assert "token_structure_valid=False" in caplog.text
+    assert "token_payload_decodable=False" in caplog.text
     assert "token_audience_matches_project=False" in caplog.text
 
 
@@ -701,7 +701,7 @@ def test_safe_token_claim_diagnostics_compare_only_boolean_flags() -> None:
     )
 
     assert diagnostics == {
-        "token_structure_valid": True,
+        "token_payload_decodable": True,
         "token_audience_matches_project": True,
         "token_issuer_matches_project": True,
         "token_subject_present": True,

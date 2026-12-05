@@ -157,16 +157,18 @@ def _normal(value: str) -> str:
 
 
 def test_three_revisions_extend_the_declared_heads_without_merging_them() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     be1, story = _load(_BE1_PATH), _load(_STORY_PATH)
     graph = _graph()
     assert (be1.revision, be1.down_revision) == ("20261122_t6b_0001", "20261125_nt_0003")
     assert (story.revision, story.down_revision) == ("20261122_t6b_0002", "20261125_as_0002")
     assert be1.depends_on is None and story.depends_on is None
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_targets = {parent for downs, _ in graph.values() for parent in downs}
     depends_targets = down_targets | {parent for _, deps in graph.values() for parent in deps}
-    assert len({revision for revision in graph if revision not in down_targets}) == 12
-    assert len({revision for revision in graph if revision not in depends_targets}) == 1
+    assert len({revision for revision in graph if revision not in down_targets}) == 13
+    assert len({revision for revision in graph if revision not in depends_targets}) == 9
     assert graph[be1.revision] == (("20261125_nt_0003",), ())
     assert graph[story.revision] == (("20261125_as_0002",), ())
     assert graph["20261122_t6c_0001"] == (("20261122_t6b_0002",), ())

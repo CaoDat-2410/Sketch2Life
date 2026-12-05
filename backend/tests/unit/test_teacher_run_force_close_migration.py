@@ -53,6 +53,8 @@ def _graph() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
 
 
 def test_force_close_migration_is_one_child_of_t6b_and_preserves_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     module = _load(_MIGRATION)
     t6b = _load(_T6B)
     assert (module.revision, module.down_revision) == (
@@ -65,11 +67,11 @@ def test_force_close_migration_is_one_child_of_t6b_and_preserves_heads() -> None
     assert len(module.RECEIPT_OPERATIONS_AFTER) == 17
 
     graph = _graph()
-    assert len(graph) == 83
+    assert len(graph) == 89
     down_targets = {parent for downs, _ in graph.values() for parent in downs}
     depends_targets = down_targets | {parent for _, deps in graph.values() for parent in deps}
-    assert len({revision for revision in graph if revision not in down_targets}) == 12
-    assert len({revision for revision in graph if revision not in depends_targets}) == 1
+    assert len({revision for revision in graph if revision not in down_targets}) == 13
+    assert len({revision for revision in graph if revision not in depends_targets}) == 9
     assert {rev for rev, (downs, _) in graph.items() if "20261122_t6b_0002" in downs} == {
         "20261122_t6c_0001"
     }

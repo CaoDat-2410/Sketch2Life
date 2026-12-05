@@ -14,6 +14,8 @@ from sketch2life.application.services.story_output import (
     StoryOutputInvalid,
     complete_generated_story,
 )
+from sketch2life.application.services.story_output_receipts import decide_displayed
+from sketch2life.application.services.video_manifest_builder import story_text_digest
 from sketch2life.application.story_staging import pack_story_content, unpack_sections
 from sketch2life.domain.knowledge_card import approve_card, parse_card
 from sketch2life.infrastructure.ai.modal_function_client import ModalStoryFunctionClient
@@ -230,3 +232,58 @@ def test_the_stored_content_keeps_the_learning_script_out_of_the_visible_section
     assert packed["learning"]["fact_source"] == "AI_DRAFT"
     assert set(unpack_sections(packed)) == {"opening", "middle", "ending"}
     assert "learning" not in pack_story_content({"opening": "a", "middle": "b", "ending": "c"}, None, None)
+
+
+# ------------------------------------------------------------------- stage S5: the source pair
+PAIR = {"script_source": "TEMPLATE", "scene_sources": ["TEMPLATE"] * 5}
+BROKEN = {"script_source": "MODEL", "scene_sources": ["TEMPLATE"] * 5}
+
+
+def _completed(pair: dict[str, Any]) -> dict[str, Any]:
+    raw = _draft()
+    raw["_learning"] = {**_learning(), **pair}
+    repository = _complete(raw, _learning_reservation())
+    assert [name for name, _ in repository.calls] == ["complete"]  # the story never fails
+    return repository.calls[0][1]
+
+
+def test_the_story_client_passes_the_source_pair_on_untouched() -> None:
+    context = _story_context()
+    context["worker_input"]["learning"] = _build()
+    answered = {"fact_source": "AI_DRAFT", **PAIR}
+    function = _Function(extra_output={"learning": answered, "staging": None})
+
+    result, _call_id = ModalStoryFunctionClient(volume=_Volume(), function=function).generate(
+        context
+    )
+
+    assert result["_learning"] == answered
+
+
+@pytest.mark.parametrize("pair", [{}, PAIR, BROKEN], ids=["absent", "valid", "broken"])
+def test_the_pair_changes_neither_the_revision_hash_nor_the_g2_digest(pair: dict[str, Any]) -> None:
+    stored, without = _completed(pair), _completed({})
+
+    assert ("script_source" in stored["learning"]) is (pair is PAIR)
+    assert ("scene_sources" in stored["learning"]) is (pair is PAIR)
+    assert stored["story_sha256"] == without["story_sha256"]
+    assert decide_displayed(stored["story"], stored["learning"]) == decide_displayed(
+        without["story"], without["learning"]
+    )
+    # Read back from the stored content, as a later confirmation sees it.
+    content = pack_story_content(
+        stored["story"]["story"], None, "STAGING_NOT_USED", stored["learning"]
+    )
+    read = {**stored["story"], "story": unpack_sections(content)}
+    assert story_text_digest(
+        {"title": read["title"], **read["story"]},
+        content["learning"],
+        [s["narration"] for s in read["scenes"]],
+    ) == story_text_digest(
+        {"title": read["title"], **read["story"]},
+        without["learning"],
+        [s["narration"] for s in read["scenes"]],
+    )
+    assert decide_displayed(read, content["learning"]) == decide_displayed(
+        without["story"], without["learning"]
+    )

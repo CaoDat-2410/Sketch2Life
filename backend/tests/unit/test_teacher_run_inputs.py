@@ -197,7 +197,8 @@ def test_parent_and_teacher_rewrite_literals_use_the_same_v3_key_set() -> None:
     assert len(literals) == 2
     for literal in literals:
         keys = {key.value for key in literal.keys if isinstance(key, ast.Constant)}
-        assert keys == V3_WORKER_KEYS
+        # The adult's optional rewrite hint travels beside the server instruction (FR-AI-12, BR-36).
+        assert keys == V3_WORKER_KEYS | {"adult_rewrite_hint"}
     assert '"role": "TEACHER"' in source and '"role": "PARENT"' in source
     assert "pinned_story_activity(" in source
     assert 'occurrence_id=str(run["occurrence_ref"])' in source
@@ -314,7 +315,8 @@ def test_the_attempts_of_a_slot_are_counted_by_the_owner_or_by_the_run_kind() ->
     assert "actor_scope_ref" not in where and "ignored-digest" not in teacher_sql
     for sql in (parent_sql, teacher_sql):
         assert "operation = 'GENERATE_STORY_REVISION'" in sql
-        assert f"idempotency_scope_ref = '{RUN_ID}'" in sql and "response_status = 202" in sql
+        assert f"idempotency_scope_ref = '{RUN_ID}'" in sql
+        assert "response_status IN (202, 502, 504)" in sql
 
 
 # ------------------------------------------------------------------------ the audit writer (D13)

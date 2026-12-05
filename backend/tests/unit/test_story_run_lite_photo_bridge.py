@@ -16,8 +16,6 @@ from sketch2life.infrastructure.ai import modal_function_client as client_module
 from sketch2life.infrastructure.ai.modal_function_client import (
     MODEL_ID,
     MODEL_REVISION,
-    QWEN35_MODEL_ID,
-    QWEN35_MODEL_REVISION,
     ModalDrawingFunctionClient,
     ModalFunctionDispatchRejected,
     ModalFunctionExecutionFailed,
@@ -25,7 +23,6 @@ from sketch2life.infrastructure.ai.modal_function_client import (
     ModalFunctionResult,
     prepare_drawing_input,
 )
-from sketch2life.infrastructure.config.settings import Settings
 from sketch2life.infrastructure.story_run_lite import photo_bridge as photo_bridge_module
 from sketch2life.infrastructure.story_run_lite.composition import (
     UnavailableLoopbackVision,
@@ -336,6 +333,14 @@ def _tiny_png() -> bytes:
     return output.getvalue()
 
 
+def _worker_error(message: str) -> RuntimeError:
+    """A worker exception as Modal raises it in the caller: with its remote traceback metadata."""
+
+    error = RuntimeError(message)
+    error.__line_cache__ = {}  # type: ignore[attr-defined]
+    return error
+
+
 def _prepared_input():
     source = _tiny_png()
     return source, prepare_drawing_input(
@@ -399,7 +404,7 @@ def test_modal_function_client_stages_once_invokes_once_and_cleans_attempt_prefi
         "generation_id": prepared.payload["generation_id"],
         "attempt_id": prepared.payload["attempt_id"],
         "input_sha256": prepared.drawing_sha256,
-        "model": {"id": QWEN35_MODEL_ID, "revision": QWEN35_MODEL_REVISION},
+        "model": {"id": MODEL_ID, "revision": MODEL_REVISION},
         "result": {
             "candidate_subject": "con bướm",
             "visible_features": ["hai cặp cánh", "thân dài"],
@@ -416,14 +421,14 @@ def test_modal_function_client_stages_once_invokes_once_and_cleans_attempt_prefi
     result = ModalDrawingFunctionClient(
         volume=volume,
         function=function,
-        settings=Settings(_env_file=None),
     ).invoke(prepared)
 
     function.spawn.assert_called_once_with(prepared.payload)
     handle.get.assert_called_once()
-    assert len(writes) == 2
-    assert writes[0] == (f"/{prepared.attempt_prefix}input/drawing.png", prepared.drawing_png)
-    assert writes[1] == (f"/{prepared.attempt_prefix}input/manifest.json", prepared.manifest)
+    assert len(writes) == 3
+    assert writes[0] == (f"/{prepared.attempt_prefix}input/source.modal_function_client", b"")
+    assert writes[1] == (f"/{prepared.attempt_prefix}input/drawing.png", prepared.drawing_png)
+    assert writes[2] == (f"/{prepared.attempt_prefix}input/manifest.json", prepared.manifest)
     assert volume.removed == (f"{prepared.attempt_prefix}input", True)
     assert result.call_id == "fc-synthetic-test"
     assert (
@@ -461,7 +466,6 @@ def test_modal_function_timeout_keeps_scratch_input_for_pending_worker():
             volume=volume,
             function=function,
             timeout_seconds=0.1,
-            settings=Settings(_env_file=None),
         ).invoke(prepared)
 
     assert error.value.call_id == "fc-synthetic-pending"
@@ -747,7 +751,7 @@ def test_modal_drawing_terminal_worker_truncation_is_classified_and_cleaned(caps
 
     handle = Mock()
     handle.object_id = "fc-drawing-terminal"
-    handle.get.side_effect = RuntimeError("provider text that must not be logged")
+    handle.get.side_effect = _worker_error("provider text that must not be logged")
     handle.logs = Logs()
     function = Mock()
     function.spawn.return_value = handle
@@ -819,7 +823,7 @@ def test_modal_drawing_waits_for_delayed_terminal_log_without_redispatch(
 
         def get(self, *, timeout):
             assert timeout > 0
-            raise RuntimeError("provider details must not be surfaced")
+            raise _worker_error("provider details must not be surfaced")
 
     class Function:
         spawn_calls = 0
@@ -891,6 +895,10 @@ def test_modal_function_bridge_persists_only_correlated_adult_review_output(
             "visible_features": ["hai cặp cánh"],
             "decision": "NEEDS_ADULT_CONFIRMATION",
             "adult_confirmation_required": True,
+            # G1 input check fields: required in the answer, never persisted.
+            "is_drawing": True,
+            "has_text": False,
+            "text": "",
         },
     }
     output_sha256 = hashlib.sha256(canonical_json(output).encode("utf-8")).hexdigest()
@@ -971,6 +979,7 @@ def test_modal_function_bridge_persists_only_correlated_adult_review_output(
     assert persisted.subject_label == "con bướm"
     assert persisted.confidence == 0.0
     assert persisted.result_snapshot["result"]["adult_confirmation_required"] is True
+    assert not {"is_drawing", "has_text", "text"} & set(persisted.result_snapshot["result"])
     client.invoke.assert_called_once()
 
 

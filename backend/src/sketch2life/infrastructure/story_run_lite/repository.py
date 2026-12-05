@@ -26,6 +26,7 @@ from sketch2life.application.ports.story_run_lite import (
     StoryRevisionReservation,
     UploadReservation,
 )
+from sketch2life.domain.learning_script import without_source_pair
 from sketch2life.domain.story_run_lite import (
     MAX_PART_BYTES,
     MAX_PARTS,
@@ -3272,7 +3273,7 @@ def _story_revision_body(connection: Connection, story_revision_id: str) -> dict
                 "language": str(revision["language"]),
                 "title": str(revision["title"]),
                 "duration_ms": int(revision["duration_ms"]),
-                "story": revision["story_content"],
+                "story": without_source_pair(revision["story_content"]),
                 "scenes": [
                     {
                         "scene_index": int(scene["scene_index"]),

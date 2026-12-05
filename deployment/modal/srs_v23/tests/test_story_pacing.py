@@ -161,6 +161,45 @@ def test_silence_lengthens_scene_one_then_scene_three_until_under_the_threshold(
     assert planned_silence_share(lines(fallback.approved_rows(plan))) > 0.35
 
 
+def test_walker_template_part_candidate_does_not_require_unrelated_puddle():
+    from story_writer.final_narration import _walker_sentences
+
+    plan = make_plan("chó", [])
+    plan.name = "Na"
+    rows = fallback.approved_rows(plan)
+    rows[3] = {**rows[3], "props": [], "stage": {**rows[3]["stage"], "move": "cross"}}
+    assert "Na đặt chân thật nhẹ." in _walker_sentences(plan, 3, rows)
+    assert "Na đi bộ chậm rãi và thật cẩn thận." in _walker_sentences(plan, 3, rows)
+
+
+def test_walker_flower_candidate_does_not_require_meadow():
+    from story_writer.final_narration import _walker_sentences
+    from story_writer.lexicon import PLACE_DESCRIPTIONS
+
+    plan = make_plan("chó", [])
+    plan.name = "Na"
+    rows = fallback.approved_rows(plan)
+    rows[4] = {**rows[4], "background_en": PLACE_DESCRIPTIONS["garden"]}
+    candidates = _walker_sentences(plan, 4, rows)
+    assert "Bông hoa đợi Na ở phía trước." in candidates
+    assert all("bãi cỏ" not in line for line in candidates)
+
+
+def test_ball_sentence_requires_ball_and_meadow():
+    from story_writer.final_narration import _walker_sentences, _with_lines
+
+    plan = make_plan("chó", [])
+    plan.name = "Na"
+    rows = fallback.approved_rows(plan)
+    sentence = "Quả bóng đỏ ở trên bãi cỏ."
+    assert sentence not in _walker_sentences(plan, 4, rows)
+    rows[4] = {**rows[4], "props": [{"name_en": "ball"}]}
+    # A ball whose colour the scene never states gets no coloured sentence.
+    assert sentence not in _walker_sentences(plan, 4, rows)
+    rows[4] = _with_lines(rows[4], ["Quả bóng đỏ nằm đó."])
+    assert sentence in _walker_sentences(plan, 4, rows)
+
+
 def test_a_long_variant_over_the_band_limit_is_not_used(monkeypatch):
     monkeypatch.setattr(fallback, "story_voice_tempo", lambda *_: 1.0)
     plan = make_plan("chó", [])

@@ -3944,3 +3944,92 @@ full run table `evidence/K05_DEPLOY_REQUEST_TABLE_20261204.md` (SHA-256 `67680fe
 - The Teacher web mark check (K20) and the Parent phone check (K19) move to after groups 2 and 3.
 - Scope stays the demo exception of K05: synthetic accounts and synthetic content only.
 - **Not approved by this answer:** push, GPU spend beyond the standing cap, any change to a safety gate.
+
+## Group 2 easy jobs E1 to E3 and the web case W7 (2026-12-04)
+
+- **Approver:** Project owner, direct chat on 2026-12-04, after receiving the split of the remaining group 2 work.
+- **Recorded date:** 2026-12-04, Asia/Saigon.
+- **E1 to E3:** APPROVED to implement with Codex as listed in `plan/STORY_GROUP2_REMAINING_SPLIT_20261204.md` (SHA-256 `6670E63C56CDE8B854F213F941A7B6674DDF199025982C69FD4B6E713F845732`). Local only, no Modal use.
+- **W7:** APPROVED to finish the playback case of the safety filter web test in the web screen. No ready video that can still be marked is open to the Teacher web, so one new video is generated on the local stack for it, within the standing cap of 14 USD and the ask point of 11 USD.
+- **Not approved:** jobs M1 to M4, H1, H2, C1, push, deploy.
+
+## Fix of falsely rejected story sentences (2026-12-04)
+
+The owner approved, on 2026-12-04, a code fix for the seven valid sentences that the story schema rejects
+(`artifacts/COMPLETENESS_TESTS_COVERAGE_NOTE_20261204.md`), with truncated sentences still rejected. Codex, local only,
+no Modal. Not approved: changing or retiring the other two red tests, worker deployment, push.
+
+## Group 2 medium jobs M1 to M4 (2026-12-04)
+
+The owner approved, on 2026-12-04, M1 to M4 of `plan/STORY_GROUP2_REMAINING_SPLIT_20261204.md` with Codex
+`gpt-6.2-sol` at medium effort, one after another (order M1, M3, M2, M4), after E1 to E3. This replaces the model
+proposed in that plan for these four jobs. Local only. Not approved: any live check or Modal spend (ask first),
+switching keep-warm on, deployment, push, safety rule changes, H1, H2, C1.
+
+## Modal spend cap raised (2026-12-04)
+
+- **Approver:** Project owner, direct chat on 2026-12-04.
+- **Decision:** one total Modal cap of 23 USD on workspace `anhkhoa14155`, environment dev, with the ask point at
+  20 USD of reported month spend. This replaces the 14 USD cap and the 11 USD ask point.
+- **Basis:** reported month spend 10.09 USD at the last reading; the owner reports 19.91 USD of credit left.
+- **Not approved by this entry:** the S6 live run (C1), H1, H2, any deployment, switching keep-warm on, push.
+
+## S6 compact run approved, keep-warm deferred (2026-12-04)
+
+- Approved: the compact S6 live story run, estimated about 2.1 USD, only after the story-writing latency cut. The actual spend is reported afterwards.
+- Keep-warm: decision deferred. It is not switched on.
+- Spend ceiling is unchanged: 23 USD cap, ask at 20 USD, including demo-day reruns.
+- Not approved by this entry: worker deployment, H1, H2, keep-warm on, push.
+
+## Story fixes after S6: walker4 silence and unlisted things (2026-12-04)
+
+- Approved: fix, locally and offline, the walker4 planned-silence failures and the unlisted-thing mentions found by the S6 compact run.
+- Evidence: `../evidence/STORY_S6_LIVE_RUN_20261204.md`.
+- Safety rules, checkers, the 35 percent silence limit and the gated family set stay unchanged.
+- Not approved: Modal spend or a live re-measurement, worker deployment, keep-warm on, H1, push.
+
+## Static subject and wording fixes after S6 grading (2026-12-04)
+
+The owner approved an offline local fix, run by Codex `gpt-6.1-terra` at medium effort:
+
+- a subject that cannot travel gets only the accepted rain and cloud obstacle in its scene sheet;
+- a cloud sentence rejected as subject travel is replaced by already approved wording;
+- wording faults from the accepted grades that come from templates, slot filling, repair code or the writer prompt.
+
+Safety rules, the 35% silence limit and the 38 second limit are unchanged. Not approved: Modal spend or a live re-measure, deployment, keep-warm, H1, push.
+
+## Open wording repairs after S6 grading (2026-12-04)
+
+The owner approved Codex `gpt-6.2-sol` at medium effort to finish the open offline repairs: rejected cloud sentences of static subjects, name collisions, repeated sentences, vehicle, flower and plane wording, and adult phrases. Safety rules, the 35% silence limit and the 38 second limit are unchanged. Not approved: Modal spend or a live re-measure, deployment, keep-warm, H1, push.
+
+## S6 live re-measure after the fixes (2026-12-04)
+
+- Approved: one more S6 live run of the 60 synthetic cases on the owner development workspace through the ephemeral scratch app, estimated about 1.1 USD, on commit `a26f36be`. The actual spend is reported afterwards.
+- Spend ceiling is unchanged: 23 USD cap, ask at 20 USD.
+- Not approved by this entry: worker deployment, keep-warm on, H1, H2, push.
+
+## Walker4 silence fix after the S6 re-measure (2026-12-04)
+
+The owner approved an offline local fix of the walker4 planned-silence failures of the second S6 run, by Codex `gpt-6.1-terra` at medium effort. The 35% limit, the gated family set and all safety checks are unchanged. Not approved: Modal spend or a live re-measure, deployment, H1, H2, push.
+
+## H1 shorter cold start of the shared engine, offline stage (2026-12-04)
+
+The owner approved starting H1 with Codex `gpt-6.1-terra` at medium effort, offline only: analysis of the start-up phases and a local code change with tests. H2 is not run, because the second S6 run leaves no open H2 gate that needs it (the walker4 silence gate is checked offline only). Not approved: Modal spend, a live cold-load measurement, deployment, push.
+
+## E3 completeness tests and group 2 commit (2026-12-04)
+
+The owner approved rewriting the two red sentence-completeness tests to match the stricter schema check, with one added test that rejected story text is not logged (no production code change). After H1 and a re-check of group 2, the owner approved folding the local group 2 commits into the group 2 commit made earlier. Local history only; not approved: push, deployment, Modal spend.
+
+## Two-scenario live story preview (2026-12-05)
+
+The owner approved one live run of two synthetic story scenarios (SCRIPT-EVAL-01 and SCRIPT-EVAL-20) on the test workspace `anhkhoa14155`, environment `dev`, with the current writer code and a cap of 0.5 USD, to read the generated stories before moving on to video work. The 23 USD cap and the 20 USD ask point are unchanged. Not approved: deployment, keep-warm, further runs, push.
+
+## Sought family member of the adult idea (2026-12-05)
+
+After the two-scenario preview the owner approved an offline local fix, by Codex `gpt-6.1-terra` at medium effort, so that a family member whom the adult-confirmed idea says the character seeks is kept in the narration. The person is not drawn, so the text may speak of them only as sought or missed, never as present or found. All safety checks are unchanged. Not approved: Modal spend or a live re-measure, deployment, push.
+
+## Scene transition: walk to the frame edge (2026-12-05)
+
+The owner reported that the walking scene transition was missing and chose to restore it in the form where the character walks to the frame edge and stays visible, the picture cuts, and the character walks in from the opposite edge. Offline local change by Codex `gpt-6.1-terra` at medium effort. All safety checks are unchanged. Not approved: Modal spend or a live render, deployment, push.
+
+Amendment (2026-12-05): after the first offline preview the owner replaced the stop-at-the-edge form. The character now walks completely out through the frame edge, the picture cuts, and the character walks in from the opposite edge, with the entrance starting on the first frame of the next scene. The same offline scope, model and exclusions apply.

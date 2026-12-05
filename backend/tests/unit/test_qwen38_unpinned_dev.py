@@ -26,7 +26,15 @@ def test_legacy_unpinned_environment_variable_cannot_unlock_dispatch(
     env: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SKETCH2LIFE_QWEN38_ALLOW_UNPINNED_DEV", "true")
-    settings = Settings(_env_file=None, env=env)
+    # A valid configuration of that environment, so that only the retired variable is in question.
+    required: dict[str, str] = {"auth_provider": "firebase", "firebase_project_id": "synthetic"}
+    if env == "production":
+        required |= {
+            "ai_provider": "runpod",
+            "runpod_endpoint_id": "synthetic",
+            "runpod_api_key_file": "synthetic-key-file",
+        }
+    settings = Settings(_env_file=None, env=env, **required)
     assert not hasattr(settings, "qwen38_allow_unpinned_dev")
 
 

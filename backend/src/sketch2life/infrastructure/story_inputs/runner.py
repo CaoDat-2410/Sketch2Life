@@ -52,6 +52,7 @@ from sketch2life.infrastructure.persistence.parent_story_repository import (
     SqlParentStoryRunRepository,
     job_side_repository,
 )
+from sketch2life.infrastructure.story_inputs.step_timing import StepTiming
 
 _LOGGER = logging.getLogger("sketch2life.api")
 _SUBJECT_MAX = 160
@@ -159,7 +160,8 @@ class ParentInputJobRunner:
             original_asset_ref=current.original_asset_ref,
         )
         try:
-            result = self._analyzer.analyze(request)
+            with StepTiming("drawing_analysis", run_id):
+                result = self._analyzer.analyze(request)
             if result.child_count > 1:
                 raise DrawingAnalysisFailure(MULTI_CHILD_NOT_SUPPORTED)
             candidate, subject, confidence = candidate_from_result(result)

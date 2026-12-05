@@ -85,7 +85,9 @@ def test_revision_is_a_short_unlabelled_single_child_of_the_class_revision_migra
         next_nodes = {
             child
             for child in children[node]
-            if "_admin_" not in child and child != "20261122_t6b_0001"
+            if "_admin_" not in child
+            # The Parent profile line is its own branch from 20261110_ar_0001 as well.
+            and child not in {"20261122_t6b_0001", "20261110_parent_profiles"}
         }
         assert len(next_nodes) == 1, node
         (node,) = next_nodes

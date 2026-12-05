@@ -39,6 +39,7 @@ class SqlParentTopicRotationRepository:
         candidate_ids: tuple[str, ...],
         request_fingerprint: str,
         batch_size: int = 3,
+        excluded_ids: frozenset[str] = frozenset(),
     ) -> ParentTopicRotationAllocation:
         if (
             rotation_kind not in {"TOPIC", "SUBJECT"}
@@ -106,12 +107,27 @@ class SqlParentTopicRotationRepository:
         elif set(state.ordered_ids) != set(candidate_ids):
             raise ValueError("PARENT_TOPIC_ROTATION_CATALOG_MISMATCH")
 
-        if state.cursor_position + batch_size > len(state.ordered_ids):
+        # Excluded cards are passed over. A cycle that cannot fill a batch without them ends early.
+        unseen = [
+            item
+            for item in state.ordered_ids[state.cursor_position :]
+            if item not in excluded_ids
+        ]
+        if state.cursor_position + batch_size > len(state.ordered_ids) or (
+            state.cursor_position > 0 and len(unseen) < batch_size
+        ):
             state.cycle_number += 1
             state.cursor_position = 0
             state.ordered_ids = list(candidate_ids)
             random.SystemRandom().shuffle(state.ordered_ids)
 
+        if excluded_ids:
+            # Allowed cards first; an excluded one appears only when fewer than a batch of
+            # others exist. Passed-over cards keep their place later in the cycle.
+            tail = state.ordered_ids[state.cursor_position :]
+            state.ordered_ids = state.ordered_ids[: state.cursor_position] + sorted(
+                tail, key=lambda item: item in excluded_ids
+            )
         selected_ids = tuple(
             state.ordered_ids[state.cursor_position : state.cursor_position + batch_size]
         )

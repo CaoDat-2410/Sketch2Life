@@ -186,6 +186,7 @@ def test_the_route_is_in_the_demo_registry_and_the_demo_replaces_it() -> None:
     assert ("POST", "/v1/story-runs/{run_id}/assets") in registry
     assert [getattr(route, "path", None) for route in input_routes.router.routes] == [
         "/v1/story-runs/{run_id}/assets",
+        "/v1/story-runs/{run_id}/drawing-analysis/resume",
         # FEAT-066 T-2c: the idea, the transcript read and its confirmation join the module.
         "/v1/story-runs/{run_id}/idea",
         "/v1/story-runs/{run_id}/transcript",
