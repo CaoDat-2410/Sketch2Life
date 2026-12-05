@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ResizeMode, Video } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
-import type { ParentPlaybackSourceV1, ParentVideoQuota, ParentVideoReasonCodeV1 } from '../../domain/types';
-import { VIDEO_REASON_CODES, VIDEO_REASON_LABELS, type VideoPanel } from '../../application/parentPhaseB';
+import type { ParentPlaybackSourceV1, ParentVideoQuota, ParentVideoReasonCodeV1, ParentVideoUnsuitableReasonCodeV1 } from '../../domain/types';
+import { VIDEO_REASON_CODES, VIDEO_REASON_LABELS, VIDEO_REQUEST_REASON_CODES, VIDEO_REQUEST_REASON_LABELS, type VideoPanel } from '../../application/parentPhaseB';
 import { captionAt, formatEta, videoProgressFraction, videoStageRows } from '../../application/videoWait';
 import {
   DEFAULT_CAPTION_OPTIONS,
@@ -27,9 +27,9 @@ type Props = {
   /** The run id and the chosen activity, for the waiting-time checklist. */
   runId: string | null;
   activity: { title?: string | null; instructions_text?: string | null } | null;
-  reason: ParentVideoReasonCodeV1 | null;
+  reason: ParentVideoReasonCodeV1 | ParentVideoUnsuitableReasonCodeV1 | null;
   markingUnsuitable: boolean;
-  onReason: (reason: ParentVideoReasonCodeV1) => void;
+  onReason: (reason: ParentVideoReasonCodeV1 | ParentVideoUnsuitableReasonCodeV1) => void;
   onRequest: () => void;
   onPlay: () => void;
   onPlaybackError: () => void;
@@ -221,7 +221,7 @@ export function VideoScreen(props: Props): React.JSX.Element {
       {needsReason ? (
         <Card style={styles.reasonCard}>
           <SectionTitle>{props.markingUnsuitable ? 'Video chưa phù hợp vì sao?' : 'Vì sao tạo lại video?'}</SectionTitle>
-          {VIDEO_REASON_CODES.map((code) => (
+          {(props.markingUnsuitable ? VIDEO_REASON_CODES : VIDEO_REQUEST_REASON_CODES).map((code) => (
             <TouchableOpacity
               key={code}
               accessibilityRole="radio"
@@ -229,7 +229,7 @@ export function VideoScreen(props: Props): React.JSX.Element {
               onPress={() => props.onReason(code)}
               style={[styles.reasonRow, props.reason === code ? styles.reasonRowSelected : null]}
             >
-              <Text style={styles.reasonLabel}>{VIDEO_REASON_LABELS[code]}</Text>
+              <Text style={styles.reasonLabel}>{props.markingUnsuitable ? VIDEO_REASON_LABELS[code as ParentVideoUnsuitableReasonCodeV1] : VIDEO_REQUEST_REASON_LABELS[code as ParentVideoReasonCodeV1]}</Text>
             </TouchableOpacity>
           ))}
         </Card>

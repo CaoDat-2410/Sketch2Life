@@ -931,6 +931,12 @@ video_generations = Table(
     Column(
         "technical_validation_state", String(16), nullable=False, server_default=text("'PENDING'")
     ),
+    Column("technical_validation_measurements", JSONB(none_as_null=True), nullable=True),
+    CheckConstraint(
+        "technical_validation_measurements IS NULL OR "
+        "jsonb_typeof(technical_validation_measurements) = 'object'",
+        name="ck_video_technical_measurements_object",
+    ),
     Column(
         "consistency_validation_state", String(16), nullable=False, server_default=text("'PENDING'")
     ),

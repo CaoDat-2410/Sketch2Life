@@ -23,6 +23,7 @@ from sketch2life.application.video_pipeline.ports import (
     VideoPipelineError,
     VideoSource,
 )
+from sketch2life.application.video_pipeline.text_free_check import G4_TEXT_FREE_MISMATCH
 from sketch2life.domain.drawn_text_check import G4_DRAWN_TEXT_MISMATCH
 from sketch2life.infrastructure.story_video.modal_asset_integrity import AssetHashMismatch
 from sketch2life.infrastructure.story_video.narration_silence import FAIL, NarrationSilence
@@ -36,7 +37,7 @@ SOURCE_UNAVAILABLE_CODE = "VIDEO_SOURCE_UNAVAILABLE"
 _SAFETY_CODES = frozenset(
     {
         "G3_UNSAFE", "G3_UNKNOWN", "G3_RECEIPT_WRITE_FAILED",
-        "G3_ASSET_LIMIT_EXCEEDED", G4_DRAWN_TEXT_MISMATCH,
+        "G3_ASSET_LIMIT_EXCEEDED", G4_DRAWN_TEXT_MISMATCH, G4_TEXT_FREE_MISMATCH,
     }
 )
 
@@ -52,6 +53,7 @@ ProgressCallback = Callable[[str, int | None, int], None]
 class _RunOptions(TypedDict, total=False):
     safety: AssetSafetyRecorderPort
     drawn_text_check: bool
+    text_free_check: bool
 
 
 class PipelineVideoRenderer:
@@ -66,6 +68,7 @@ class PipelineVideoRenderer:
         safety: Callable[[VideoRenderRequest], AssetSafetyRecorderPort] | None = None,
         silence: Callable[[bytes, str | None], NarrationSilence] | None = None,
         drawn_text_check: bool = False,
+        text_free_check: bool = False,
     ) -> None:
         self._pipeline = pipeline
         self._reader = reader
@@ -75,6 +78,7 @@ class PipelineVideoRenderer:
         self._safety = safety
         self._silence = silence
         self._drawn_text_check = drawn_text_check
+        self._text_free_check = text_free_check
 
     def render(self, request: VideoRenderRequest) -> VideoRenderResult:
         source = self._reader.read(request)
@@ -91,6 +95,8 @@ class PipelineVideoRenderer:
             options["safety"] = self._safety(request)
         if self._drawn_text_check:
             options["drawn_text_check"] = True
+        if self._text_free_check:
+            options["text_free_check"] = True
         try:
             result = self._pipeline.run(source, progress=progress, cancelled=cancelled, **options)
         except VideoPipelineCancelled:

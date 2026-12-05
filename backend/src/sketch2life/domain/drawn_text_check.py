@@ -27,6 +27,15 @@ class DrawnText:
 
 
 @dataclass(frozen=True, slots=True)
+class TextMaskRegion:
+    """A half-open screen box and time interval covered by a text overlay."""
+
+    start_ms: float
+    end_ms: float
+    box: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
 class ExpectedDrawnText:
     approved_narration: str
     scene_part_words: Mapping[int, Collection[str]]

@@ -28,6 +28,7 @@ from sketch2life.application.ports.object_storage import ObjectStoragePort
 from sketch2life.application.ports.story_video import StoryVideoAdapters, VideoRenderRequest
 from sketch2life.application.video_pipeline.orchestrator import VideoPipeline
 from sketch2life.application.video_pipeline.ports import PipelineResult
+from sketch2life.application.video_pipeline.text_free_check import TextFreeTolerance
 from sketch2life.domain.story_video.model import GenerationState
 from sketch2life.infrastructure.config.settings import Settings, get_settings
 from sketch2life.infrastructure.persistence.database import (
@@ -128,6 +129,7 @@ def build_runner(
     frame_check: Callable[[bytes], str] | None = None,
     revoked_checkers: Collection[str] = (),
     drawn_text_check: bool = False,
+    text_free_tolerance: TextFreeTolerance | None = None,
 ) -> FixtureVideoRunner:
     progress = SqlVideoProgressStore(sessions)
 
@@ -156,6 +158,7 @@ def build_runner(
         is_cancelled=is_cancelled,
         silence=measure_silence,
         drawn_text_check=drawn_text_check,
+        text_free_check=text_free_tolerance is not None,
         safety=lambda request: VideoAssetReceipts(
             sessions, request.run_id, revoked_checkers=revoked_checkers
         ),
@@ -164,6 +167,7 @@ def build_runner(
         sessions,
         frame_check=frame_check or ModalPictureCheck().check_safety_grid,
         drawn_text_check=drawn_text_check,
+        text_free_tolerance=text_free_tolerance,
         revoked_checkers=revoked_checkers,
     )
     return FixtureVideoRunner(sessions, storage, adapters, renderer=renderer, gate=gate)
@@ -198,12 +202,30 @@ def _acquire_lock(engine: Engine) -> Any | None:
     return connection
 
 
+def _text_free_tolerance(settings: Settings) -> TextFreeTolerance | None:
+    if not settings.story_video_text_free_check:
+        return None
+    level = settings.story_video_text_free_difference_level
+    changed = settings.story_video_text_free_max_changed_share
+    masked = settings.story_video_text_free_max_masked_share
+    delivery = settings.story_video_text_free_max_delivery_block_difference
+    if (
+        not settings.story_video_drawn_text_check
+        or level is None or changed is None or masked is None or delivery is None
+    ):
+        raise ValueError(
+            "The text-free video check requires drawn-text checking and all tolerances"
+        )
+    return TextFreeTolerance(level, changed, masked, delivery)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the Parent video worker")
     parser.add_argument("--once", action="store_true", help="one pass and exit")
     parser.add_argument("--interval-seconds", type=int, default=5)
     args = parser.parse_args(argv)
     settings: Settings = get_settings()
+    text_free_tolerance = _text_free_tolerance(settings)
     logging.basicConfig(level=settings.log_level.upper(), stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     if settings.story_video_renderer != "modal_dev":
         _LOG.info("video_worker_disabled renderer=%s", settings.story_video_renderer)
@@ -240,6 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ),
                 revoked_checkers=revoked_checker_versions(settings.story_video_revoked_checkers),
                 drawn_text_check=settings.story_video_drawn_text_check,
+                text_free_tolerance=text_free_tolerance,
             ),
         )
         if args.once:

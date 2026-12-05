@@ -1125,11 +1125,36 @@ def test_cancel_in_each_in_flight_state_fails_the_generation_and_the_purge_proce
     assert generations(run.run_id) == [] and scenes_of(gid) == []
 
 
+
+@pytest.mark.parametrize("measurements", [None, {"schema_version": "wrong", "voice_rate": 0.92}])
+def test_unmeasured_or_invalid_document_is_sql_null_and_video_publishes(
+    api: VideoApi, measurements: dict[str, object] | None
+) -> None:
+    run, generation = accepted(api)
+    gid = generation["generation_id"]
+    renderer = FixtureVideoRenderer(results={gid: VideoRenderResult(
+        content=b"video", media_type="video/mp4", technical_validation_measurements=measurements
+    )})
+    result = runner(api, renderer).run_to_end(gid)
+    assert result.record is not None and result.record.state == "READY"
+    with api.sessions()() as db:
+        assert db.execute(select(
+            VG.c.technical_validation_measurements.is_(None)
+        ).where(VG.c.video_generation_id == gid)).scalar_one() is True
+
+
 def test_cancel_after_ready_purges_the_video_row_and_its_asset(api: VideoApi) -> None:
     run, generation = accepted(api)
     gid = generation["generation_id"]
-    final = runner(api).run_to_end(gid)
+    measurements = {"schema_version": "sketch2life.video-technical-measurements.v1",
+                    "raw_silence_share": 0.25, "longest_gap_ms": 1400,
+                    "gaps_over_900ms": 1, "voice_rate": 0.91}
+    renderer = FixtureVideoRenderer(results={gid: VideoRenderResult(
+        content=b"video", media_type="video/mp4", technical_validation_measurements=measurements
+    )})
+    final = runner(api, renderer).run_to_end(gid)
     assert final.record is not None and final.record.state == "READY"
+    assert generations(run.run_id)[0]["technical_validation_measurements"] == measurements
     key = generations(run.run_id)[0]["output_asset_ref"]
     assert key in api.storage.objects
     assert cancel(api, run).status_code == 202

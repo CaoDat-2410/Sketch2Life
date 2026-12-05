@@ -16,6 +16,7 @@ from sketch2life.application.video_pipeline.age_profile import MAX_SCENES
 from sketch2life.application.video_pipeline.video_plan import VideoPlan
 
 FRAME_POLICY_VERSION: Final = "scene-middle-first-last-v2"
+TEXT_FREE_FRAME_POLICY_VERSION: Final = "text-free-scene-mid-edges-v2"
 MAX_FRAMES: Final = MAX_SCENES + 2
 
 

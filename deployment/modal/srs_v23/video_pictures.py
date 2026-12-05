@@ -10,32 +10,25 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import sam3_things
+from approved_catalogue import PLACES, PROPS, place_description, prop_description
 
 KINDS = ("background", "prop")
 LIGHTS = ("day", "evening", "night")
 SIZES = {"background": (1280, 768), "prop": (768, 768)}
 MOST_PICTURES = 24
 TTL_SECONDS = 2 * 60 * 60
-_TEXT_LENGTHS = (3, 300)
 _PNG = b"\x89PNG"
-_PEOPLE = re.compile(
-    r"\b(child|children|kid|kids|boy|boys|girl|girls|baby|toddler|person|people|man|woman|mother|"
-    r"father|mom|dad|parent|parents|adult|adults|human|someone|hand|hands|finger|fingers)\b",
-    re.IGNORECASE,
-)
 _BACKGROUND = (
     "Full-frame crayon illustration to every edge, waxy strokes, a calm picture for a young child. "
     "Empty scenery with no people, no animals, no faces, no text, no letters. "
     "{scene} {light} The middle of the picture is open and uncluttered. {lower}"
 )
 _LOWER = "The lower quarter is open and flat, the ground outdoors or a plain floor indoors, its far edge a straight quiet line."
-_UNDERWATER = re.compile(r"\bunderwater\b", re.IGNORECASE)
 _WATER_LIGHT = {
     "day": "Soft daylight filters through the water.",
     "evening": "Soft golden light filters through the water.",
@@ -71,9 +64,7 @@ def check_input(data: Any) -> list[dict[str, Any]]:
             or item["kind"] not in KINDS
             or item["light"] not in LIGHTS
             or not isinstance(item["text"], str)
-            or not _TEXT_LENGTHS[0] <= len(item["text"]) <= _TEXT_LENGTHS[1]
-            or any(ch.isalpha() and not ch.isascii() for ch in item["text"])
-            or _PEOPLE.search(item["text"])
+            or item["text"] not in (PLACES if item["kind"] == "background" else PROPS)
             or type(item["seed"]) is not int
             or not 0 <= item["seed"] < 2**31
         ):
@@ -82,11 +73,12 @@ def check_input(data: Any) -> list[dict[str, Any]]:
 
 
 def job_of(item: dict[str, Any]) -> Job:
-    text = " ".join(item["text"].split())
+    text = item["text"]
     if item["kind"] == "prop":
-        prompt = _PROP.format(thing=text.rstrip("."))
+        prompt = _PROP.format(thing=prop_description(text))
     else:
-        underwater = bool(_UNDERWATER.search(text))
+        underwater = text == "lake_bottom"
+        text = place_description(text)
         light = (_WATER_LIGHT if underwater else _LIGHT)[item["light"]]
         lower = "An open, flat sandy bottom fills the lower quarter." if underwater else _LOWER
         prompt = _BACKGROUND.format(scene=f"{text.rstrip('.')}.", light=light, lower=lower)
@@ -191,7 +183,7 @@ def cut(
         if item["kind"] != "prop":
             cuts.append(None)
             continue
-        name = " ".join(item["text"].split()).rstrip(".")
+        name = prop_description(item["text"])  # the cutter is asked in plain words
         picture = hashlib.sha256(png).hexdigest()
         key = hashlib.sha256(f"{revision}\x00{picture}\x00{name}".encode()).hexdigest()
         path = root / f"{key}.mask.png"

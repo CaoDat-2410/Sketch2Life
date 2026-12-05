@@ -6,6 +6,7 @@ The ground line stays where it is in every view, so feet and shadows agree with 
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
@@ -176,7 +177,7 @@ def _lit(backdrop: Backdrop, light: str) -> Backdrop:
 
 def _standing(
     props: Sequence[PaintedProp], stage: Stage, size: tuple[int, int], ground: float,
-    mirrored: bool,
+    mirrored: bool, subject_width: int = 0,
 ) -> tuple[tuple[Placed, ...], tuple[float, float] | None]:
     """Painted props on the ground, each at a side of its own, and what the story goes to."""
 
@@ -199,15 +200,31 @@ def _standing(
         if code is not None:
             share *= _CODE_SIZE[prop.size]
         tall = max(8, round(height * share * _THING_VIEW[stage.view]))
+        if code == "puddle":
+            tall = max(tall, round(height * 0.13))
         wide = max(1, round(prop.picture.width * tall / prop.picture.height))
-        if wide > width * 0.4:
+        obstacle = code in ("puddle", "fallen_leaves", "dry_branch")
+        if code == "cloud" and wide > width * 0.28:
+            tall = max(8, round(tall * width * 0.28 / wide))
+            wide = round(width * 0.28)
+        if wide > width * 0.4 and not obstacle:
             tall, wide = max(8, round(tall * width * 0.4 / wide)), round(width * 0.4)
+        if obstacle:
+            alpha = prop.picture.getchannel("A").getbbox()
+            visible_width = alpha[2] - alpha[0] if alpha else prop.picture.width
+            wide = max(wide, math.ceil(subject_width * prop.picture.width / visible_width))
         picture = prop.picture.resize((wide, tall), Image.Resampling.LANCZOS)
         if stage.light != "day":
             picture = _graded(picture, stage.light)
         across = 0.72 if stage.action == "play" and prop.name == stage.goal else _PROP_AT[side]
         if code is not None and where == "stand" and index == 0 and stage.action in _STAYING:
             across = _BESIDE_AT  # the subject does not go to it: it is already beside it
+        if code == "cloud":
+            across = 0.55
+        if obstacle:
+            across = 0.5 if stage.action == "cross" else 0.45 + (subject_width + wide) / (2 * width)
+        elif code == "seaweed" and stage.action == "go_to" and not is_goal(prop):
+            across = 0.53
         bounds = picture.getchannel("A").getbbox() or (0, 0, wide, tall)
         is_ball = any(word in prop.name.casefold() for word in ("ball", "b\u00f3ng"))
         on_line = is_ball or (stage.action == "play" and prop.name == stage.goal)
@@ -285,6 +302,7 @@ def setting_for(
     painted: ScenePictures | None = None,
     rain: bool = False,
     bird: bool = False,
+    subject_width: int = 0,
 ) -> Setting:
     """The surroundings of one scene. ``key`` keeps one video's pictures the same from scene to
     scene; approved paintings (``pictures``, ``painted_things``) take the place of drawn ones.
@@ -326,7 +344,7 @@ def setting_for(
     placed: list[Placed] = []
     goal = None
     if props:
-        standing, goal = _standing(props, stage, size, backdrop.ground_y, mirrored)
+        standing, goal = _standing(props, stage, size, backdrop.ground_y, mirrored, subject_width)
         placed.extend(standing)
     drawn = () if props or painting else stage.things[: len(_SIDES)]
     if anchored_branch:

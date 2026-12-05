@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from sketch2life.application.video_pipeline.caption_plan import Cue
 from sketch2life.application.video_pipeline.timeline_planner import PlannerSubject
 from sketch2life.application.video_pipeline.video_plan import ScenePlan, VideoPlan
-from sketch2life.domain.drawn_text_check import DrawnText, ExpectedDrawnText
+from sketch2life.domain.drawn_text_check import DrawnText, ExpectedDrawnText, TextMaskRegion
 from sketch2life.domain.layer_scene import Beat
 from sketch2life.domain.layer_stage import SceneWords
 from sketch2life.domain.safety_receipt import PictureDecision
@@ -125,6 +125,7 @@ class SceneRenderJob:
     # FEAT-099 Rev 9: what every scene of the script says; each scene is set from it.
     words: tuple[SceneWords, ...] = ()
     expected_drawn_text: ExpectedDrawnText | None = None
+    text_free_check: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +137,8 @@ class SceneClip:
     final: bool = False
     drawn_text: tuple[DrawnText, ...] | None = None
     dropped_labels: int = 0
+    text_free_video: bytes | None = None
+    text_mask_regions: tuple[TextMaskRegion, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +160,7 @@ class AssembleJob:
     cues: Sequence[Cue]
     part_labels: Mapping[int, str] = field(default_factory=dict)  # scene index -> name of the part it teaches
     expected_drawn_text: ExpectedDrawnText | None = None
+    text_free_check: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +168,9 @@ class AssembledVideo:
     video: bytes
     drawn_text: tuple[DrawnText, ...] | None
     dropped_labels: int = 0
+    text_free_video: bytes | None = None
+    text_mask_regions: tuple[TextMaskRegion, ...] | None = None
+    published_master: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +257,9 @@ class PipelineResult:
     drawn_text: tuple[DrawnText, ...] | None = None
     expected_drawn_text: ExpectedDrawnText | None = None
     dropped_labels: int = 0
+    text_free_video: bytes | None = None
+    text_mask_regions: tuple[TextMaskRegion, ...] | None = None
+    published_master: bytes | None = None
 
 
 __all__ = [

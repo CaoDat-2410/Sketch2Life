@@ -74,7 +74,7 @@ def test_the_crop_is_staged_and_the_reading_returned() -> None:
     [
         {"job_id": "someone else"},
         {"reading": None},
-        {"reading": one_part("arm", [0, 0, 1, 1])},
+        {"reading": one_part("hand", [0, 0, 1, 1])},  # not a part the finder knows
         {"reading": one_part("leg", [0, 0, 2, 1])},
         {"reading": {"family": "fly", "facing": "right", "parts": []}},
         RuntimeError("worker detail"),

@@ -32,6 +32,7 @@ from sketch2life.application.video_pipeline.video_plan import VideoPlan
 from sketch2life.domain.drawn_part_words import PART_WORDS
 from sketch2life.domain.drawn_text_check import (
     G4_DRAWN_TEXT_MISMATCH,
+    TextMaskRegion,
     check_drawn_text,
     log_dropped_label_count,
 )
@@ -58,6 +59,9 @@ class VideoEvidence:
     # Raw silence of the narration as measured on the final file; recorded, never a block.
     narration_silence: Mapping[str, object] | None = None
     drawn_text_sha256: str | None = None
+    text_free_video: bytes | None = None
+    text_mask_regions: tuple[TextMaskRegion, ...] | None = None
+    published_master: bytes | None = None
 
 
 def story_text_digest(
@@ -157,6 +161,9 @@ def build_video_evidence(
         sections[ManifestKind.DRAWN_TEXT] = entries([drawn_text_sha256])
     return VideoEvidence(
         drawn_text_sha256=drawn_text_sha256,
+        text_free_video=result.text_free_video,
+        published_master=result.published_master,
+        text_mask_regions=result.text_mask_regions,
         manifest=VideoManifest(
             MANIFEST_VERSION, source.run_id, generation_id, sections,
             frame_grids=len(frame_grids(assembly.plan)),

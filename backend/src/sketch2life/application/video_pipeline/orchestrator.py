@@ -71,6 +71,7 @@ from sketch2life.application.video_pipeline.ports import (
 )
 from sketch2life.application.video_pipeline.staging_builder import StagingError, build_staging
 from sketch2life.application.video_pipeline.story_timeline import TimelineError, TimelineLine
+from sketch2life.application.video_pipeline.text_free_check import G4_TEXT_FREE_MISMATCH
 from sketch2life.application.video_pipeline.timeline_planner import (
     LEAD_IN_MS,
     VideoTimelineGeneratorPort,
@@ -89,7 +90,7 @@ from sketch2life.application.video_pipeline.visual_prompt_guard import (
     is_airborne,
     person_is_drawn,
 )
-from sketch2life.domain.drawn_text_check import DrawnText
+from sketch2life.domain.drawn_text_check import DrawnText, TextMaskRegion
 from sketch2life.domain.layer_beats import scene_beats, scene_facts
 from sketch2life.domain.layer_scene import Beat
 from sketch2life.domain.layer_stage import light_of, scene_words
@@ -344,7 +345,10 @@ class VideoPipeline:
         cancelled: Callable[[], bool] | None = None,
         safety: AssetSafetyRecorderPort | None = None,
         drawn_text_check: bool = False,
+        text_free_check: bool = False,
     ) -> PipelineResult:
+        if text_free_check and not drawn_text_check:
+            raise VideoPipelineError(G4_TEXT_FREE_MISMATCH)
         def report(stage: str, scene: int | None, count: int) -> None:
             if progress is not None:
                 progress(stage, scene, count)
@@ -470,7 +474,9 @@ class VideoPipeline:
                 )
                 expected_text = expected_drawn_text(source, tuple(jobs.values()), readings)
                 jobs = {
-                    index: replace(job, expected_drawn_text=expected_text)
+                    index: replace(
+                        job, expected_drawn_text=expected_text, text_free_check=text_free_check,
+                    )
                     for index, job in jobs.items()
                 }
             check_assets = getattr(self._renderer, "check_safety_assets", None)
@@ -537,11 +543,16 @@ class VideoPipeline:
             plan=plan, clips=tuple(clips), chunks=tuple(chunks), cues=tuple(cues),
             # Part overlays use the renderer's spoken beats. Assembler labels have fixed timing.
             expected_drawn_text=expected_text,
+            text_free_check=text_free_check,
         )
         assemble_recorded = getattr(self._assembler, "assemble_recorded", None)
         assembled: AssembledVideo | None = (
             assemble_recorded(assembly) if drawn_text_check and assemble_recorded else None
         )
+        if text_free_check and (
+            assembled is None or not assembled.published_master or not assembled.text_free_video
+        ):
+            raise VideoPipelineError(G4_TEXT_FREE_MISMATCH)
         video = self._assembler.assemble(assembly) if assembled is None else assembled.video
         # G4: hashed again after composition, so an asset swapped since its check has no receipt.
         composed_assets = getattr(self._renderer, "composed_assets", None)
@@ -571,6 +582,10 @@ class VideoPipeline:
             voice_tempo=tempo,
             drawn_text=None if assembled is None else _published_drawn_text(assembly, assembled),
             expected_drawn_text=expected_text,
+            text_free_video=assembled.text_free_video if text_free_check and assembled else None,
+            published_master=assembled.published_master if text_free_check and assembled else None,
+            text_mask_regions=published_text_mask_regions(assembly, assembled)
+            if text_free_check and assembled else None,
             dropped_labels=0 if assembled is None else (
                 assembled.dropped_labels + sum(clip.dropped_labels for clip in clips)
             ),
@@ -838,6 +853,31 @@ def _published_drawn_text(
                 end_ms=start + record.end_ms + held * 1000 / FPS,
             ))
     return tuple(records)
+
+
+def published_text_mask_regions(
+    assembly: AssembleJob, assembled: AssembledVideo,
+) -> tuple[TextMaskRegion, ...] | None:
+    if assembled.text_mask_regions is None:
+        return None
+    regions = list(assembled.text_mask_regions)
+    clips = {clip.scene_index: clip for clip in assembly.clips}
+    for scene in assembly.plan.scenes:
+        clip_regions = clips[scene.index].text_mask_regions
+        if clip_regions is None:
+            return None
+        for region in clip_regions:
+            frame = round(region.start_ms * FPS / 1000)
+            if frame >= scene.target_frames:
+                continue
+            end = round(region.end_ms * FPS / 1000)
+            if end == scene.target_frames:
+                end += scene.hold_frames
+            regions.append(replace(
+                region, start_ms=(scene.start_frame + frame) * 1000 / FPS,
+                end_ms=(scene.start_frame + end) * 1000 / FPS,
+            ))
+    return tuple(regions)
 
 
 _Slots = dict[tuple[int, str], tuple[_LineAudioResult, tuple[int, ...]]]

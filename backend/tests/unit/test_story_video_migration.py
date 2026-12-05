@@ -97,7 +97,9 @@ def test_revision_is_a_short_unlabelled_child_of_part_one_and_the_only_one() -> 
     assert graph[_REVISION] == (_PARENT,)
 
 
-def test_the_current_migration_graph_has_nine_down_only_and_six_dependency_aware_heads() -> None:
+def test_the_migration_graph_has_thirteen_down_only_and_nine_dependency_aware_heads() -> None:
+    # Pinned from a fresh PostgreSQL upgrade (2026-12-03): 89 revisions, 13 down-only heads and
+    # 9 rows in alembic_version.
     # Keep the graph contract aligned with the current repository migration set. Earlier feature
     # revisions asserted 15/10 after branches were consolidated; those counts are no longer true.
     graph: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
@@ -112,50 +114,52 @@ def test_the_current_migration_graph_has_nine_down_only_and_six_dependency_aware
     dependency_targets = down_targets | {target for _, dep in graph.values() for target in dep}
     heads_down_only = {rev for rev in graph if rev not in down_targets}
     heads_with_depends = {rev for rev in graph if rev not in dependency_targets}
-    assert (len(heads_down_only), len(heads_with_depends)) == (9, 6)
+    assert (len(heads_down_only), len(heads_with_depends)) == (13, 9)
     # T-4b2: ``20261120_b2_0001`` (DDL-B2) follows this revision; T-2e-a: ``20261123_as_0001``
     # (DDL-B3) follows that one; V4-A T-1b-fix: ``20261123_rv_0001`` (DDL-B1c) follows it and is the
     # head of the branch now.
     assert _REVISION not in heads_down_only and _PARENT not in heads_down_only
     assert "20261120_b2_0001" not in heads_down_only
     assert "20261123_as_0001" not in heads_down_only
-    assert "20261123_rv_0001" in heads_down_only
+    assert "20261123_rv_0001" not in heads_down_only
+    assert "20261125_vp_0001" in heads_down_only
     assert {rev for rev, (downs, _) in graph.items() if _REVISION in downs} == {"20261120_b2_0001"}
 
 
 # --------------------------------------------------------------- the two replaced CHECK sets
-def test_the_final_sets_are_exactly_part_one_plus_the_values_t1a_writes() -> None:
+def test_the_check_sets_are_the_full_union_before_and_after() -> None:
+    """The migrations of this line carry the full union, so neither side narrows a CHECK
+    (read from source and a fresh PostgreSQL upgrade, 2026-12-03)."""
+
     module = _load()
     part_one = _load(_B1_MIGRATION)
     assert module.RUN_STATES_BEFORE == part_one.RUN_STATES_AFTER
     assert module.RECEIPT_OPERATIONS_BEFORE == part_one.RECEIPT_OPERATIONS_AFTER
     before = _values(module.RUN_STATES_BEFORE)
     after = _values(module.RUN_STATES_AFTER)
-    assert (len(before), len(after)) == (12, 18)
-    assert after[:12] == before
-    assert set(after[12:]) == {
+    assert before == after and len(after) == len(set(after)) == 20
+    assert {
         "VIDEO_QUEUED",
         "VIDEO_GENERATING",
         "VIDEO_SAFETY_VALIDATING",
         "VIDEO_READY",
         "SAFETY_BLOCKED",
         "ABANDONED",
-    }
-    assert set(after) <= set(PUBLIC_RUN_STATES)
-    # DRAFT and STORY_GENERATING are added by whoever first writes them (not T-1a).
-    assert set(PUBLIC_RUN_STATES) - set(after) == {"DRAFT", "STORY_GENERATING"}
+    } <= set(after)
+    assert set(after) == set(PUBLIC_RUN_STATES)
     operations_before = _values(module.RECEIPT_OPERATIONS_BEFORE)
     operations_after = _values(module.RECEIPT_OPERATIONS_AFTER)
-    assert (len(operations_before), len(operations_after)) == (12, 15)
-    assert set(operations_after[12:]) == {
+    assert operations_before == operations_after
+    assert len(operations_after) == len(set(operations_after)) == 17
+    assert {
         "CREATE_VIDEO_GENERATION",
         "MARK_VIDEO_UNSUITABLE",
         "COMPLETE_RUN",
-    }
-    assert {"INPUT_REVIEW"} <= set(before)
-    assert {"GENERATE_ACTIVITY_SET", "SELECT_ACTIVITY", "SUBMIT_IDEA", "CONFIRM_TRANSCRIPT"} <= set(
-        operations_before
-    )
+        "GENERATE_ACTIVITY_SET",
+        "SELECT_ACTIVITY",
+        "SUBMIT_IDEA",
+        "CONFIRM_TRANSCRIPT",
+    } <= set(operations_after)
 
 
 def test_the_orm_run_state_and_receipt_checks_equal_the_final_sets() -> None:
@@ -176,8 +180,12 @@ def test_the_orm_run_state_and_receipt_checks_equal_the_final_sets() -> None:
 def test_the_generation_checks_equal_the_orm_checks() -> None:
     module = _load()
     expected = {name: _normal(text) for name, text in module.GENERATION_CHECKS}
+    expected["ck_video_technical_measurements_object"] = _normal(
+        "technical_validation_measurements IS NULL OR "
+        "jsonb_typeof(technical_validation_measurements) = 'object'"
+    )
     assert _orm_checks(tables.video_generations) == expected
-    assert len(expected) == 11
+    assert len(expected) == 12
 
 
 def test_the_scene_checks_equal_the_orm_checks() -> None:
@@ -267,6 +275,8 @@ def test_the_generation_columns_equal_the_migration_create_table() -> None:
             column.name: (re.sub(r"\(.*\)", "", str(column.type)), column.nullable)
             for column in table.columns
         }
+        if table_name == "video_generations":
+            migrated["technical_validation_measurements"] = ("JSONB", True)
         pk = next(column.name for column in table.columns if column.primary_key)
         migrated[pk] = (migrated[pk][0], False)
         assert migrated == orm, table_name

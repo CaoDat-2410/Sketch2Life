@@ -13,6 +13,10 @@ from hashlib import sha256
 
 from sketch2life.application.ports.safety_receipt import SafetyReceiptRepository
 from sketch2life.application.services.safety_receipt_policy import MANIFEST_INPUT_POLICIES
+from sketch2life.application.services.video_safety_receipts import (
+    FINAL_VIDEO_KIND,
+    frame_grid_decision,
+)
 from sketch2life.domain.safety_receipt import SafetyReceipt, SafetyVerdict, picture_decision
 from sketch2life.domain.video_manifest import (
     ASSET_OMITTED,
@@ -50,6 +54,7 @@ def verify_video_manifest(
     mp4_bytes: bytes,
     revoked_checkers: Collection[str] = (),
     require_drawn_text: bool = False,
+    final_frame_bindings: Sequence[str] | None = None,
 ) -> ManifestDecision:
     reasons: list[str] = []
 
@@ -124,6 +129,21 @@ def verify_video_manifest(
         block(MP4_MISSING)
     elif final[0].sha256 != mp4_digest:
         block(MP4_HASH_MISMATCH)
+
+    if final_frame_bindings is not None:
+        if len(final_frame_bindings) != expected.frame_grids or not final_frame_bindings:
+            block(FRAME_GRID_MISSING)
+        elif mp4_digest is not None:
+            found = [
+                item for item in receipts.find_by_subject(
+                    run_id=run_id, subject_kind=FINAL_VIDEO_KIND, subject_sha256=mp4_digest,
+                ) if item.gate == "G4"
+            ]
+            for grid, binding in enumerate(final_frame_bindings, start=1):
+                if frame_grid_decision(
+                    found, grid=grid, binding=binding, revoked_checkers=revoked,
+                ).verdict != SafetyVerdict.PASS:
+                    block(RECEIPT_NOT_PASS)
 
     return ManifestDecision(not reasons, tuple(reasons), mp4_digest)
 

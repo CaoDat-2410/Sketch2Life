@@ -8,10 +8,16 @@ evidence refuses publication; only fixed codes leave this module.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import subprocess
+import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
+from functools import partial
+from pathlib import Path
 from typing import Any, Final
 
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -22,6 +28,7 @@ from sketch2life.application.services.input_safety_receipts import context_texts
 from sketch2life.application.services.safety_receipt_policy import VIDEO_ASSET_POLICY
 from sketch2life.application.services.video_frame_sampling import (
     FRAME_POLICY_VERSION,
+    TEXT_FREE_FRAME_POLICY_VERSION,
     frame_grid_count,
     frame_grids,
 )
@@ -42,7 +49,14 @@ from sketch2life.application.services.video_safety_receipts import (
     frame_rule_version,
 )
 from sketch2life.application.story_staging import unpack_sections
+from sketch2life.application.video_pipeline.age_profile import FPS
 from sketch2life.application.video_pipeline.ports import AssetVerdict, VideoPipelineCancelled
+from sketch2life.application.video_pipeline.text_free_check import (
+    G4_TEXT_FREE_MISMATCH,
+    TextFreeTolerance,
+    compare_frame,
+    delivery_block_difference,
+)
 from sketch2life.domain.drawn_text_check import G4_DRAWN_TEXT_MISMATCH
 from sketch2life.domain.safety_receipt import (
     PictureDecision,
@@ -212,6 +226,39 @@ def expected_inputs(session: Session, record: GenerationRecord) -> ExpectedInput
     )
 
 
+def _frame_layout(mp4: bytes) -> tuple[int, int, int]:
+    """Count decoded frames and read the size of the single video stream."""
+    with tempfile.TemporaryDirectory(prefix="s2l-frame-layout-") as folder:
+        path = Path(folder) / "video.mp4"
+        path.write_bytes(mp4)
+        result = subprocess.run(  # noqa: S603 - fixed argv with a local temporary file
+            ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v",
+             "-show_entries", "stream=width,height,nb_read_frames", "-of", "json", str(path)],
+            check=True, capture_output=True, timeout=120,
+        )
+        if result.stderr:
+            raise ValueError(G4_TEXT_FREE_MISMATCH)
+        (stream,) = json.loads(result.stdout)["streams"]
+        return int(stream["width"]), int(stream["height"]), int(stream["nb_read_frames"])
+
+
+def _extract_pair_frames(
+    mp4: bytes, numbers: Sequence[int], *, delivery_reference: bool = False,
+) -> list[Image.Image]:
+    """Decode strictly, with the delivery colour conversion for the comparison reference."""
+    def run(args: Sequence[str]) -> None:
+        command = list(args)
+        if delivery_reference:
+            index = command.index("-vf") + 1
+            command[index] += ",format=yuv420p,format=rgb24"
+        subprocess.run(  # noqa: S603 - fixed argv with local temporary files
+            [command[0], "-xerror", "-filter_threads", "1", *command[1:]],
+            check=True, capture_output=True, timeout=120,
+        )
+
+    return extract_frames(mp4, numbers, run=run)
+
+
 class VideoPublicationGate:
     """Answers the completion boundary: no codes means the video may be published."""
 
@@ -221,18 +268,27 @@ class VideoPublicationGate:
         *,
         frame_check: Callable[[bytes], str],
         revoked_checkers: Collection[str] = (),
-        frames: Callable[[bytes, Sequence[int]], list[Any]] = extract_frames,
+        frames: Callable[[bytes, Sequence[int]], list[Any]] | None = None,
         repository: Callable[[Session], SafetyReceiptRepository] = SqlSafetyReceiptRepository,
         expected: Callable[[Session, GenerationRecord], ExpectedInputs | None] = expected_inputs,
         drawn_text_check: bool = False,
+        text_free_tolerance: TextFreeTolerance | None = None,
+        frame_layout: Callable[[bytes], tuple[int, int, int]] = _frame_layout,
     ) -> None:
         self._sessions = sessions
         self._frame_check = frame_check
         self._revoked = frozenset(revoked_checkers)
-        self._frames = frames
+        self._frames = frames or (
+            extract_frames if text_free_tolerance is None else _extract_pair_frames
+        )
+        self._delivery_reference = frames or partial(_extract_pair_frames, delivery_reference=True)
         self._repository = repository
         self._expected = expected
         self._drawn_text_check = drawn_text_check
+        if text_free_tolerance is not None and not drawn_text_check:
+            raise ValueError(G4_TEXT_FREE_MISMATCH)
+        self._text_free_tolerance = text_free_tolerance
+        self._frame_layout = frame_layout
 
     def refusals(self, record: GenerationRecord, rendered: VideoRenderResult) -> tuple[str, ...]:
         try:
@@ -274,16 +330,37 @@ class VideoPublicationGate:
         grids = frame_grids(evidence.plan)
         if len(grids) != evidence.manifest.frame_grids:
             return (FRAME_GRID_MISSING,)
-        pictures = self._frames(rendered.content, [n for grid in grids for n in grid])
-        if len(pictures) != sum(len(grid) for grid in grids):
-            return (CHECK_UNAVAILABLE,)
+        numbers = [n for grid in grids for n in grid]
+        tolerance = self._text_free_tolerance
+        clean = None
+        if tolerance is None:
+            pictures = self._frames(rendered.content, numbers)
+            if len(pictures) != len(numbers):
+                return (CHECK_UNAVAILABLE,)
+        else:
+            try:
+                pictures, clean = self._text_free_frames(
+                    rendered.content, evidence, numbers, tolerance,
+                )
+            except Exception as error:  # noqa: BLE001 - unreadable or invalid evidence blocks G4
+                _LOG.warning("video_text_free_check_failed kind=%s", type(error).__name__)
+                return (G4_TEXT_FREE_MISMATCH,)
+        version = FRAME_POLICY_VERSION if clean is None else TEXT_FREE_FRAME_POLICY_VERSION
+        bindings: list[str] = []
+        start = 0
         for number, frames in enumerate(grids, start=1):
-            start = sum(len(grid) for grid in grids[: number - 1])
-            png = grid_png(pictures[start : start + len(frames)])
-            binding = frame_rule_version(FRAME_POLICY_VERSION, png)
+            end = start + len(frames)
+            png = grid_png(pictures[start:end])
+            clean_png = None if clean is None else grid_png(clean[start:end])
+            start = end
+            binding = frame_rule_version(version, png, clean_png)
+            bindings.append(binding)
             known = self._frame_decision(record.run_id, mp4, number, binding)
             if known.verdict is None and known.checks_left:
-                self._look(record.run_id, mp4, number, png, known.checks_left)
+                self._look(
+                    record.run_id, mp4, number, png, known.checks_left,
+                    version=version, clean_png=clean_png,
+                )
                 known = self._frame_decision(record.run_id, mp4, number, binding)
             if known.verdict == SafetyVerdict.UNSAFE:
                 return (FRAMES_UNSAFE,)
@@ -292,10 +369,61 @@ class VideoPublicationGate:
             if known.verdict != SafetyVerdict.PASS:
                 return (FRAMES_NOT_PASSED,)
         # Revocation and later refusals are read once more after the model call.
-        return self._manifest_codes(record, rendered.content, evidence)
+        return self._manifest_codes(
+            record, rendered.content, evidence,
+            final_frame_bindings=bindings if clean is not None else None,
+        )
+
+    def _text_free_frames(
+        self, mp4: bytes, evidence: VideoEvidence, numbers: Sequence[int],
+        tolerance: TextFreeTolerance,
+    ) -> tuple[list[Any], list[Any]]:
+        master = evidence.published_master
+        clean_mp4, regions = evidence.text_free_video, evidence.text_mask_regions
+        if not master or not clean_mp4 or not regions:
+            raise ValueError(G4_TEXT_FREE_MISMATCH)
+        width, height, count = self._frame_layout(mp4)
+        end_ms = max(evidence.plan.total_ms, count * 1000 / FPS)
+        if (
+            count != evidence.plan.total_frames
+            or self._frame_layout(master) != (width, height, count)
+            or self._frame_layout(clean_mp4) != (width, height, count)
+            or any(region.end_ms > end_ms for region in regions)
+        ):
+            raise ValueError(G4_TEXT_FREE_MISMATCH)
+
+        clean = self._frames(clean_mp4, numbers)
+        for frame, original, counterpart in zip(
+            numbers, self._frames(master, numbers), clean, strict=True,
+        ):
+            if original.size != (width, height):
+                raise ValueError(G4_TEXT_FREE_MISMATCH)
+            compared = compare_frame(
+                original, counterpart, regions, frame_ms=frame * 1000 / FPS,
+                difference_level=tolerance.difference_level,
+            )
+            if (
+                compared.changed_share > tolerance.max_changed_share
+                or compared.masked_share > tolerance.max_masked_share
+            ):
+                raise ValueError(G4_TEXT_FREE_MISMATCH)
+        published = self._frames(mp4, numbers)
+        for delivery, reference in zip(
+            published, self._delivery_reference(master, numbers), strict=True,
+        ):
+            if (
+                reference.size != (width, height)
+                or delivery_block_difference(delivery, reference)
+                > tolerance.max_delivery_block_difference
+            ):
+                raise ValueError(G4_TEXT_FREE_MISMATCH)
+        if len(published) != len(numbers):
+            raise ValueError(G4_TEXT_FREE_MISMATCH)
+        return published, clean
 
     def _manifest_codes(
-        self, record: GenerationRecord, mp4: bytes, evidence: VideoEvidence
+        self, record: GenerationRecord, mp4: bytes, evidence: VideoEvidence,
+        *, final_frame_bindings: Sequence[str] | None = None,
     ) -> tuple[str, ...]:
         with self._sessions() as session:
             expected = self._expected(session, record)
@@ -310,6 +438,7 @@ class VideoPublicationGate:
                 evidence.manifest, run_id=record.run_id, generation_id=record.generation_id,
                 expected=expected, receipts=self._repository(session), mp4_bytes=mp4,
                 revoked_checkers=self._revoked, require_drawn_text=self._drawn_text_check,
+                final_frame_bindings=final_frame_bindings,
             )
         return (*codes, *decision.reasons)
 
@@ -331,7 +460,8 @@ class VideoPublicationGate:
         )
 
     def _look(
-        self, run_id: str, mp4_sha256: str, grid: int, png: bytes, times: int
+        self, run_id: str, mp4_sha256: str, grid: int, png: bytes, times: int,
+        *, version: str, clean_png: bytes | None,
     ) -> None:
         """Ask about one grid of sampled frames and keep every answer before it is read."""
 
@@ -340,11 +470,12 @@ class VideoPublicationGate:
                 _hold_live_run(session, run_id)
                 append_final_video_receipt(
                     self._repository(session), run_id=run_id, mp4_sha256=mp4_sha256,
-                    verdict=verdict, policy_version=FRAME_POLICY_VERSION, grid_png=png, grid=grid,
+                    verdict=verdict, policy_version=version, grid_png=png, grid=grid,
+                    text_free_grid_png=clean_png,
                 )
                 session.commit()
 
-        ask(png, self._frame_check, times, keep)
+        ask(png if clean_png is None else clean_png, self._frame_check, times, keep)
 
 __all__ = [
     "CHECK_UNAVAILABLE",

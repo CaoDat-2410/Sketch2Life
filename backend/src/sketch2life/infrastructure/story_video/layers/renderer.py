@@ -21,6 +21,7 @@ from sketch2life.domain.drawn_part_words import PART_WORDS
 from sketch2life.domain.drawn_text_check import (
     DrawnText,
     ExpectedDrawnText,
+    TextMaskRegion,
     select_drawn_part_label,
 )
 from sketch2life.domain.layer_moves import SETS_OFF, move_at
@@ -148,6 +149,7 @@ class RenderReport:
     cut_by_camera: int = 0  # frames where moving in left part of the subject outside
     texts: set[str] = field(default_factory=set)
     drawn_text: list[DrawnText] = field(default_factory=list)
+    text_mask_regions: list[TextMaskRegion] = field(default_factory=list)
     dropped_labels: set[Event] = field(default_factory=set)
     label_spots: list[int] = field(default_factory=list)  # which place each drawn label took
     motion_scale: float = 1.0  # below 1: movement was made smaller to keep the subject in the frame
@@ -312,6 +314,8 @@ class LayerRenderer:
         self._start_seconds = 0.0
         self.text_scene = 0
         self.expected_drawn_text: ExpectedDrawnText | None = None
+        self.hide_text = False
+        self.record_text_regions = False
         self._text_ms = 0.0
         self._label_event: Event | None = None
         self._selected_labels: dict[str, str | None] = {}
@@ -1198,6 +1202,8 @@ class LayerRenderer:
         facts = [event for event in scene.events if event.template not in ("name", "move")]
         sides = int(enter) + int(leave)
         minimum = max(1, len(facts) * self.fps)
+        if count - minimum < sides * self.fps:
+            return scene
         available = (count - 1) // sides
         with_facts = (count - minimum) // sides
         budget = min(round(_CROSSING_MS * self.fps / 1000), available, max(2, with_facts))
@@ -1230,7 +1236,7 @@ class LayerRenderer:
 
     def _crossing(
         self, scene: LayerScene, start: float, end: float, *, enter: bool, limit: float,
-    ) -> _Crossing:
+    ) -> _Crossing | None:
         seam = end if enter else start
         layer, x, _y, _corner = self._pose(scene, seam, limit)
         anchor = x + layer.width / 2
@@ -1410,7 +1416,7 @@ class LayerRenderer:
         bent: Sequence[tuple[Bend, Source]],
     ) -> None:
         opacity = self._leg_opacity(event, ms)
-        if opacity == 0:
+        if opacity == 0 or self.hide_text:
             return
         numbered = self._numbered(event, ms)
         overlay = Image.new("RGBA", picture.size)
@@ -1438,8 +1444,10 @@ class LayerRenderer:
             for x, y in feet
         ]
         for number, (x, y) in enumerate(places[:numbered], 1):
-            draw.ellipse((x - radius, y - radius, x + radius, y + radius),
-                         fill="white", outline=_ORANGE, width=max(1, round(2 * unit)))
+            self._text_ellipse(
+                draw, (x - radius, y - radius, x + radius, y + radius),
+                fill="white", width=max(1, round(2 * unit)),
+            )
             self._draw_number(draw, (x, y), number, self._part_fonts[size], _INK)
             self.report.number_places[number] = (x, y)
             self.report.number_points[number] = feet[number - 1]
@@ -2038,8 +2046,10 @@ class LayerRenderer:
             )
             marker = max(3, round(self.size[1] / 110))
             for x, y in feet:
-                draw.ellipse((x - marker, y - marker, x + marker, y + marker),
-                             fill="white", outline=_ORANGE, width=max(1, marker // 2))
+                self._text_ellipse(
+                    draw, (x - marker, y - marker, x + marker, y + marker),
+                    fill="white", width=max(1, marker // 2),
+                )
             return
         parts = [
             self._part_rect(box, corner, source)
@@ -2129,11 +2139,9 @@ class LayerRenderer:
                 self._leader(
                     draw, (*start, *end), max(1, self.size[1] // 240), (silhouette, origin),
                 )
-                draw.ellipse(
-                    (x - radius, y - radius, x + radius, y + radius),
-                    fill=(255, 255, 255),
-                    outline=_ORANGE,
-                    width=stroke,
+                self._text_ellipse(
+                    draw, (x - radius, y - radius, x + radius, y + radius),
+                    fill=(255, 255, 255), width=stroke,
                 )
                 self._draw_number(draw, (x, y), number, self._number_font, _ORANGE)
                 if number not in self.report.numbers_shown:
@@ -2200,6 +2208,23 @@ class LayerRenderer:
         pixel the child drew, that pixel stays as it was, so no part is ever painted over.
         """
 
+        if self.hide_text:
+            return
+        if self.record_text_regions:
+            flat = [
+                value for item in xy for value in (item if isinstance(item, tuple) else (item,))
+            ]
+            x, y, end_x, end_y = flat
+            count = max(1, math.ceil(max(abs(end_x - x), abs(end_y - y)) / 8))
+            reach = width + 1
+            for index in range(count):
+                a, b = index / count, (index + 1) / count
+                xa, xb = x + (end_x - x) * a, x + (end_x - x) * b
+                ya, yb = y + (end_y - y) * a, y + (end_y - y) * b
+                self._mask_text((
+                    min(xa, xb) - reach, min(ya, yb) - reach,
+                    max(xa, xb) + reach, max(ya, yb) + reach,
+                ))
         picture = self._shown_picture
         if drawn is None or picture is None:
             draw.line(xy, fill=_ORANGE, width=width)
@@ -2519,6 +2544,28 @@ class LayerRenderer:
             self.report.dropped_labels.add(event)
         return label
 
+    def _mask_text(self, box: Rect) -> None:
+        if not self.record_text_regions:
+            return
+        left, top, right, bottom = box
+        # Pillow includes the last pixel of shapes, and clips at the picture edge.
+        bounds = (
+            max(0, math.floor(left)), max(0, math.floor(top)),
+            min(self.size[0], math.ceil(right) + 1), min(self.size[1], math.ceil(bottom) + 1),
+        )
+        if bounds[0] < bounds[2] and bounds[1] < bounds[3]:
+            frame = round(self._text_ms * self.fps / 1000)
+            self.report.text_mask_regions.append(TextMaskRegion(
+                frame * 1000 / self.fps, (frame + 1) * 1000 / self.fps, bounds,
+            ))
+
+    def _text_ellipse(
+        self, draw: ImageDraw.ImageDraw, box: Rect, *, fill: str | tuple[int, int, int], width: int,
+    ) -> None:
+        if not self.hide_text:
+            draw.ellipse(box, fill=fill, outline=_ORANGE, width=width)
+            self._mask_text(box)
+
     def _record_text(
         self, kind: str, text: str, box: Rect, *, numeric_badge: bool = False,
     ) -> None:
@@ -2533,18 +2580,22 @@ class LayerRenderer:
         self, draw: ImageDraw.ImageDraw, point: tuple[float, float], number: int,
         font: ImageFont.FreeTypeFont, color: tuple[int, int, int],
     ) -> None:
+        if self.hide_text:
+            return
         text = str(number)
         draw.text(point, text, font=font, fill=color, anchor="mm")
         left, top, right, bottom = font.getbbox(text, anchor="mm")
         x, y = point
-        self._record_text(
-            "count", text, (x + left, y + top, x + right, y + bottom), numeric_badge=True,
-        )
+        bounds = (x + left, y + top, x + right, y + bottom)
+        self._record_text("count", text, bounds, numeric_badge=True)
+        self._mask_text(bounds)
 
     def _draw_pill(
         self, draw: ImageDraw.ImageDraw, text: str, shown_text: str, free: Rect,
         font: ImageFont.FreeTypeFont, box: tuple[float, float, float, float], pad: float,
     ) -> None:
+        if self.hide_text:
+            return
         draw.rounded_rectangle(
             free, radius=(free[3] - free[1]) / 3, fill=(255, 255, 255), outline=_YELLOW,
             width=max(1, self.size[1] // 240),
@@ -2557,6 +2608,7 @@ class LayerRenderer:
         if kind in ("use", "change", "compare"):
             kind = "subject" if self.expected_drawn_text is not None else "name"
         self._record_text(kind, shown_text, free)
+        self._mask_text(free)
         self.report.labels += 1
         self.report.texts.add(text)
 

@@ -17,6 +17,7 @@ from sketch2life.application.services.safety_receipt_policy import (
     DRAWN_TEXT_POLICY,
     VIDEO_ASSET_POLICY,
 )
+from sketch2life.application.services.video_frame_sampling import TEXT_FREE_FRAME_POLICY_VERSION
 from sketch2life.domain.safety_receipt import (
     PictureDecision,
     SafetyReceipt,
@@ -57,6 +58,7 @@ def append_final_video_receipt(
     policy_version: str,
     grid_png: bytes,
     grid: int = 1,
+    text_free_grid_png: bytes | None = None,
 ) -> None:
     """The G4 check of one frame grid (``grid`` counts from 1), bound to the MP4 the backend
     hashed, with the sampling policy."""
@@ -64,7 +66,7 @@ def append_final_video_receipt(
     _append(
         repository, run_id=run_id, gate="G4", kind=FINAL_VIDEO_KIND, digest=mp4_sha256,
         hash_format=FINAL_VIDEO_HASH_FORMAT, rule_id=frame_rule(grid),
-        rule_version=frame_rule_version(policy_version, grid_png),
+        rule_version=frame_rule_version(policy_version, grid_png, text_free_grid_png),
         verdict=SafetyVerdict(verdict), now=datetime.now(UTC),
     )
 
@@ -84,8 +86,16 @@ def frame_rule(grid: int) -> str:
     return f"video-frames-grid-{grid}"
 
 
-def frame_rule_version(policy_version: str, grid_png: bytes) -> str:
-    return f"{policy_version}:{sha256(grid_png).hexdigest()}"
+def frame_rule_version(
+    policy_version: str, grid_png: bytes, text_free_grid_png: bytes | None = None,
+) -> str:
+    if (policy_version == TEXT_FREE_FRAME_POLICY_VERSION) != (text_free_grid_png is not None):
+        raise ValueError("G4_FRAME_POLICY_GRID_MISMATCH")
+    digest = sha256(grid_png)
+    if text_free_grid_png is not None:
+        # Hash two fixed-length digests in order to fit rule_version's 128-character column.
+        digest = sha256(digest.digest() + sha256(text_free_grid_png).digest())
+    return f"{policy_version}:{digest.hexdigest()}"
 
 
 def frame_grid_decision(
@@ -98,6 +108,8 @@ def frame_grid_decision(
     """Read G4 receipts for one run and MP4 with a retry budget per grid number."""
 
     rule = frame_rule(grid)
+    paired_prefix = f"{TEXT_FREE_FRAME_POLICY_VERSION}:"
+    paired = binding.startswith(paired_prefix)
     return picture_decision(
         [
             item
@@ -105,7 +117,13 @@ def frame_grid_decision(
             if item.verdict == SafetyVerdict.UNSAFE
             or (
                 item.rule_id == rule
-                and (item.verdict == SafetyVerdict.UNKNOWN or item.rule_version == binding)
+                and (
+                    item.rule_version == binding
+                    or (
+                        item.verdict == SafetyVerdict.UNKNOWN
+                        and item.rule_version.startswith(paired_prefix) == paired
+                    )
+                )
             )
         ],
         revoked_checkers,

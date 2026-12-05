@@ -111,6 +111,18 @@ scratch_volume = modal.Volume.from_name(
     version=2,
 )
 
+def _approved_catalogue_file(module_dir: Path) -> Path:
+    """The catalogue in the repository; in the container, where /root has no repository above
+    it, the copy mounted next to this module."""
+
+    parents = module_dir.parents
+    if len(parents) > 2:
+        found = parents[2] / "backend/src/sketch2life/domain/story_video/approved_catalogue.py"
+        if found.is_file():
+            return found
+    return module_dir / "approved_catalogue.py"
+
+
 _contracts_file = _MODULE_DIR / "contracts.py"
 _observability_file = _MODULE_DIR / "worker_observability.py"
 _download_image = (
@@ -146,12 +158,10 @@ _inference_image = (
 _benchmark_image = _inference_image.add_local_file(
     str(_MODULE_DIR / "part_benchmark_prompts.py"), "/root/part_benchmark_prompts.py"
 )
-_benchmark_image = _benchmark_image.add_local_file(
-    str(_MODULE_DIR / "background_prompts.py"), "/root/background_prompts.py"
-)
 _video_picture_image = (  # FEAT-101: painting, and SAM 3 for the painted props
     _inference_image.uv_pip_install("numpy==2.4.6")
     .add_local_file(str(_MODULE_DIR / "video_pictures.py"), "/root/video_pictures.py")
+    .add_local_file(str(_approved_catalogue_file(_MODULE_DIR)), "/root/approved_catalogue.py")
     .add_local_file(str(_MODULE_DIR / "sam3_things.py"), "/root/sam3_things.py")
     .add_local_file(str(_MODULE_DIR / "sam3_parts.py"), "/root/sam3_parts.py")
     .add_local_file(str(_MODULE_DIR / "part_request.py"), "/root/part_request.py")
@@ -483,96 +493,6 @@ def paint_part_benchmark_drawings() -> dict[str, Any]:
 
 
 @app.function(
-    name="paint-background-set",
-    image=_benchmark_image,
-    gpu="L40S",
-    cpu=4.0,
-    memory=40_960,
-    volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
-    min_containers=0,
-    max_containers=1,
-    scaledown_window=30,
-    timeout=900,
-    retries=0,
-)
-@observed_worker(
-    workload="video.background.paint-set",
-    model_id=MODEL_ID,
-    model_revision=MODEL_REVISION,
-    gpu_class="L40S",
-)
-def paint_background_set() -> dict[str, Any]:
-    """FEAT-099 P4: two fixed pictures of every place, for a person to review before any use."""
-
-    import background_prompts
-
-    jobs = [
-        (f"{place}-{variant}", words, 20261200 + 10 * number + variant)
-        for number, (place, words) in enumerate(background_prompts.PROMPTS.items())
-        for variant in range(1, background_prompts.VARIANTS + 1)
-    ]
-    painted, model = _paint_fixed(jobs, width=1280, height=768)
-    return {
-        "pictures": [
-            {"id": name, "place": name.rsplit("-", 1)[0], "prompt": prompt, "seed": seed,
-             "png": png}
-            for name, prompt, seed, png in painted
-        ],
-        "model": model,
-    }
-
-
-@app.function(
-    name="paint-library-additions",
-    image=_benchmark_image,
-    gpu="L40S",
-    cpu=4.0,
-    memory=40_960,
-    volumes={MODEL_MOUNT: model_volume.with_mount_options(read_only=True)},
-    min_containers=0,
-    max_containers=1,
-    scaledown_window=30,
-    timeout=900,
-    retries=0,
-)
-@observed_worker(
-    workload="video.background.paint-additions",
-    model_id=MODEL_ID,
-    model_revision=MODEL_REVISION,
-    gpu_class="L40S",
-)
-def paint_library_additions() -> dict[str, Any]:
-    """FEAT-099 Rev 9: the new places and the things on paper, for a person to review."""
-
-    import background_prompts
-
-    words = [
-        *(("place", name, background_prompts.PROMPTS[name])
-          for name in background_prompts.NEW_PLACES),
-        *(("thing", name, prompt) for name, prompt in background_prompts.THING_PROMPTS.items()),
-    ]
-    asked = {
-        f"{name}-{variant}": (kind, name)
-        for kind, name, _prompt in words
-        for variant in range(1, background_prompts.VARIANTS + 1)
-    }
-    jobs = [
-        (f"{name}-{variant}", prompt, 20261300 + 10 * number + variant)
-        for number, (_kind, name, prompt) in enumerate(words)
-        for variant in range(1, background_prompts.VARIANTS + 1)
-    ]
-    painted, model = _paint_fixed(jobs, width=1280, height=768)
-    return {
-        "pictures": [
-            {"id": name, "kind": asked[name][0], "name": asked[name][1], "prompt": prompt,
-             "seed": seed, "png": png}
-            for name, prompt, seed, png in painted
-        ],
-        "model": model,
-    }
-
-
-@app.function(
     name="paint-video-pictures",
     image=_video_picture_image,
     gpu="L40S",
@@ -789,7 +709,8 @@ def _validate_lesson_visual_input(data: dict[str, Any]) -> None:
         or not isinstance(data.get("topic"), str)
         or not _TOPIC.fullmatch(data["topic"].strip())
         or not isinstance(data.get("steps"), list)
-        or not 3 <= len(data["steps"]) <= 5
+        # SRS 31.21 (Rev75): a Teacher request carries 4-8 steps; the worker also accepts 3.
+        or not 3 <= len(data["steps"]) <= 8
     ):
         raise WorkerContractError("MODAL_INPUT_NOT_ALLOWED")
     for index, step in enumerate(data["steps"], start=1):
@@ -801,7 +722,7 @@ def _validate_lesson_visual_input(data: dict[str, Any]) -> None:
             or any(
                 not isinstance(step.get(key), str)
                 or not step[key].strip()
-                or len(step[key]) > 200
+                or len(step[key]) > 240  # backend TeacherDrawingStepV1 limit
                 for key in ("instruction", "placement")
             )
         ):
