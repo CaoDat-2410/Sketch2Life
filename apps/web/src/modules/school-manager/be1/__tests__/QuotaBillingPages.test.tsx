@@ -171,13 +171,16 @@ describe("School billing payment lifecycle", () => {
 
     render(<MemoryRouter><SchoolBillingPage /></MemoryRouter>);
 
-    expect(await screen.findByText("Chờ xác minh")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("Bạn có thể tạo đơn mới");
+    expect(await screen.findByText("Hết hạn")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Liên kết đã hết hạn · chờ xác minh giao dịch")).toBeNull();
     const reconcile = await screen.findByRole("button", { name: "Kiểm tra trạng thái" });
     fireEvent.click(reconcile);
 
     expect(await screen.findByText(/VNPay chưa trả phản hồi đối soát có chữ ký hợp lệ/)).toBeTruthy();
-    expect(await screen.findByText(/Hóa đơn chưa chuyển trạng thái và hạn mức chưa thay đổi/)).toBeTruthy();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status").closest("tr")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(reconcile).toHaveProperty("disabled", true));
     expect(screen.getByRole("button", { name: "Thanh toán VNPay" })).toHaveProperty("disabled", false);
   });
