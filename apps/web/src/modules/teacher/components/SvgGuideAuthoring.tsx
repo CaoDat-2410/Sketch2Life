@@ -8,6 +8,7 @@ import type {
   SvgGuideRevisionReceiptV1,
 } from "../../../shared/api/teacherSvgCatalogApi";
 import { Button, FormField } from "../../../shared/ui";
+import { useTouchedFields } from "../../../shared/ui/useTouchedFields";
 import { FormActionBar } from "./FormActionBar";
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,96}$/;
@@ -115,6 +116,7 @@ export interface SvgGuideAuthoringProps {
 }
 
 export function SvgGuideAuthoring({ asset, onCreate, onCreated }: SvgGuideAuthoringProps) {
+  const touchedFields = useTouchedFields();
   const paths = asset.document?.paths ?? [];
   const pathIds = paths.map((path) => path.path_id);
   const [guideId, setGuideId] = useState(() => "guide-" + asset.catalog_entry_id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 86));
@@ -207,13 +209,13 @@ export function SvgGuideAuthoring({ asset, onCreate, onCreated }: SvgGuideAuthor
       <form onSubmit={(event) => void submit(event)} className="cozy-form-stack">
         <div className="cozy-form-grid">
           <div className="cozy-span-3">
-            <FormField label="Mã hướng dẫn" required>
-              <input className="cozy-input" required maxLength={96} pattern="[A-Za-z0-9._:-]+" value={guideId} onChange={(event) => { setGuideId(event.currentTarget.value); setError(null); }} />
+            <FormField error={touchedFields.errorFor("guideId", !/^[A-Za-z0-9._:-]+$/.test(guideId), "Mã chỉ gồm chữ, số và các dấu . _ : -")} label="Mã hướng dẫn" required>
+              <input onBlur={() => touchedFields.touch("guideId")} className="cozy-input" required maxLength={96} pattern="[A-Za-z0-9._:-]+" value={guideId} onChange={(event) => { setGuideId(event.currentTarget.value); setError(null); }} />
             </FormField>
           </div>
           <div className="cozy-span-3">
-            <FormField label="Tên hướng dẫn" required>
-              <input className="cozy-input" required maxLength={300} value={title} onChange={(event) => { setTitle(event.currentTarget.value); setError(null); }} />
+            <FormField error={touchedFields.errorFor("guideTitle", !title.trim(), "Nhập tên hướng dẫn.")} label="Tên hướng dẫn" required>
+              <input onBlur={() => touchedFields.touch("guideTitle")} className="cozy-input" required maxLength={300} value={title} onChange={(event) => { setTitle(event.currentTarget.value); setError(null); }} />
             </FormField>
           </div>
         </div>
@@ -264,8 +266,8 @@ export function SvgGuideAuthoring({ asset, onCreate, onCreated }: SvgGuideAuthor
                   <Button type="button" variant="secondary" size="sm" className="tp-quiet-danger" disabled={stages.length <= 4} onClick={() => setStages((current) => current.filter((_, stageIndex) => stageIndex !== index))}>Xóa bước</Button>
                 </div>
                 <div style={{ marginTop: 10 }}>
-                  <FormField label="Hướng dẫn tiếng Việt" required>
-                    <textarea className="cozy-textarea" rows={3} required maxLength={500} value={stage.instruction_vi} onChange={(event) => updateStage(index, { instruction_vi: event.currentTarget.value })} />
+                  <FormField error={touchedFields.errorFor(`stage-${index}`, !stage.instruction_vi.trim(), "Nhập hướng dẫn cho bước này.")} label="Hướng dẫn tiếng Việt" required>
+                    <textarea onBlur={() => touchedFields.touch(`stage-${index}`)} className="cozy-textarea" rows={3} required maxLength={500} value={stage.instruction_vi} onChange={(event) => updateStage(index, { instruction_vi: event.currentTarget.value })} />
                   </FormField>
                 </div>
                 <div style={{ marginTop: 10 }}>

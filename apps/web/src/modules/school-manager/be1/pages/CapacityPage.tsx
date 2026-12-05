@@ -3,6 +3,7 @@ import { Gauge, RefreshCw } from "lucide-react";
 import { createIdempotencyKey } from "../../../../shared/api/backendApi";
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { Button } from "../../../../shared/ui";
+import { useTouchedFields } from "../../../../shared/ui/useTouchedFields";
 import { AdminBe1Error } from "../services/be1Client";
 import { capacityService, safeCapacityCheckoutUrl, type Be1OrganizationCapacity, type CapacityCommand, type CapacityQuote, type CapacityPurchase } from "../services/capacityService";
 import { classService, type Be1Class } from "../services/classService";
@@ -91,6 +92,7 @@ function emptyCapacityMessage(cause: unknown) {
 }
 
 export function CapacityPage() {
+  const touchedFields = useTouchedFields();
   const [pageData, setPageData] = useState<CapacityPageData | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -355,9 +357,12 @@ export function CapacityPage() {
           {hasSubscription && (data.subscription_state === "ACTIVE" || data.subscription_state === "CANCEL_AT_PERIOD_END") ? <>
             <label htmlFor="purchase-slots">Số slot muốn mua thêm</label>
             <input
+              aria-invalid={touchedFields.errorFor("purchase", !/^\d+$/.test(purchaseQuantity) || Number(purchaseQuantity) < 1 || Number(purchaseQuantity) > 1000, "x") ? true : undefined}
+              onBlur={() => touchedFields.touch("purchase")}
               id="purchase-slots" className="cozy-input" type="number" min={1} max={1000} step={1}
               value={purchaseQuantity} onChange={(event) => { setPurchaseQuantity(event.target.value); setQuote(null); }}
             />
+            {touchedFields.errorFor("purchase", !/^\d+$/.test(purchaseQuantity) || Number(purchaseQuantity) < 1 || Number(purchaseQuantity) > 1000, "x") && <p className="cozy-form-error" role="alert">Nhập số nguyên từ 1 đến 1000.</p>}
             <Button type="button" variant="secondary" disabled={busy || !/^\d+$/.test(purchaseQuantity) || Number(purchaseQuantity) < 1 || Number(purchaseQuantity) > 1000} onClick={() => void showQuote()}>
               Xem báo giá
             </Button>

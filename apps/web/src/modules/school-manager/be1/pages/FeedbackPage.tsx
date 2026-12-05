@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { feedbackAuthorLabel } from "../../../../shared/api/feedbackLabels";
 import { Alert, Button, FormField } from "../../../../shared/ui";
+import { useTouchedFields } from "../../../../shared/ui/useTouchedFields";
 import { AdminBe1Error } from "../services/be1Client";
 import { managerBusinessService, type FeedbackSummary, type FeedbackThread } from "../services/managerBusinessService";
 
@@ -23,6 +24,7 @@ function mergeById<T>(current: T[], incoming: T[], id: (item: T) => string): T[]
 }
 
 export function FeedbackPage() {
+  const touchedFields = useTouchedFields();
   const [threads, setThreads] = useState<FeedbackSummary[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
@@ -73,7 +75,7 @@ export function FeedbackPage() {
 
   const select = (id: string) => {
     if (id === selectedRef.current) return;
-    selectedRef.current = id; setSelected(id); setThread(null); setBody(""); setNotice(""); setReplyProblem("");
+    selectedRef.current = id; setSelected(id); setThread(null); setBody(""); touchedFields.reset(); setNotice(""); setReplyProblem("");
     void loadThread(id);
   };
 
@@ -88,7 +90,7 @@ export function FeedbackPage() {
     try {
       await managerBusinessService.replyFeedback(id, text, thread.revision, key);
       keys.current.delete(signature);
-      if (selectedRef.current === id && threadRequest.current === request) { setBody(""); setNotice("Đã gửi phản hồi."); await loadThread(id); }
+      if (selectedRef.current === id && threadRequest.current === request) { setBody(""); touchedFields.reset(); setNotice("Đã gửi phản hồi."); await loadThread(id); }
     } catch (cause) {
       if (selectedRef.current === id && threadRequest.current === request) {
         const outcome = replyError(cause); setReplyProblem(outcome.text);
@@ -120,13 +122,13 @@ export function FeedbackPage() {
           {thread.next_cursor && <div><button className="manager-business-button" disabled={threadLoading || busy} onClick={() => void loadThread(selected, thread.next_cursor ?? undefined)}>Tải thêm tin nhắn</button></div>}
         </div>
         <form className="manager-feedback-form cozy-form-stack cozy-span-3" style={{ marginTop: 0 }} onSubmit={(event) => void submit(event)}>
-          <FormField
+          <FormField error={touchedFields.errorFor("reply", !body.trim(), "Nhập nội dung phản hồi.")}
             label="Nội dung phản hồi"
             htmlFor="feedback-reply"
             required
             labelAction={<span className="cozy-form-counter">{body.length}/2000</span>}
           >
-            <textarea id="feedback-reply" className="cozy-textarea" maxLength={2000} value={body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
+            <textarea onBlur={() => touchedFields.touch("reply")} id="feedback-reply" className="cozy-textarea" maxLength={2000} value={body} disabled={busy} onChange={(event) => setBody(event.target.value)} />
           </FormField>
           {replyProblem && <Alert role="alert" tone="danger">{replyProblem}</Alert>}
           {notice && <Alert role="status" tone="success">{notice}</Alert>}
