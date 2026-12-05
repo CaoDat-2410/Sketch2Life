@@ -18,11 +18,46 @@ from sketch2life.infrastructure.persistence.billing_models import (
     BillingBase,
     BillingInvoiceModel,
     BillingPaymentAttemptModel,
+    BillingPaymentEventModel,
     VideoQuotaGrantModel,
 )
 
 NOW = datetime(2026, 12, 5, tzinfo=UTC)
 SETTINGS = SimpleNamespace(billing_real_payments_enabled=True, vnpay_payment_configured=True)
+
+
+def test_user_cancel_closes_expired_order_without_gateway_and_accepts_late_payment(
+    sessions, monkeypatch
+):
+    def must_not_query(*args, **kwargs):
+        raise AssertionError("User cancellation must not depend on gateway availability")
+
+    monkeypatch.setattr(quota_commerce, "query_vnpay_transaction", must_not_query)
+    with sessions() as db:
+        service = QuotaCommerceService(db, "test-manager", SETTINGS, lambda: NOW)
+        result = checkout(service, product(service), "cancel-test")
+        invoice_id = result["invoice_id"]
+        with pytest.raises(AdminError) as error:
+            service.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)
+        assert error.value.code == "PAYMENT_CHECKOUT_STILL_ACTIVE"
+        service.clock = lambda: NOW + timedelta(minutes=16)
+        canceled = service.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)
+        assert canceled["state"] == "CANCELED" and not canceled["reconciled"]
+        assert service.cancel_expired_vnpay_invoice(invoice_id, user_requested=True)["canceled"]
+        assert len(list(db.scalars(select(BillingPaymentEventModel)))) == 1
+        assert not list(db.scalars(select(VideoQuotaGrantModel)))
+        attempt = db.scalar(select(BillingPaymentAttemptModel))
+        payment = dict(
+            provider="VNPAY",
+            order_ref=attempt.provider_order_ref,
+            transaction_ref="late-paid",
+            amount_vnd=100000,
+            paid=True,
+            payload_digest="verified",
+        )
+        assert service.settle_verified(**payment)["state"] == "PAID"
+        assert service.settle_verified(**payment)["duplicate"]
+        assert len(list(db.scalars(select(VideoQuotaGrantModel)))) == 1
 
 
 @pytest.fixture

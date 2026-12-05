@@ -109,7 +109,7 @@ function parseCapacity(value: unknown, organizationId: string): Be1OrganizationC
     && suspendRefs.every((ref: unknown) => typeof ref === "string")
   );
   if (
-    item.contract !== "Be1OrganizationCapacityV1"
+    (item.contract !== undefined && item.contract !== "Be1OrganizationCapacityV1")
     || item.organization_id !== organizationId
     || !(item.subscription_id === null || typeof item.subscription_id === "string")
     || !isCount(item.capacity, 1010) || item.capacity < 10

@@ -1075,6 +1075,7 @@ def _capacity_response(
     active_count = effective_active_class_count(active_refs, due_refs)
     scheduled = adapter.scheduled_change(row, view)
     return Be1OrganizationCapacityV1(
+        contract="Be1OrganizationCapacityV1",
         organization_id=organization_id,
         subscription_id=row.subscription_id if row is not None else None,
         capacity=int(view["capacity"]),
