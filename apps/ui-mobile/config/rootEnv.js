@@ -19,10 +19,17 @@ function findWorkspaceEnvPath(startDirectory) {
 
 function readRootEnv(startDirectory) {
   const envPath = findWorkspaceEnvPath(startDirectory);
-  if (!envPath) return {};
+  const workspace = findWorkspaceRoot(startDirectory);
+  const base = readEnvFile(envPath);
+  const mobile = readEnvFile(path.join(workspace, '.env.mobile'));
+  const publicKeys = new Set(['SKETCH2LIFE_MOBILE_API_BASE_URL', 'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID', 'SKETCH2LIFE_GOOGLE_WEB_CLIENT_ID', 'SKETCH2LIFE_GOOGLE_ANDROID_CLIENT_ID']);
+  return { ...base, ...Object.fromEntries(Object.entries(mobile).filter(([key]) => publicKeys.has(key))) };
+}
 
+function readEnvFile(envPath) {
   const values = {};
-  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+  if (!envPath || !fs.existsSync(envPath)) return values;
+  for (const line of fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
     if (!match || match[1].startsWith('#')) continue;
 
@@ -35,4 +42,14 @@ function readRootEnv(startDirectory) {
   return values;
 }
 
-module.exports = { findWorkspaceEnvPath, readRootEnv };
+function findWorkspaceRoot(startDirectory) {
+  let directory = path.resolve(startDirectory);
+  while (!fs.existsSync(path.join(directory, 'pnpm-workspace.yaml'))) {
+    const parent = path.dirname(directory);
+    if (parent === directory) throw new Error('Không tìm thấy pnpm-workspace.yaml');
+    directory = parent;
+  }
+  return directory;
+}
+
+module.exports = { findWorkspaceEnvPath, findWorkspaceRoot, readRootEnv };
