@@ -101,19 +101,19 @@ export function LessonAiAssist({ content }: { content: LessonContent }) {
         <h3 id="lesson-ai-title">Soạn nhanh bằng AI</h3>
         <p>Điền chủ đề, nhóm tuổi, đối tượng cần vẽ và mục tiêu ở trên; AI soạn các bước vẽ, kịch bản và hoạt động bên dưới.</p>
       </div>
-      <fieldset className="cozy-form-grid lesson-ai-assist-fields" disabled={pending} onKeyDown={(event) => {
+      <fieldset className="lesson-ai-assist-fields" disabled={pending} onKeyDown={(event) => {
         // Enter here must not submit the surrounding lesson form.
         if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); request(); }
       }}>
-        <FormField className="cozy-span-2" label="Số hoạt động" htmlFor="lesson-ai-count" error={errors.activityCount}>
+        <FormField label="Số hoạt động" htmlFor="lesson-ai-count" error={errors.activityCount}>
           <input id="lesson-ai-count" className="cozy-input" type="text" inputMode="numeric" value={options.activityCount} onChange={(event) => change({ activityCount: event.target.value })} />
         </FormField>
-        <FormField className="cozy-span-2" label="Loại hoạt động gợi ý" htmlFor="lesson-ai-kind">
+        <FormField label="Loại hoạt động gợi ý" htmlFor="lesson-ai-kind">
           <Select id="lesson-ai-kind" aria-label="Loại hoạt động gợi ý" disabled={pending} value={options.activityKind} onChange={(event) => change({ activityKind: event.target.value as LessonAiOptions["activityKind"] })}>
             <option value="outdoor">Ngoài trời</option><option value="indoor">Trong lớp</option><option value="mixed">Kết hợp</option>
           </Select>
         </FormField>
-        <FormField className="cozy-span-2" label="Tuổi cụ thể (tháng)" htmlFor="lesson-ai-age" error={errors.ageMonths} labelAction={<span className="cozy-form-optional">(không bắt buộc)</span>}>
+        <FormField label="Tuổi (tháng, tùy chọn)" htmlFor="lesson-ai-age" error={errors.ageMonths}>
           <input id="lesson-ai-age" className="cozy-input" type="text" inputMode="numeric" value={options.ageMonths} placeholder={middle === null ? "Theo nhóm tuổi" : `Mặc định ${middle}`} onChange={(event) => change({ ageMonths: event.target.value })} />
         </FormField>
       </fieldset>
