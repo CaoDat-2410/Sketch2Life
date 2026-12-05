@@ -550,12 +550,17 @@ def create_app(
             allow_headers=[
                 "Authorization",
                 "Cache-Control",
+                "Content-Range",
                 "Content-Type",
                 "Idempotency-Key",
                 "If-Match",
+                "If-None-Match",
+                "Range",
+                "X-Part-SHA256",
+                "X-Playback-Token",
                 "X-Request-ID",
             ],
-            expose_headers=["ETag", "Retry-After", "X-Request-ID"],
+            expose_headers=["Content-Range", "ETag", "Retry-After", "X-Request-ID"],
             max_age=600,
         )
     if story_demo_enabled:
