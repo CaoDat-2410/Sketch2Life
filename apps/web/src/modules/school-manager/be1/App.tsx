@@ -7,6 +7,7 @@ import "../styles/manager-business.css";
 import "./styles/koi-manager.css";
 import "./styles/ui-koi-7.css";
 import "./styles/manager-content-polish.css";
+import "./styles/manager-elevation.css";
 import { useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { WebAppShell, SCHOOL_MANAGER_NAVIGATION } from "../../../shared/navigation/WebAppShell";

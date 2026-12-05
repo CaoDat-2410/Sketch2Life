@@ -8,6 +8,7 @@ import { PageHeading } from "../../../../shared/components/FeatureAvailability";
 import { managerBusinessService, type Be1Organization } from "../services/managerBusinessService";
 import { AdminBe1Error, adminBe1Request } from "../services/be1Client";
 import { teacherCandidateLabel, teacherCandidateLabels } from "../services/classService";
+import "../styles/video-quota.css";
 
 type Product = {
   product_id: string;
@@ -458,22 +459,22 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
           <article><span>Đang giao giáo viên</span><strong>{number(data.summary.allocation?.allocated_unused_units ?? 0)}</strong><small>lượt chưa dùng</small></article>
         </section>
         {focus === "quota" ? <>
-          <section className="manager-business-card manager-quota-section">
+          <section className="manager-business-card manager-quota-section video-quota-sources">
             <div className="manager-business-card-heading">
-              <div><p className="manager-business-eyebrow">Số dư theo nguồn</p><h2><Gauge size={18} />Lịch sử hạn mức</h2></div>
+              <div><h2><Gauge size={20} strokeWidth={1.7} />Số dư theo nguồn</h2></div>
               <Link className="manager-quota-inline-link" to="/school/billing">Mua hạn mức <ArrowUpRight size={15} /></Link>
             </div>
             {data.summary.grants.length ? <div className="manager-quota-grant-list">{data.summary.grants.map((grant) => <article key={grant.grant_id}>
               <div><strong>{statusLabel(grant.kind)}</strong><small>{grant.period ? `Kỳ ${grant.period}` : grant.expires_at ? `Hết hạn ${new Date(grant.expires_at).toLocaleDateString("vi-VN")}` : "Không hết hạn"}</small></div>
-              <div className="manager-quota-grant-metrics"><span>{number(grant.units)} cấp</span><span>{number(grant.used)} dùng</span><strong>{number(grant.available)} còn</strong></div>
+              <div className="manager-quota-grant-metrics"><span><small>Đã cấp</small>{number(grant.units)}</span><span><small>Đã dùng</small>{number(grant.used)}</span><strong><small>Còn lại</small>{number(grant.available)}</strong></div>
             </article>)}</div> : <div className="manager-quota-empty">Trường chưa có hạn mức. Mua gói để bắt đầu phân bổ cho giáo viên.</div>}
           </section>
-          <section className="manager-business-card manager-quota-section">
+          <section className="manager-business-card manager-quota-section video-quota-allocation">
             <div className="manager-business-card-heading">
-              <div><p className="manager-business-eyebrow">Hạn mức trường sở hữu</p><h2><Users size={18} />Phân bổ cho giáo viên</h2></div>
+              <div><h2><Users size={20} strokeWidth={1.7} />Phân bổ cho giáo viên</h2></div>
               <span className="manager-business-chip">Còn {number(data.summary.allocation?.available_school_units ?? data.summary.available_units)} lượt</span>
             </div>
-            <div className="manager-quota-allocation-form">
+            {data.teachers.length > 0 ? <div className="manager-quota-allocation-form">
               <label>Giáo viên<select value={selectedTeacher} onChange={(event) => setSelectedTeacher(event.target.value)} disabled={!data.teachers.length}><option value="">{data.teachers.length ? "Chọn giáo viên" : "Chưa có giáo viên được phân công"}</option>{data.teachers.map((teacher) => <option key={teacher.teacher_ref} value={teacher.teacher_ref}>{quotaTeacherLabel(teacher.teacher_ref, labelsByTeacher)}</option>)}</select></label>
               <label>Số lượt<input type="number" min={1} max={100000} value={units} onChange={(event) => setUnits(event.target.valueAsNumber)} /></label>
               <button type="button" className="manager-business-button is-primary" disabled={busy || availableSchoolUnits <= 0 || !selectedTeacher || !data.teachers.length} onClick={() => {
@@ -481,8 +482,8 @@ function SchoolQuotaBillingPage({ focus }: { focus: Focus }) {
                 void runCommand(`allocate:${selectedTeacher}:${units}`, organizationPath + "/allocations", { teacher_ref: selectedTeacher, units }, "POST", current?.revision);
               }}><ArrowDownToLine size={16} />Giao hạn mức</button>
               {availableSchoolUnits <= 0 && <span className="manager-business-subtle">Chưa có lượt để giao.</span>}
-            </div>
-            {!data.allocations.length ? <div className="manager-quota-empty">Chưa phân bổ hạn mức cho giáo viên nào.</div> : <div className="manager-quota-table-wrap"><table className="manager-quota-table"><thead><tr><th>Giáo viên</th><th>Hạn mức chưa dùng</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{data.allocations.map((allocation) => <tr key={allocation.allocation_id}>
+            </div> : <div className="video-quota-no-teachers"><span className="video-quota-empty-icon"><Users size={26} strokeWidth={1.6} aria-hidden="true" /></span><div><h3>Chưa có giáo viên để phân bổ</h3><p>Thêm giáo viên vào trường để giao hạn mức video.</p></div><Link to="/school/teacher-directory">Quản lý giáo viên <ArrowUpRight size={15} aria-hidden="true" /></Link></div>}
+            {!data.allocations.length ? data.teachers.length > 0 && <div className="manager-quota-empty">Chưa phân bổ hạn mức cho giáo viên nào.</div> : <div className="manager-quota-table-wrap"><table className="manager-quota-table"><thead><tr><th>Giáo viên</th><th>Hạn mức chưa dùng</th><th>Cập nhật</th><th>Thao tác</th></tr></thead><tbody>{data.allocations.map((allocation) => <tr key={allocation.allocation_id}>
               <td data-label="Giáo viên"><strong>{quotaTeacherLabel(allocation.teacher_ref, labelsByTeacher, allocation)}</strong></td><td data-label="Hạn mức chưa dùng">{number(allocation.available_units)} lượt</td><td data-label="Cập nhật">{allocation.updated_at ? new Date(allocation.updated_at).toLocaleDateString("vi-VN") : "—"}</td>
               <td data-label="Thao tác"><button type="button" className="manager-quota-reclaim" disabled={busy || allocation.available_units < 1} onClick={() => {
                 const amount = Math.min(units, allocation.available_units);
