@@ -918,7 +918,9 @@ export function useParentController(application: ParentApplicationModule) {
         const actual = verification.kind === 'lesson'
           ? refreshed.lessonInvitations?.find((item) => item.access_grant_id === verification.id)?.state
           : refreshed.groupInvitations?.find((item) => item.membership_id === verification.id)?.state;
-        if (actual && verification.expected.includes(actual.toUpperCase())) {
+        // The lists hold only INVITED rows, so a handled invitation is absent from a refreshed list.
+        const handled = !actionError && actual === undefined;
+        if (handled || (actual && verification.expected.includes(actual.toUpperCase()))) {
           setLessonError('');
         } else if (actionError) {
           setLessonError(actionError);

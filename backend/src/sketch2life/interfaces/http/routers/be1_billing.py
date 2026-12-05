@@ -133,6 +133,7 @@ def personal_checkout(
             payload.payment_mode,
             idempotency_key,
             request.client.host if request.client else "127.0.0.1",
+            return_target=payload.return_target,
         )
 
     return _run(execute)

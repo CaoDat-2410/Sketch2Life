@@ -140,6 +140,7 @@ class QuotaCheckoutInput(AdminInput):
     product_id: str = Field(min_length=1, max_length=36)
     provider: Literal["VNPAY"]
     payment_mode: Literal["MANUAL", "AUTO_RENEW"] = "MANUAL"
+    return_target: Literal["web", "mobile"] = "web"
 
 
 class QuotaAllocationInput(AdminInput):

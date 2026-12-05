@@ -100,6 +100,20 @@ export class ParentApiError extends ParentApplicationError {
   }
 }
 
+/** Firebase answers that mean this session can no longer be used; anything else is a transient failure. */
+const SESSION_LOST_CODES = new Set([
+  'AUTH_REQUIRED', 'TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN', 'INVALID_GRANT_TYPE',
+  'USER_DISABLED', 'USER_NOT_FOUND', 'MISSING_REFRESH_TOKEN',
+]);
+
+/** Turns a failed `getIdToken()` into the right API error: no session is a 401, a network failure is not. */
+export function tokenFailure(error: unknown, requestId: string): ParentApiError {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && SESSION_LOST_CODES.has(code)
+    ? new ParentApiError('AUTH_REQUIRED', requestId, 401)
+    : new ParentApiError('NETWORK_ERROR', requestId);
+}
+
 export class ParentApiUnavailableError extends ParentApiError {
   readonly state = 'unavailable' as const;
   readonly reason = 'route-not-in-be-handoff' as const;
@@ -525,7 +539,7 @@ export class ParentApi implements ParentApiPort {
     if (!baseUrl) throw new ParentApiError('API_UNAVAILABLE', requestId);
     const grant = response?.playback;
     if (!isPlaybackGrantForRun(grant, runId)) throw new ParentApiError('INVALID_API_RESPONSE', requestId, 200);
-    const source = buildPlaybackSource({ baseUrl, runId, grant, bearer: await this.auth.getIdToken(), nowMs: Date.now() });
+    const source = buildPlaybackSource({ baseUrl, runId, grant, bearer: await this.auth.getIdToken().catch((error: unknown) => { throw tokenFailure(error, requestId); }), nowMs: Date.now() });
     if (!source) throw new ParentApiError('INVALID_API_RESPONSE', requestId, 200);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30_000);
@@ -831,7 +845,7 @@ export class ParentApi implements ParentApiPort {
       '/api/be1/v1/billing/video-quota/checkout',
       readParentQuotaCheckoutResult,
       'POST',
-      { product_id: productId, provider, payment_mode: 'MANUAL' },
+      { product_id: productId, provider, payment_mode: 'MANUAL', return_target: 'mobile' },
       { 'Idempotency-Key': actionIdentity },
     );
   }
@@ -880,10 +894,12 @@ export class ParentApi implements ParentApiPort {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      // No session is not a network failure: the user has to sign in again.
+      const idToken = await this.auth.getIdToken().catch((error: unknown) => { throw tokenFailure(error, requestId); });
       const response = await this.fetcher(`${baseUrl}${path}`, {
         method,
         headers: {
-          Authorization: `Bearer ${await this.auth.getIdToken()}`,
+          Authorization: `Bearer ${idToken}`,
           Accept: 'application/json',
           'X-Request-ID': requestId,
           ...additionalHeaders,

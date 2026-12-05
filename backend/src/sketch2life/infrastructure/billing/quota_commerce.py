@@ -287,6 +287,7 @@ class QuotaCommerceService:
         payment_mode: str,
         key: str,
         client_ip: str = "127.0.0.1",
+        return_target: str = "web",
     ) -> dict[str, Any]:
         if not self._payment_enabled(provider):
             raise AdminError("PAYMENT_PROVIDER_NOT_AVAILABLE", 503)
@@ -402,6 +403,7 @@ class QuotaCommerceService:
                     order_info=order_info,
                     client_ip=client_ip,
                     transaction_date=transaction_date,
+                    return_target=return_target,
                 )
             except ProviderError as exc:
                 uncertain = exc.code in {
